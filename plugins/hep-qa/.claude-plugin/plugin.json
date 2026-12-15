@@ -1,0 +1,12 @@
+{
+  "name": "hep-qa",
+  "description": "Sets Claude Code up for hepos through the hep command: Gateway models, hepm's tools including Brain, Registry skills and built-in skills, with update notices for the plugin and hep.",
+  "author": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "homepage": "https://github.com/hepdevorg/hep-plugin#readme",
+  "repository": "https://github.com/hepdevorg/hep-plugin",
+  "license": "MIT",
+  "keywords": ["hepos", "gateway", "mcp", "brain", "registry"]
+}

@@ -1,9 +1,10 @@
 #!/bin/sh
 # Usage: tests/run
-# Tests the session-start hook, scripts/brain-decline and scripts/vendor-skills
-# with fake `hep` executables, a scratch CLAUDE_PLUGIN_DATA and local git
-# repositories: no network and no real hep. Each hook run gets a copy of
-# plugins/hep, its own HOME and PATH=<fake bin>:/usr/bin:/bin.
+# Tests the session-start hook, scripts/brain-decline, scripts/vendor-skills,
+# scripts/generate-hep-qa, scripts/validate and scripts/release with fake `hep`
+# executables, a scratch CLAUDE_PLUGIN_DATA and local git repositories: no
+# network and no real hep. Each hook run gets a copy of plugins/hep (or of a
+# hep-qa generated from it), its own HOME and PATH=<fake bin>:/usr/bin:/bin.
 # Prints TAP-like lines; exits 1 when any check failed.
 # shellcheck disable=SC2329 # assertion helpers run through check
 set -u
@@ -11,6 +12,7 @@ set -u
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 system_path=/usr/bin:/bin
 python=$(command -v python3) || { echo 'tests/run: needs python3 (to read the hook output as JSON)' >&2; exit 1; }
+command -v claude >/dev/null 2>&1 || { echo 'tests/run: needs claude (to validate the generated hep-qa)' >&2; exit 1; }
 if PATH=$system_path command -v hep >/dev/null 2>&1; then
   echo "tests/run: $system_path has a hep; the missing-hep tests need it absent" >&2
   exit 1
@@ -63,11 +65,18 @@ status_json() {
 claude_code_install='{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","harness_version":"2.1.309","files":["/home/u/.claude/settings.json"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"session","signed_in":true,"models":{"count":12,"ok":true,"live":true}}}'
 omp_install='{"harness":"omp","name":"omp","profile":"default","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 
-new_case() { # new_case <name>: a plugin copy, data, home, project and a fake hep that answers from $case_dir/fake
+# tree: the repository's marketplace, plugins and scripts, with hep-qa
+# generated from the working tree's plugins/hep.
+tree=$work/tree
+mkdir "$tree"
+cp -R "$repo_root/.claude-plugin" "$repo_root/plugins" "$repo_root/scripts" "$tree/"
+"$tree/scripts/generate-hep-qa" || { echo 'tests/run: scripts/generate-hep-qa failed' >&2; exit 1; }
+
+new_case() { # new_case <name> [<plugin>]: a copy of plugins/hep (or <plugin>), data, home, project and a fake hep that answers from $case_dir/fake
   case_dir=$work/$1
   case_path=$system_path
   mkdir -p "$case_dir/bin" "$case_dir/home" "$case_dir/data" "$case_dir/project" "$case_dir/fake"
-  cp -R "$repo_root/plugins/hep" "$case_dir/plugin"
+  cp -R "$tree/plugins/${2:-hep}" "$case_dir/plugin"
   cat > "$case_dir/bin/hep" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_HEP/calls"
@@ -98,13 +107,6 @@ set_manifest() { # set_manifest <field> <value>
   sed "s#^\\(  \"$1\": \"\\)[^\"]*\"#\\1$2\"#" "$case_dir/plugin/.claude-plugin/plugin.json" > "$case_dir/manifest" &&
     mv "$case_dir/manifest" "$case_dir/plugin/.claude-plugin/plugin.json"
 }
-make_qa_plugin() { # as #363 generates hep-qa: another name, no version, the qa environment
-  set_manifest name hep-qa
-  sed '/^  "version":/d' "$case_dir/plugin/.claude-plugin/plugin.json" > "$case_dir/manifest" &&
-    mv "$case_dir/manifest" "$case_dir/plugin/.claude-plugin/plugin.json"
-  printf 'qa\n' > "$case_dir/plugin/env"
-}
-
 run_hook() { # runs the hook; sets status, elapsed_ms and context (the additionalContext, or INVALID)
   started=$(now_ms)
   env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
@@ -194,8 +196,7 @@ check 'environment conflict: no Setup line' lacks "$context" 'not set up'
 sleep 0.3
 check 'environment conflict: no Model refresh (it would write the other environment'"'"'s models)' eq "$(calls 'models-only')" 0
 
-new_case conflict-qa
-make_qa_plugin
+new_case conflict-qa hep-qa
 set_up prod
 not_set_up qa
 run_hook
@@ -272,8 +273,7 @@ make_remote hep--v0.1.0 hep--v0.0.9
 run_hook
 check 'no Update notice when no release is newer' eq "$context" ''
 
-new_case qa-unversioned
-make_qa_plugin
+new_case qa-unversioned hep-qa
 set_up qa
 make_remote hep-qa--v9.9.9
 run_hook
@@ -348,13 +348,16 @@ check 'offline: the hook writes nothing to stdout but JSON' eq "$(cat "$case_dir
 
 # --- Plugin environment --------------------------------------------------------------
 
-mcp_url=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["mcpServers"]["hepm"]["url"])' "$repo_root/plugins/hep/.mcp.json")
-case $(head -n 1 "$repo_root/plugins/hep/env") in
-  prod) expected_mcp=https://gw.mcp.hep.dev/ ;;
-  qa) expected_mcp=https://gw.mcp.qa.hepinfra.dev/ ;;
-  *) expected_mcp='a Plugin environment of prod or qa' ;;
-esac
-check 'hepm in .mcp.json is the Plugin environment'"'"'s' eq "$mcp_url" "$expected_mcp"
+for plugin_dir in "$repo_root/plugins/hep" "$tree/plugins/hep-qa"; do
+  mcp_url=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["mcpServers"]["hepm"]["url"])' "$plugin_dir/.mcp.json")
+  case $(head -n 1 "$plugin_dir/env") in
+    prod) expected_mcp=https://gw.mcp.hep.dev/ ;;
+    qa) expected_mcp=https://gw.mcp.qa.hepinfra.dev/ ;;
+    *) expected_mcp='a Plugin environment of prod or qa' ;;
+  esac
+  check "$(basename "$plugin_dir"): hepm in .mcp.json is the Plugin environment's" eq "$mcp_url" "$expected_mcp"
+done
+check 'hep is prod and hep-qa is qa' eq "$(cat "$repo_root/plugins/hep/env" "$tree/plugins/hep-qa/env" | tr '\n' ' ')" 'prod qa '
 
 # --- vendor-skills -------------------------------------------------------------------
 
@@ -395,5 +398,149 @@ if "$vendor/tree/scripts/vendor-skills" "$clash" > /dev/null 2>&1; then clash_st
 check 'vendor-skills: refuses a Built-in skill named like an own skill' eq "$clash_status" 1
 check 'vendor-skills: a refusal keeps the own skill' eq "$(cat "$vendor/tree/plugins/hep/skills/setup/SKILL.md")" "$own_setup"
 check 'vendor-skills: a refusal keeps the lock' eq "$(cat "$lock")" "$lock_before"
+
+# --- generate-hep-qa -------------------------------------------------------------------
+
+qa=$tree/plugins/hep-qa
+manifests_apart=$("$python" - "$tree/plugins/hep/.claude-plugin/plugin.json" "$qa/.claude-plugin/plugin.json" <<'EOF'
+import json, sys
+hep, qa = (json.load(open(path)) for path in sys.argv[1:])
+print(qa.get("name"), "version" in qa, {k: v for k, v in hep.items() if k not in ("name", "version")} == {k: v for k, v in qa.items() if k != "name"})
+EOF
+)
+check 'generate-hep-qa: plugin.json is named hep-qa, has no version and keeps every other field' eq "$manifests_apart" 'hep-qa False True'
+copied() {
+  diff -r "$tree/plugins/hep/hooks" "$qa/hooks" && diff -r "$tree/plugins/hep/scripts" "$qa/scripts" &&
+    cmp "$tree/plugins/hep/skills.lock" "$qa/skills.lock"
+}
+check 'generate-hep-qa: the hooks, scripts and skills.lock are byte-identical' copied
+check 'generate-hep-qa: the hook stays executable' [ -x "$qa/scripts/session-start" ]
+check 'generate-hep-qa --check: passes on a fresh hep-qa' "$tree/scripts/generate-hep-qa" --check
+
+stale_case() { # stale_case <name>: a fresh copy of the tree to make hep-qa stale in
+  stale=$work/stale-$1
+  cp -R "$tree" "$stale"
+}
+refuses_stale() { ! "$stale/scripts/generate-hep-qa" --check > /dev/null 2>&1; }
+stale_case own-skill
+printf 'Run /hep:doctor first.\n' >> "$stale/plugins/hep/skills/setup/SKILL.md"
+check 'generate-hep-qa --check: fails when plugins/hep changed after generating' refuses_stale
+stale_case edited
+printf '\n' >> "$stale/plugins/hep-qa/skills/doctor/SKILL.md"
+check 'generate-hep-qa --check: fails when hep-qa was edited by hand' refuses_stale
+stale_case extra
+: > "$stale/plugins/hep-qa/skills/extra.md"
+check 'generate-hep-qa --check: fails on a file only hep-qa has' refuses_stale
+stale_case mode
+chmod -x "$stale/plugins/hep-qa/scripts/session-start"
+check 'generate-hep-qa --check: fails when a script lost its executable bit' refuses_stale
+stale_case missing
+rm -rf "$stale/plugins/hep-qa"
+check 'generate-hep-qa --check: fails when hep-qa is missing' refuses_stale
+
+stale_case names
+mkdir -p "$stale/plugins/hep/skills/fixture"
+cat > "$stale/plugins/hep/skills/fixture/SKILL.md" <<'EOF'
+Run /hep:setup, then /hep:fixture; the Skill tool calls it hep:reload-models. Authenticate plugin:hep:hepm.
+Update with `/plugin update hep@hepos`. Its data is in ~/.claude/plugins/data/hep-hepos/.
+The other plugin: hep-qa@hepos, /hep-qa:doctor, plugin:hep-qa:hepm and hep-qa-hepos.
+Kept: the hep command, hep install gateway, ~/.local/bin/hep, /hep:nonesuch, hep@heposx, myhep:setup, hep.dev, hep-cli.
+EOF
+"$stale/scripts/generate-hep-qa"
+# shellcheck disable=SC2016 # the expected text has Markdown backticks, not command substitution
+check 'generate-hep-qa: names of the plugin become hep-qa'"'"'s and names of hep-qa become hep'"'"'s' \
+  eq "$(cat "$stale/plugins/hep-qa/skills/fixture/SKILL.md")" \
+  'Run /hep-qa:setup, then /hep-qa:fixture; the Skill tool calls it hep-qa:reload-models. Authenticate plugin:hep-qa:hepm.
+Update with `/plugin update hep-qa@hepos`. Its data is in ~/.claude/plugins/data/hep-qa-hepos/.
+The other plugin: hep@hepos, /hep:doctor, plugin:hep:hepm and hep-hepos.
+Kept: the hep command, hep install gateway, ~/.local/bin/hep, /hep:nonesuch, hep@heposx, myhep:setup, hep.dev, hep-cli.'
+
+# --- validate ----------------------------------------------------------------------------
+
+check 'validate: the marketplace and the generated hep-qa pass' "$tree/scripts/validate" "$tree" "$qa" > /dev/null
+invalid() { ! "$stale/scripts/validate" "$stale/plugins/$1" > /dev/null 2>&1; }
+stale_case unversioned-hep
+sed '/^  "version":/d' "$tree/plugins/hep/.claude-plugin/plugin.json" > "$stale/plugins/hep/.claude-plugin/plugin.json"
+check 'validate: hep without a version fails (only hep-qa may lack one)' invalid hep
+stale_case unknown-field
+sed 's/^  "license": "MIT",/  "license": "MIT", "colour": "blue",/' "$tree/plugins/hep/.claude-plugin/plugin.json" > "$stale/plugins/hep/.claude-plugin/plugin.json"
+"$stale/scripts/generate-hep-qa"
+check 'validate: another warning in hep-qa still fails' invalid hep-qa
+
+# --- release -----------------------------------------------------------------------------
+
+release=$work/release
+cp -R "$tree" "$release"
+printf 'repository file://%s\ncommit %s\nskill hepos-brain\n' "$vendor/skills" "$first" > "$release/plugins/hep/skills.lock"
+"$release/scripts/generate-hep-qa"
+git -C "$release" init -q -b main
+git -C "$release" add -A
+git -C "$release" commit -q -m start
+start=$(git -C "$release" rev-parse HEAD)
+start_version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/plugins/hep/.claude-plugin/plugin.json")
+
+released() { "$release/scripts/release" "$@" > "$work/release.out" 2>&1; }
+snapshot() { # HEAD, the branch, the tags and the working tree's state
+  git -C "$release" rev-parse HEAD
+  git -C "$release" branch --show-current
+  git -C "$release" tag
+  git -C "$release" status --porcelain --untracked-files=all
+  git -C "$release" diff
+}
+refused() { # refused <description> <release arguments...>
+  description=$1
+  shift
+  before=$(snapshot)
+  if released "$@"; then rc=0; else rc=1; fi
+  check "release $*: $description" eq "$rc" 1
+  check "release $*: changes nothing" eq "$(snapshot)" "$before"
+}
+
+for bad in 1.2 v1.2.3 1.02.3 1.2.3-rc.1 '1.2.3 ' 1.2.3.4; do
+  refused 'refuses a version that is not X.Y.Z' "$bad"
+done
+refused 'refuses a version older than the current one' 0.0.9
+
+printf 'draft\n' > "$release/notes.txt"
+refused 'refuses an untracked file' 9.0.0
+rm "$release/notes.txt"
+printf '\n' >> "$release/plugins/hep/skills/setup/SKILL.md"
+refused 'refuses a modified tracked file' 9.0.0
+git -C "$release" checkout -q -- plugins
+
+git -C "$release" checkout -q -b topic
+refused 'refuses a branch other than main' 9.0.0
+git -C "$release" checkout -q main
+git -C "$release" checkout -q --detach
+refused 'refuses a detached HEAD' 9.0.0
+git -C "$release" checkout -q main
+
+refused 'restores the tree when vendoring fails' 9.0.0 0000000000000000000000000000000000000000
+
+check "release $start_version: tags the current version while it has no tag" released "$start_version"
+check "release $start_version: no commit, the tag is on HEAD" \
+  eq "$(git -C "$release" rev-parse HEAD "hep--v$start_version^{commit}" | tr '\n' ' ')" "$start $start "
+refused 'refuses a version whose tag exists' "$start_version"
+
+check 'release 9.1.0 <skills commit>: succeeds' released 9.1.0 "$second"
+head=$(git -C "$release" rev-parse HEAD)
+check 'release 9.1.0: one commit on main' eq "$(git -C "$release" rev-list --count "$start..main")" 1
+check 'release 9.1.0: tags the release commit' eq "$(git -C "$release" rev-parse 'hep--v9.1.0^{commit}')" "$head"
+check 'release 9.1.0: leaves the tree clean' eq "$(git -C "$release" status --porcelain)" ''
+check 'release 9.1.0: sets the version of hep' \
+  eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/plugins/hep/.claude-plugin/plugin.json")" 9.1.0
+check 'release 9.1.0: pins the skills commit' eq "$(sed -n 's/^commit //p' "$release/plugins/hep/skills.lock")" "$second"
+check 'release 9.1.0: hep-qa matches the released hep' "$release/scripts/generate-hep-qa" --check
+check 'release 9.1.0: hep-qa has the newly vendored skills' [ -f "$release/plugins/hep-qa/skills/gamma/SKILL.md" ]
+check 'release 9.1.0: hep-qa still has no version' lacks "$(cat "$release/plugins/hep-qa/.claude-plugin/plugin.json")" '"version"'
+check 'release 9.1.0: prints the push command' contains "$(cat "$work/release.out")" 'git push --atomic origin main hep--v9.1.0'
+
+git clone -q --bare "$release" "$work/released.git"
+new_case released
+set_up prod
+set_manifest repository "file://$work/released.git"
+run_hook
+check 'released tag: the hook of an earlier hep sees the release' \
+  contains "$context" "A newer hep@hepos release, 9.1.0, is available; this session runs $start_version."
 
 exit "$failed"

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Usage: scripts/validate <plugin or marketplace directory>...
+#
+# `claude plugin validate --strict`, except that hep-qa may lack a version:
+# it follows main and is never released (README "Two plugins"). Every other
+# error or warning fails. Plugin directory findings are not counted, as
+# --strict does not count them.
+set -eu
+
+[ "$#" -ge 1 ] || { echo 'usage: scripts/validate <directory>...' >&2; exit 2; }
+failed=0
+for target in "$@"; do
+  if claude plugin validate "$target" --json | perl -MJSON::PP -e '
+    sub json_file { local $/; open my $f, "<", $_[0] or die "$_[0]: $!\n"; decode_json(<$f>) }
+    my $report = do { local $/; decode_json(<STDIN>) };
+    my $manifest = $report->{manifest};
+    my $document = json_file($manifest->{file});
+    my @listed = map { $_->{name} } @{ $document->{plugins} || [] };
+    sub unversioned_by_design {
+      my ($warning) = @_;
+      return 0 unless $warning->{message} =~ /^No version specified/;
+      return $document->{name} eq "hep-qa" if $warning->{path} eq "version";
+      return $warning->{path} =~ /^plugins\[(\d+)\] plugin\.json \x{2192} version$/ && ($listed[$1] // "") eq "hep-qa";
+    }
+    my @problems;
+    for my $part ($manifest, @{ $report->{contents} || [] }) {
+      push @problems, map { "error: $_->{path}: $_->{message}" } @{ $part->{errors} || [] };
+      push @problems, map { "warning: $_->{path}: $_->{message}" }
+        grep { !($part == $manifest && unversioned_by_design($_)) } @{ $part->{warnings} || [] };
+    }
+    binmode STDERR, ":utf8";
+    print STDERR "$_\n" for @problems;
+    exit(@problems ? 1 : 0);
+  '; then
+    echo "$target: valid"
+  else
+    echo "$target: invalid" >&2
+    failed=1
+  fi
+done
+exit "$failed"

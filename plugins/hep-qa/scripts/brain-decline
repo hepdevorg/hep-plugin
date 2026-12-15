@@ -1,0 +1,14 @@
+#!/bin/sh
+# Usage: brain-decline <plugin data directory> [<directory in the repository>]
+# Records that the user declined hepos Brain for this git repository, so the
+# session-start hook never offers it there again.
+set -eu
+
+[ "$#" -ge 1 ] && [ -n "$1" ] || { echo 'usage: brain-decline <plugin data directory> [<directory>]' >&2; exit 2; }
+data=$1
+repo=$(git -C "${2:-.}" rev-parse --show-toplevel)
+mkdir -p "$data"
+if ! grep -Fqx -- "$repo" "$data/brain-declined" 2>/dev/null; then
+  printf '%s\n' "$repo" >> "$data/brain-declined"
+fi
+echo "Brain will not be offered again for $repo."

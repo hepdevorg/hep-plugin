@@ -1,12 +1,15 @@
 .POSIX:
 
-SHELL_SCRIPTS = plugins/hep/scripts/session-start plugins/hep/scripts/brain-decline scripts/vendor-skills tests/run
+SHELL_SCRIPTS = plugins/hep/scripts/session-start plugins/hep/scripts/brain-decline \
+	scripts/generate-hep-qa scripts/release scripts/validate scripts/vendor-skills tests/run
 
-check: validate test lint
+check: generated validate test lint
+
+generated:
+	scripts/generate-hep-qa --check
 
 validate:
-	claude plugin validate . --strict
-	claude plugin validate plugins/hep --strict
+	scripts/validate . plugins/hep plugins/hep-qa
 
 test:
 	tests/run
@@ -18,4 +21,4 @@ lint:
 		echo 'shellcheck is not installed; skipping lint'; \
 	fi
 
-.PHONY: check validate test lint
+.PHONY: check generated validate test lint

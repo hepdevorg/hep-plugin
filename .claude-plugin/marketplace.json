@@ -12,6 +12,13 @@
       "description": "Sets Claude Code up for hepos (prod) through the hep command and keeps it current.",
       "category": "development",
       "tags": ["hepos", "gateway", "mcp", "brain"]
+    },
+    {
+      "name": "hep-qa",
+      "source": "./plugins/hep-qa",
+      "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers; do not enable it together with hep.",
+      "category": "development",
+      "tags": ["hepos", "gateway", "mcp", "brain", "qa"]
     }
   ]
 }
