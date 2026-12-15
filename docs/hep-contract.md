@@ -1,0 +1,102 @@
+# What the plugin needs from hep
+
+The plugin never writes Claude Code's configuration: `hep` does every write and the plugin only runs
+it ([hep-cli ADR 0006](https://github.com/hepdevorg/hep-cli/blob/main/docs/adr/0006-hep-cli-owns-harness-configuration.md)).
+This page lists every `hep` command, flag, exit code and JSON field the plugin uses, and whether
+hep-cli's `main` has it today or a ticket adds it:
+
+- **exists**: on hep-cli `main` (checked at `7d33182`).
+- **#358**: added by [planning#358](https://github.com/hepdevorg/planning/issues/358), complete Claude
+  Code setup with `hep install --harness claude-code`.
+- **#360**: added by [planning#360](https://github.com/hepdevorg/planning/issues/360), the update check.
+
+`<env>` is the Plugin environment from `plugins/hep/env` (`prod` for `hep`, `qa` for `hep-qa`), and
+`<other>` the other one. Every `hep` call passes `--env <env>` except `hep version`, which has no
+environment. The session-start hook treats any failure, timeout or unknown flag as "nothing to report"
+and stays silent; the skills explain the failure to the user.
+
+## Finding hep
+
+| What | Used by | Status |
+|---|---|---|
+| `hep` on `PATH`, else `~/.local/bin/hep`, where `install.sh` puts it | hook, skills | exists |
+| `https://github.com/hepdevorg/hep-cli/releases/latest/download/install.sh`, downloaded with `curl -q --proto '=https' --proto-redir '=https' -fsSL` and run with `sh` (hep-cli `docs/install.md`) | `setup` | exists |
+
+## Commands
+
+| Command | Used by | Status |
+|---|---|---|
+| `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists |
+| `hep status --json --env <other>` | hook (environment conflict), `doctor` | exists |
+| `hep version --json --check` | hook (Update notice), `doctor` | `hep version --json` exists; `--check` is #360. Until then it exits 2 |
+| `hep login --env <env>` | `setup`, `brain-init` | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
+| `hep install gateway --harness claude-code --env <env> --yes` | `setup`; printed by `doctor` | exists |
+| `hep install gateway --harness claude-code --env <env> --models-only` | hook (every 6 h), `reload-models`; printed by `doctor` | #358. Until then it exits 2 |
+| `hep install registry --harness claude-code --env <env> --skill <name>,… --agent <name>,… --yes` | `setup` | exists |
+| `hep install registry --harness claude-code --env <env>` (terminal picker) | printed by `setup` and `doctor` | exists |
+| `hep uninstall gateway --harness claude-code --env <other>` | printed by `doctor` | exists |
+| `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
+| `hep brain sync --env <env>` | `brain-init` | exists |
+
+The plugin never runs `hep install hepm`: it ships hepm itself as the MCP server `hepm` in
+`plugins/hep/.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hepinfra.dev/` for
+QA), which the user authenticates in `/mcp`.
+
+## Exit codes
+
+From hep-cli `docs/commands.md`, "Exit codes" (exists):
+
+| Code | The plugin reads it as |
+|---|---|
+| 0 | done |
+| 2 | usage, including a flag this hep does not have yet (`--check`, `--models-only`) |
+| 3 | `--models-only`: no Claude Code Gateway install for the environment (#358) |
+| 4 | conflict: a value hep manages was changed by hand (`setup` asks before `--force`); `brain init` when `.brain.yaml` exists |
+| 5 | not signed in or refused: run `hep login --env <env>` |
+
+`hep install gateway --harness claude-code --env <env> --models-only` (#358) prints one line on stdout
+and exits 0 whether or not the models changed. When the Gateway does not answer within 3 s it changes
+nothing, prints one line on stderr and still exits 0.
+
+## `hep status --json --env <env>`
+
+One compact JSON object keyed by product (`gateway`, `hepm`, `registry`, `suite`). The keys come in no
+fixed order, so the hook reads the `gateway` member by matching braces, not by position.
+
+| Field | Used by | Meaning to the plugin | Status |
+|---|---|---|---|
+| `gateway.installs[].harness` | hook, `doctor` | an entry `"claude-code"` means Setup is done for that environment. In `<other>`'s status it means an environment conflict | exists |
+| `gateway.session.signed_in`, `gateway.session.error` | `setup`, `doctor` | hep's sign-in | exists |
+| `gateway.session.models.ok`, `.error` | `doctor` | the Gateway answers `/v1/models` | exists |
+| `gateway.installs[].sign_in.models.ok` | `doctor` | the same, for the Claude Code entry | exists |
+| `registry.packages[]`: `kind`, `name`, `harness`, `pending` | `doctor` | Registry skills and agents installed for Claude Code | exists |
+| Claude Code entry: `scope` (`user` or `project`) | `doctor` | where the settings were written | #358 |
+| Claude Code entry: `api_key_helper` | `doctor` | absolute path of the executable in `apiKeyHelper`, as Claude Code's settings have it now; `""` when missing. The doctor checks it exists and has no `/Cellar/` | #358 |
+| Claude Code entry: `mapped_models[]`: `alias` (`opus`, `sonnet`, `haiku`, `default`), `variable` (`ANTHROPIC_DEFAULT_OPUS_MODEL` …, `ANTHROPIC_DEFAULT_MODEL`), `model`, `served` | `doctor` | each Mapped model and whether the Gateway still serves it; `served` is absent when `/v1/models` could not be read | #358 |
+| Claude Code entry: `plugin`: `id` (`hep@hepos` or `hep-qa@hepos`), `marketplace`, `registered`, `enabled` | `doctor` | whether Setup registered the `hepos` marketplace and enabled this environment's plugin; absent for `--scope project` installs | #358 |
+
+The hook matches only `"harness":"claude-code"` inside the `gateway` member: a hepm or Registry entry
+for Claude Code does not count as Setup.
+
+## `hep version --json --check` (#360)
+
+The existing `hep version --json` object (`version`, `commit`, `go`, `platform`) gains:
+
+| Field | Used by | Meaning |
+|---|---|---|
+| `latest` | hook, `doctor` | the newest release tag, or `null` when unknown |
+| `update_available` | hook, `doctor` | `true` when `latest` is newer than this hep |
+| `upgrade_command` | hook, `doctor` | `brew upgrade hepdevorg/hep/hep` for a Homebrew install, else the `install.sh` one-liner |
+
+hep caches the check for a day, bounds it at 3 s and answers `latest: null, update_available: false`
+with exit 0 when offline. The hook also runs it at most once a day.
+
+## Gaps
+
+- **Registry picks in Claude Code**: `hep install registry` lists the catalogue only in a terminal
+  picker. `setup` therefore asks the user for names, or sends them to run the picker in their own
+  terminal. A non-interactive listing would let `setup` offer the picks itself.
+- **Brain scopes**: Brain scopes are `/company`, `/divisions/<slug>`, `/teams/<slug>`,
+  `/projects/<slug>`, `/people/<slug>` and `/me`; there is no repository scope since a checkout binds
+  to one project (hep-cli #118). `hep brain init` writes the project and `/company` to `.brain.yaml`;
+  `brain-init` writes division, team and person scopes to the personal `.brain.local.yaml`.

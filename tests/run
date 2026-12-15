@@ -1,0 +1,399 @@
+#!/bin/sh
+# Usage: tests/run
+# Tests the session-start hook, scripts/brain-decline and scripts/vendor-skills
+# with fake `hep` executables, a scratch CLAUDE_PLUGIN_DATA and local git
+# repositories: no network and no real hep. Each hook run gets a copy of
+# plugins/hep, its own HOME and PATH=<fake bin>:/usr/bin:/bin.
+# Prints TAP-like lines; exits 1 when any check failed.
+# shellcheck disable=SC2329 # assertion helpers run through check
+set -u
+
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+system_path=/usr/bin:/bin
+python=$(command -v python3) || { echo 'tests/run: needs python3 (to read the hook output as JSON)' >&2; exit 1; }
+if PATH=$system_path command -v hep >/dev/null 2>&1; then
+  echo "tests/run: $system_path has a hep; the missing-hep tests need it absent" >&2
+  exit 1
+fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/hep-plugin-test.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
+  GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+failed=0
+
+# --- Assertions --------------------------------------------------------------
+
+check() { # check <description> <command...>
+  description=$1
+  shift
+  if "$@"; then
+    echo "ok - $description"
+  else
+    echo "not ok - $description"
+    failed=1
+  fi
+}
+contains() { case $1 in *"$2"*) return 0 ;; esac; echo "#   [$1] lacks [$2]" >&2; return 1; }
+lacks() { case $1 in *"$2"*) echo "#   [$1] has [$2]" >&2; return 1 ;; esac; return 0; }
+eq() { [ "$1" = "$2" ] || { echo "#   expected [$2], got [$1]" >&2; return 1; }; }
+lines() { if [ -z "$1" ]; then echo 0; else printf '%s\n' "$1" | wc -l | tr -d ' '; fi; }
+calls() { grep -c -- "$1" "$case_dir/fake/calls" 2>/dev/null || true; }
+now_ms() { "$python" -c 'import time; print(int(time.time() * 1000))'; }
+wait_for_calls() { # wait_for_calls <count> <pattern>: up to 3 s for the fake hep to have been called so
+  n=0
+  while [ "$n" -lt 30 ]; do
+    [ "$(calls "$2")" -ge "$1" ] && return 0
+    sleep 0.1
+    n=$((n + 1))
+  done
+  return 1
+}
+
+# --- Fixtures ----------------------------------------------------------------
+
+# status_json <env> <gateway installs>: `hep status --json` as hep prints it:
+# compact, its product keys in no fixed order, and a hepm install for Claude
+# Code in every document, so only the Gateway's installs can count as Setup.
+status_json() {
+  printf '{"registry":{"env":"%s","api":"https://api.registry.hep.dev","key":"unavailable","packages":[],"config":[],"drift":[]},' "$1"
+  printf '"hepm":{"env":"%s","server":"hepm","endpoint":"https://gw.mcp.hep.dev/","key":"unavailable","installs":[{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","installed_at":"2026-12-14T18:10:21Z","files":["/home/u/.claude.json"],"drift":[],"found":true,"outdated":false}]},' "$1"
+  printf '"gateway":{"session":{"subject":"01a1","email":"a@example.com","workspace_name":"Founders \\"core\\" {team}","signed_in":true},"env":"%s","provider":"hep","key":"unavailable","installs":[%s],"models":0,"opencode_key_stale":false},' "$1" "$2"
+  printf '"suite":{"env":"%s","server":"suite","endpoint":"https://mcp.os.hep.dev/","installs":[]}}\n' "$1"
+}
+claude_code_install='{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","harness_version":"2.1.309","files":["/home/u/.claude/settings.json"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"session","signed_in":true,"models":{"count":12,"ok":true,"live":true}}}'
+omp_install='{"harness":"omp","name":"omp","profile":"default","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
+
+new_case() { # new_case <name>: a plugin copy, data, home, project and a fake hep that answers from $case_dir/fake
+  case_dir=$work/$1
+  case_path=$system_path
+  mkdir -p "$case_dir/bin" "$case_dir/home" "$case_dir/data" "$case_dir/project" "$case_dir/fake"
+  cp -R "$repo_root/plugins/hep" "$case_dir/plugin"
+  cat > "$case_dir/bin/hep" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_HEP/calls"
+if [ -e "$FAKE_HEP/hang" ]; then
+  echo "$$" >> "$FAKE_HEP/hanging"
+  exec sleep 6
+fi
+case $1 in
+  status)
+    env=prod
+    while [ "$#" -gt 0 ]; do
+      [ "$1" = --env ] && env=$2
+      shift
+    done
+    cat "$FAKE_HEP/status-$env.json" 2>/dev/null || exit 1
+    ;;
+  version) cat "$FAKE_HEP/version.json" 2>/dev/null || exit 1 ;;
+  *) exit 2 ;;
+esac
+EOF
+  chmod +x "$case_dir/bin/hep"
+  printf '{"version":"v0.1.4","go":"go1.27.3","platform":"linux/amd64","latest":"v0.1.4","update_available":false,"upgrade_command":"brew upgrade hepdevorg/hep/hep"}\n' > "$case_dir/fake/version.json"
+  set_manifest repository "file://$case_dir/remote.git"
+}
+set_up() { status_json "$1" "$claude_code_install" > "$case_dir/fake/status-$1.json"; }
+not_set_up() { status_json "$1" "$omp_install" > "$case_dir/fake/status-$1.json"; }
+set_manifest() { # set_manifest <field> <value>
+  sed "s#^\\(  \"$1\": \"\\)[^\"]*\"#\\1$2\"#" "$case_dir/plugin/.claude-plugin/plugin.json" > "$case_dir/manifest" &&
+    mv "$case_dir/manifest" "$case_dir/plugin/.claude-plugin/plugin.json"
+}
+make_qa_plugin() { # as #363 generates hep-qa: another name, no version, the qa environment
+  set_manifest name hep-qa
+  sed '/^  "version":/d' "$case_dir/plugin/.claude-plugin/plugin.json" > "$case_dir/manifest" &&
+    mv "$case_dir/manifest" "$case_dir/plugin/.claude-plugin/plugin.json"
+  printf 'qa\n' > "$case_dir/plugin/env"
+}
+
+run_hook() { # runs the hook; sets status, elapsed_ms and context (the additionalContext, or INVALID)
+  started=$(now_ms)
+  env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+    CLAUDE_PLUGIN_ROOT="$case_dir/plugin" CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" \
+    sh "$case_dir/plugin/scripts/session-start" < /dev/null > "$case_dir/out" 2> "$case_dir/err"
+  status=$?
+  elapsed_ms=$(($(now_ms) - started))
+  context=$("$python" - "$case_dir/out" <<'EOF'
+import json, sys
+text = open(sys.argv[1]).read()
+if not text.strip():
+    sys.exit(0)
+try:
+    out = json.loads(text)["hookSpecificOutput"]
+    assert out["hookEventName"] == "SessionStart"
+    print(out["additionalContext"])
+except Exception:
+    print("INVALID")
+    print("#   not a SessionStart JSON object: " + text, file=sys.stderr)
+EOF
+)
+}
+
+# --- hep missing --------------------------------------------------------------
+
+new_case missing
+rm "$case_dir/bin/hep"
+run_hook
+check 'hep missing: the hook exits 0' eq "$status" 0
+check 'hep missing: one context line and nothing more' eq "$(lines "$context")" 1
+check 'hep missing: the line offers /hep:setup' contains "$context" 'the hep command is not installed. The /hep:setup skill'
+
+new_case local-bin
+mkdir -p "$case_dir/home/.local/bin"
+mv "$case_dir/bin/hep" "$case_dir/home/.local/bin/hep"
+set_up prod
+run_hook
+check 'hep in ~/.local/bin but not on PATH: the hook uses it' eq "$context" ''
+
+# --- Setup missing -------------------------------------------------------------
+
+new_case setup-missing
+not_set_up prod
+run_hook
+check 'Setup missing: the hook exits 0' eq "$status" 0
+check 'Setup missing: a hepm install alone does not count as Setup' contains "$context" 'hepos is not set up in Claude Code for the prod environment. The /hep:setup skill'
+check 'Setup missing: hep status is asked for the Plugin environment' eq "$(calls '^status --json --env prod$')" 1
+sleep 0.3
+check 'Setup missing: no Model refresh' eq "$(calls 'models-only')" 0
+
+new_case unknown-status
+run_hook
+check 'hep status failing: no Setup line from a guess' eq "$context" ''
+
+# --- Set up: Model refresh ---------------------------------------------------------
+
+new_case refresh
+set_up prod
+not_set_up qa
+run_hook
+check 'set up: the hook says nothing' eq "$context" ''
+check 'Model refresh: runs the --models-only install for the Plugin environment' \
+  wait_for_calls 1 '^install gateway --harness claude-code --env prod --models-only$'
+run_hook
+sleep 0.3
+check 'Model refresh: not again within 6 h' eq "$(calls 'models-only')" 1
+echo $(($(date +%s) - 21601)) > "$case_dir/data/models-refreshed"
+run_hook
+check 'Model refresh: again once 6 h passed' wait_for_calls 2 'models-only'
+
+new_case refresh-other-unknown
+set_up prod
+run_hook
+sleep 0.3
+check 'Model refresh: not while the other environment'"'"'s status is unknown' eq "$(calls 'models-only')" 0
+
+# --- Environment conflict ------------------------------------------------------------
+
+new_case conflict
+set_up prod
+set_up qa
+run_hook
+check 'environment conflict: one warning naming the other plugin' \
+  contains "$context" 'Claude Code setup for the qa environment as well as for prod: the hep-qa@hepos plugin is set up too'
+check 'environment conflict: the warning points at /hep:doctor' contains "$context" '/hep:doctor'
+check 'environment conflict: no Setup line' lacks "$context" 'not set up'
+sleep 0.3
+check 'environment conflict: no Model refresh (it would write the other environment'"'"'s models)' eq "$(calls 'models-only')" 0
+
+new_case conflict-qa
+make_qa_plugin
+set_up prod
+not_set_up qa
+run_hook
+check 'hep-qa plugin: its Setup line names qa and /hep-qa:setup' \
+  contains "$context" 'not set up in Claude Code for the qa environment. The /hep-qa:setup skill'
+check 'hep-qa plugin: the conflict names hep@hepos' contains "$context" 'the hep@hepos plugin is set up too'
+
+# --- Brain offer ---------------------------------------------------------------------
+
+new_case brain
+set_up prod
+git init -q "$case_dir/project"
+mkdir -p "$case_dir/project/sub"
+project=$(cd "$case_dir/project" && pwd -P)
+run_hook
+check 'Brain offer: made in a git repository without .brain.yaml' \
+  contains "$context" "The git repository $project has no .brain.yaml"
+check 'Brain offer: names /hep:brain-init' contains "$context" '/hep:brain-init'
+run_hook
+check 'Brain offer: only once per repository' eq "$context" ''
+
+new_case brain-declined
+set_up prod
+git init -q "$case_dir/project"
+mkdir -p "$case_dir/project/sub"
+(cd "$case_dir/project/sub" && sh "$case_dir/plugin/scripts/brain-decline" "$case_dir/data") > /dev/null
+run_hook
+check 'Brain offer: never after brain-decline (run from a subdirectory)' eq "$context" ''
+
+new_case brain-configured
+set_up prod
+git init -q "$case_dir/project"
+: > "$case_dir/project/.brain.yaml"
+run_hook
+check 'Brain offer: not where .brain.yaml exists' eq "$context" ''
+
+new_case brain-not-set-up
+not_set_up prod
+git init -q "$case_dir/project"
+run_hook
+check 'Brain offer: not before Setup' lacks "$context" 'brain'
+
+# --- Update notice ---------------------------------------------------------------------
+
+make_remote() { # make_remote <tag...>: the plugin's repository, with these tags
+  git init -q "$case_dir/source"
+  git -C "$case_dir/source" commit -q --allow-empty -m release
+  for tag in "$@"; do git -C "$case_dir/source" tag "$tag"; done
+  git clone -q --bare "$case_dir/source" "$case_dir/remote.git"
+}
+upgrade_command="curl -q --proto '=https' -fsSL https://github.com/hepdevorg/hep-cli/releases/latest/download/install.sh | sh -s \"v0.2.0\""
+
+new_case update
+set_up prod
+make_remote hep--v0.1.0 hep--v0.2.0 hep--v0.10.0 hep--v1.0.0-rc.1 hep-qa--v9.9.9
+"$python" - "$case_dir/fake/version.json" "$upgrade_command" <<'EOF'
+import json, sys
+json.dump({"version": "v0.1.4", "go": "go1.27.3", "platform": "linux/amd64", "latest": "v0.2.0",
+           "update_available": True, "upgrade_command": sys.argv[2]}, open(sys.argv[1], "w"), separators=(",", ":"))
+EOF
+run_hook
+check 'Update notice: the newest hep--vX.Y.Z tag, compared as numbers' \
+  contains "$context" 'A newer hep@hepos release, 0.10.0, is available; this session runs 0.1.0. Suggest that the user run /plugin update hep@hepos.'
+check 'Update notice: the hep release with its upgrade command, quotes intact' \
+  contains "$context" "A newer hep release, v0.2.0, is available. Suggest that the user upgrade it with: $upgrade_command"
+check 'Update notice: hep version --json --check runs without --env' eq "$(calls '^version --json --check$')" 1
+run_hook
+check 'Update notice: at most once a day' eq "$context" ''
+check 'update check: at most once a day' eq "$(calls '^version')" 1
+
+new_case current
+set_up prod
+make_remote hep--v0.1.0 hep--v0.0.9
+run_hook
+check 'no Update notice when no release is newer' eq "$context" ''
+
+new_case qa-unversioned
+make_qa_plugin
+set_up qa
+make_remote hep-qa--v9.9.9
+run_hook
+check 'hep-qa (no version): no plugin Update notice' lacks "$context" 'release'
+check 'hep-qa (no version): no plugin release check' [ ! -e "$case_dir/data/plugin-tags" ]
+
+new_case ssh-remote
+set_up prod
+cat > "$case_dir/bin/ssh" <<'EOF'
+#!/bin/sh
+printf 'args=%s askpass=%s\n' "$*" "${SSH_ASKPASS_REQUIRE:-}" >> "$FAKE_HEP/ssh"
+exit 255
+EOF
+chmod +x "$case_dir/bin/ssh"
+set_manifest repository 'ssh://git@example.invalid/hepdevorg/hep-plugin.git'
+run_hook
+ssh_call=$(cat "$case_dir/fake/ssh" 2>/dev/null)
+check 'release check over ssh: ssh never prompts (BatchMode)' contains "$ssh_call" '-o BatchMode=yes'
+check 'release check over ssh: no askpass program' contains "$ssh_call" 'askpass=never'
+
+# --- Time budget and failures ------------------------------------------------------------
+
+new_case hanging
+set_up prod
+: > "$case_dir/fake/hang"
+run_hook
+check 'hanging hep: the hook exits 0' eq "$status" 0
+check "hanging hep: the hook returns within 3 s (took ${elapsed_ms} ms)" [ "$elapsed_ms" -lt 3000 ]
+check 'hanging hep: no output without a cached status' eq "$context" ''
+
+new_case no-timeout
+set_up prod
+case_path=$case_dir/tools
+mkdir "$case_path"
+for tool in sh sed head date cat grep awk tr mkdir rm mv sort tail git sleep env dirname; do
+  ln -s "$(PATH=$system_path command -v "$tool")" "$case_path/$tool"
+done
+sed 's/^job_seconds=[0-9]*/job_seconds=2/' "$repo_root/plugins/hep/scripts/session-start" > "$case_dir/plugin/scripts/session-start"
+: > "$case_dir/fake/hang"
+run_hook
+check 'without timeout(1): the hook returns within 3 s' [ "$elapsed_ms" -lt 3000 ]
+stopped() {
+  [ -s "$case_dir/fake/hanging" ] || return 1
+  while read -r pid; do
+    ! kill -0 "$pid" 2>/dev/null || return 1
+  done < "$case_dir/fake/hanging"
+}
+n=0
+until stopped || [ "$n" -ge 20 ]; do
+  sleep 0.1
+  n=$((n + 1))
+done
+check 'without timeout(1): a hanging hep is stopped at the job bound' stopped
+
+new_case hanging-cached
+not_set_up prod
+run_hook
+: > "$case_dir/fake/hang"
+set_up prod
+run_hook
+check "hanging hep with a cached status: within 3 s (took ${elapsed_ms} ms)" [ "$elapsed_ms" -lt 3000 ]
+check 'hanging hep with a cached status: the cached status still answers' contains "$context" 'not set up'
+
+new_case offline
+set_up prod
+set_manifest repository "file://$case_dir/no-such-repository.git"
+rm "$case_dir/fake/version.json"
+run_hook
+check 'offline: the hook exits 0' eq "$status" 0
+check 'offline: no Update notice and no error text' eq "$context" ''
+check 'offline: the hook writes nothing to stdout but JSON' eq "$(cat "$case_dir/out")" ''
+
+# --- Plugin environment --------------------------------------------------------------
+
+mcp_url=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["mcpServers"]["hepm"]["url"])' "$repo_root/plugins/hep/.mcp.json")
+case $(head -n 1 "$repo_root/plugins/hep/env") in
+  prod) expected_mcp=https://gw.mcp.hep.dev/ ;;
+  qa) expected_mcp=https://gw.mcp.qa.hepinfra.dev/ ;;
+  *) expected_mcp='a Plugin environment of prod or qa' ;;
+esac
+check 'hepm in .mcp.json is the Plugin environment'"'"'s' eq "$mcp_url" "$expected_mcp"
+
+# --- vendor-skills -------------------------------------------------------------------
+
+vendor=$work/vendor
+mkdir -p "$vendor/tree/scripts"
+cp -R "$repo_root/plugins" "$vendor/tree/plugins"
+cp "$repo_root/scripts/vendor-skills" "$vendor/tree/scripts/"
+git init -q "$vendor/skills"
+add_skill() { mkdir -p "$vendor/skills/skills/$1" && printf -- '---\nname: %s\n---\n%s\n' "$1" "$2" > "$vendor/skills/skills/$1/SKILL.md"; }
+add_skill alpha 'alpha one'
+add_skill beta 'beta one'
+git -C "$vendor/skills" add -A && git -C "$vendor/skills" commit -q -m one
+first=$(git -C "$vendor/skills" rev-parse HEAD)
+git -C "$vendor/skills" rm -q -r skills/beta
+add_skill gamma 'gamma one'
+git -C "$vendor/skills" add -A && git -C "$vendor/skills" commit -q -m two
+second=$(git -C "$vendor/skills" rev-parse HEAD)
+add_skill setup 'not the plugin'"'"'s setup'
+git -C "$vendor/skills" add -A && git -C "$vendor/skills" commit -q -m clash
+clash=$(git -C "$vendor/skills" rev-parse HEAD)
+lock=$vendor/tree/plugins/hep/skills.lock
+sed -n 's/^skill //p' "$lock" | while read -r name; do rm -rf "$vendor/tree/plugins/hep/skills/$name"; done
+printf 'repository file://%s\ncommit %s\n' "$vendor/skills" "$first" > "$lock"
+own_setup=$(cat "$vendor/tree/plugins/hep/skills/setup/SKILL.md")
+
+"$vendor/tree/scripts/vendor-skills" > /dev/null
+check 'vendor-skills: copies the pinned commit'"'"'s skills' eq "$(cat "$vendor/tree/plugins/hep/skills/beta/SKILL.md")" "$(printf -- '---\nname: beta\n---\nbeta one')"
+check 'vendor-skills: the lock lists the Built-in skills' eq "$(sed -n 's/^skill //p' "$lock" | tr '\n' ' ')" 'alpha beta '
+
+"$vendor/tree/scripts/vendor-skills" "$(printf '%s' "$second" | cut -c 1-12)" > /dev/null
+check 'vendor-skills <commit>: pins the full commit' eq "$(sed -n 's/^commit //p' "$lock")" "$second"
+check 'vendor-skills <commit>: removes a skill the new commit dropped' [ ! -e "$vendor/tree/plugins/hep/skills/beta" ]
+check 'vendor-skills <commit>: adds the new commit'"'"'s skills' [ -f "$vendor/tree/plugins/hep/skills/gamma/SKILL.md" ]
+check 'vendor-skills: leaves the plugin'"'"'s own skills alone' eq "$(cat "$vendor/tree/plugins/hep/skills/setup/SKILL.md")" "$own_setup"
+
+lock_before=$(cat "$lock")
+if "$vendor/tree/scripts/vendor-skills" "$clash" > /dev/null 2>&1; then clash_status=0; else clash_status=1; fi
+check 'vendor-skills: refuses a Built-in skill named like an own skill' eq "$clash_status" 1
+check 'vendor-skills: a refusal keeps the own skill' eq "$(cat "$vendor/tree/plugins/hep/skills/setup/SKILL.md")" "$own_setup"
+check 'vendor-skills: a refusal keeps the lock' eq "$(cat "$lock")" "$lock_before"
+
+exit "$failed"

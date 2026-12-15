@@ -1,0 +1,60 @@
+#!/bin/sh
+# Usage: scripts/vendor-skills [<commit>]
+#
+# Vendors the Built-in skills: copies skills/* of the repository named in
+# plugins/hep/skills.lock, at the commit pinned there (or at <commit>, which
+# becomes the new pin), into plugins/hep/skills/. The skills the previous pin
+# vendored are replaced; the plugin's own skills are never touched, and a
+# Built-in skill named like one of them is refused.
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+skills=$root/plugins/hep/skills
+lock=$root/plugins/hep/skills.lock
+
+fail() {
+  echo "vendor-skills: $*" >&2
+  exit 1
+}
+
+[ "$#" -le 1 ] || fail 'usage: scripts/vendor-skills [<commit>]'
+repository=$(sed -n 's/^repository //p' "$lock")
+pin=${1:-$(sed -n 's/^commit //p' "$lock")}
+previous=$(sed -n 's/^skill //p' "$lock")
+[ -n "$repository" ] || fail "$lock names no repository"
+[ -n "$pin" ] || fail "$lock pins no commit; pass one"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/vendor-skills.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+git clone --quiet --no-checkout "$repository" "$work/src"
+git -C "$work/src" -c advice.detachedHead=false checkout --quiet "$pin" --
+commit=$(git -C "$work/src" rev-parse HEAD)
+
+vendored=''
+for dir in "$work/src/skills"/*/; do
+  [ -f "$dir/SKILL.md" ] || continue
+  name=$(basename "$dir")
+  if [ -e "$skills/$name" ] && ! printf '%s\n' "$previous" | grep -Fqx -- "$name"; then
+    fail "the Built-in skill $name has the name of one of the plugin's own skills (plugins/hep/skills/$name)"
+  fi
+  vendored="$vendored $name"
+done
+[ -n "$vendored" ] || fail "$repository has no skills/<name>/SKILL.md at $commit"
+
+for name in $previous; do
+  rm -rf "${skills:?}/$name"
+done
+for name in $vendored; do
+  cp -R "$work/src/skills/$name" "$skills/$name"
+done
+
+{
+  echo '# Built-in skills vendored into skills/ by scripts/vendor-skills; run it to change this file.'
+  echo "repository $repository"
+  echo "commit $commit"
+  for name in $vendored; do
+    echo "skill $name"
+  done
+} > "$lock"
+
+echo "Vendored$vendored from $repository at $commit."
