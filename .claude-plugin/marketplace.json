@@ -1,0 +1,17 @@
+{
+  "name": "hepos",
+  "owner": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "description": "hepos for Claude Code: models through the hepos Gateway, hepm's tools including Brain, the workspace's Registry skills, and built-in skills that teach the agent hepos.",
+  "plugins": [
+    {
+      "name": "hep",
+      "source": "./plugins/hep",
+      "description": "Sets Claude Code up for hepos (prod) through the hep command and keeps it current.",
+      "category": "development",
+      "tags": ["hepos", "gateway", "mcp", "brain"]
+    }
+  ]
+}
