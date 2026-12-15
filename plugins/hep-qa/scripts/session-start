@@ -1,0 +1,229 @@
+#!/bin/sh
+# SessionStart hook of the hep plugin (README "Session start").
+#
+# Tells the agent, as additionalContext, when Setup is missing, when the other
+# Plugin environment is set up too, when to offer Brain for this repository and
+# when a newer plugin or hep release exists, and starts a Model refresh when
+# one is due. hep and git run in the background, writing caches in
+# CLAUDE_PLUGIN_DATA; the hook waits about 2 s for them and otherwise reads
+# what an earlier session cached. It never writes Claude Code's settings and
+# always exits 0; the timeout in hooks.json is only a backstop.
+
+plugin_root=${CLAUDE_PLUGIN_ROOT:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)}
+data=${CLAUDE_PLUGIN_DATA:-}
+{ [ -n "$data" ] && mkdir -p "$data"; } 2>/dev/null || exit 0
+
+wait_ticks=20         # tenths of a second to wait for hep and git
+job_seconds=20        # bound on a background hep or git run
+refresh_seconds=21600 # Model refresh: at most every 6 h
+day_seconds=86400     # update check and Update notice: at most once a day
+
+manifest=$plugin_root/.claude-plugin/plugin.json
+manifest_field() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$manifest" 2>/dev/null | head -n 1; }
+plugin=$(manifest_field name)
+version=$(manifest_field version)
+repository=$(manifest_field repository)
+env=$(head -n 1 "$plugin_root/env" 2>/dev/null)
+case $env in
+  prod) other_env=qa other_plugin=hep-qa ;;
+  qa) other_env=prod other_plugin=hep ;;
+  *) exit 0 ;;
+esac
+[ -n "$plugin" ] || exit 0
+
+now=$(date +%s)
+context=''
+
+say() {
+  context="$context$1
+"
+}
+
+emit() {
+  [ -n "$context" ] || return 0
+  text=$(printf '%s' "$context" | tr -d '\000-\011\013-\037' |
+    sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
+    awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')
+  printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$text"
+}
+
+due() { # due <stamp file> <seconds>
+  last=$(cat "$data/$1" 2>/dev/null)
+  case $last in '' | *[!0-9]*) return 0 ;; esac
+  [ $((now - last)) -ge "$2" ]
+}
+
+stamp() { printf '%s\n' "$now" > "$data/$1"; }
+
+listed() { [ -f "$data/$2" ] && grep -Fqx -- "$1" "$data/$2"; }
+
+# bounded <command...>: runs the command, stopping it after $job_seconds. A
+# watchdog rather than timeout(1), which macOS does not ship.
+bounded() {
+  "$@" &
+  pid=$!
+  (
+    trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+    sleep "$job_seconds" &
+    sleeper=$!
+    wait "$sleeper" && kill "$pid" 2>/dev/null
+  ) > /dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid"
+  rc=$?
+  kill "$watchdog" 2>/dev/null
+  return "$rc"
+}
+
+# json_member <key>: the object a top-level key of the JSON document on stdin
+# holds. hep prints compact JSON whose key order varies between runs.
+json_member() {
+  awk -v want="\"$1\":" '
+    { doc = doc $0 "\n" }
+    END {
+      n = length(doc)
+      for (i = 1; i <= n; i++) {
+        c = substr(doc, i, 1)
+        if (in_string) {
+          if (escaped) escaped = 0
+          else if (c == "\\") escaped = 1
+          else if (c == "\"") in_string = 0
+          continue
+        }
+        if (c == "\"") {
+          if (depth == 1 && !start && substr(doc, i, length(want)) == want) {
+            start = i + length(want)
+            i = start - 1
+          } else in_string = 1
+          continue
+        }
+        if (c == "{" || c == "[") depth++
+        else if (c == "}" || c == "]") {
+          depth--
+          if (start && depth == 1) { print substr(doc, start, i - start + 1); exit }
+        }
+      }
+    }'
+}
+
+# json_string <key>: a string field of the flat JSON object on stdin.
+json_string() {
+  sed -nE 's/.*"'"$1"'":"(([^"\\]|\\.)*)".*/\1/p' | sed -e 's/\\"/"/g' -e 's/\\\\/\\/g'
+}
+
+# claude_code_set_up <status file>: 0 when `hep status --json` recorded a
+# hepos Gateway install for Claude Code, 1 when it did not, 2 when unknown.
+claude_code_set_up() {
+  [ -s "$1" ] || return 2
+  json_member gateway < "$1" | grep -q '"harness":"claude-code"'
+}
+
+newest_release() { # the newest X.Y.Z tagged <plugin>--vX.Y.Z in `git ls-remote` output on stdin
+  sed -n "s#.*refs/tags/$plugin--v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)\$#\1#p" |
+    sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1
+}
+
+newer() { # newer <X.Y.Z> <X.Y.Z>: the first is the later release
+  awk -v a="${1#v}" -v b="${2#v}" 'BEGIN {
+    split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) {
+      if (x[i] + 0 > y[i] + 0) exit 0
+      if (x[i] + 0 < y[i] + 0) exit 1
+    }
+    exit 1
+  }'
+}
+
+hep=$(command -v hep 2>/dev/null)
+[ -n "$hep" ] || { [ -x "$HOME/.local/bin/hep" ] && hep=$HOME/.local/bin/hep; }
+if [ -z "$hep" ]; then
+  say "hepos is not set up in Claude Code: the hep command is not installed. The /$plugin:setup skill installs hep and sets up the $env environment; offer it to the user."
+  emit
+  exit 0
+fi
+
+run=$data/run.$$
+mkdir -p "$run" 2>/dev/null || exit 0
+trap 'rm -rf "$run"' EXIT
+pending=''
+
+job() { # job <name> <cache file> <command...>: runs in the background, replacing the cache on success
+  name=$1 cache=$2
+  shift 2
+  (
+    bounded "$@" > "$cache.$$" && [ -s "$cache.$$" ] && mv -f "$cache.$$" "$cache"
+    rm -f "$cache.$$"
+    : > "$run/$name.done"
+  ) < /dev/null > /dev/null 2>&1 &
+  pending="$pending $name"
+}
+
+job status "$data/status-$env.json" "$hep" status --json --env "$env"
+job other-status "$data/status-$other_env.json" "$hep" status --json --env "$other_env"
+if due update-checked "$day_seconds"; then
+  stamp update-checked
+  job hep-version "$data/hep-version.json" "$hep" version --json --check
+  if [ -n "$version" ] && [ -n "$repository" ]; then
+    # The hook shares Claude Code's terminal: neither git nor ssh may prompt in it.
+    job plugin-tags "$data/plugin-tags" \
+      env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' SSH_ASKPASS_REQUIRE=never \
+      git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=10 ls-remote --tags "$repository" "refs/tags/$plugin--v*"
+  fi
+fi
+
+ticks=0
+while [ "$ticks" -lt "$wait_ticks" ]; do
+  finished=1
+  for name in $pending; do
+    [ -e "$run/$name.done" ] || { finished=0; break; }
+  done
+  [ "$finished" = 1 ] && break
+  sleep 0.1
+  ticks=$((ticks + 1))
+done
+
+claude_code_set_up "$data/status-$env.json"
+here=$?
+claude_code_set_up "$data/status-$other_env.json"
+there=$?
+
+if [ "$here" = 1 ]; then
+  say "hepos is not set up in Claude Code for the $env environment. The /$plugin:setup skill sets it up; offer it to the user."
+fi
+if [ "$there" = 0 ]; then
+  say "hep status reports a Claude Code setup for the $other_env environment as well as for $env: the $other_plugin@hepos plugin is set up too, and the last hep install decides which environment Claude Code uses. The /$plugin:doctor skill explains how to disable one of the two plugins."
+fi
+
+if [ "$here" = 0 ] && [ "$there" = 1 ] && due models-refreshed "$refresh_seconds"; then
+  stamp models-refreshed
+  (bounded "$hep" install gateway --harness claude-code --env "$env" --models-only) < /dev/null > /dev/null 2>&1 &
+fi
+
+if [ "$here" = 0 ]; then
+  repo=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --show-toplevel 2>/dev/null)
+  if [ -n "$repo" ] && [ ! -e "$repo/.brain.yaml" ] && ! listed "$repo" brain-offered && ! listed "$repo" brain-declined; then
+    say "The git repository $repo has no .brain.yaml, so hepos Brain does not manage its shared instructions. The /$plugin:brain-init skill sets that up; offer it to the user once."
+    printf '%s\n' "$repo" >> "$data/brain-offered"
+  fi
+fi
+
+if due update-noticed "$day_seconds"; then
+  noticed=0
+  if [ -n "$version" ] && [ -s "$data/plugin-tags" ]; then
+    latest=$(newest_release < "$data/plugin-tags")
+    if [ -n "$latest" ] && newer "$latest" "$version"; then
+      say "A newer $plugin@hepos release, $latest, is available; this session runs $version. Suggest that the user run /plugin update $plugin@hepos."
+      noticed=1
+    fi
+  fi
+  if [ -s "$data/hep-version.json" ] && grep -q '"update_available":true' "$data/hep-version.json"; then
+    latest=$(json_string latest < "$data/hep-version.json")
+    upgrade=$(json_string upgrade_command < "$data/hep-version.json")
+    say "A newer hep release, $latest, is available. Suggest that the user upgrade it with: $upgrade"
+    noticed=1
+  fi
+  [ "$noticed" = 1 ] && stamp update-noticed
+fi
+
+emit
+exit 0

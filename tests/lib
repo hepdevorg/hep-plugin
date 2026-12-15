@@ -1,0 +1,136 @@
+# Sourced by each tests/*.sh: assertions and fixtures for testing the hook and
+# the scripts with fake `hep` executables, a scratch CLAUDE_PLUGIN_DATA and
+# local git repositories: no network and no real hep. Each hook run gets a copy
+# of plugins/hep (or of a hep-qa generated from it), its own HOME and
+# PATH=<fake bin>:/usr/bin:/bin. Each test file prints TAP-like lines and ends
+# with `exit "$failed"`.
+# shellcheck shell=sh disable=SC2034,SC2329 # variables and helpers are for the test files
+set -u
+
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+system_path=/usr/bin:/bin
+python=$(command -v python3) || { echo 'tests: needs python3 (to read the hook output as JSON)' >&2; exit 1; }
+if PATH=$system_path command -v hep >/dev/null 2>&1; then
+  echo "tests: $system_path has a hep; the missing-hep tests need it absent" >&2
+  exit 1
+fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/hep-plugin-test.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
+  GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+failed=0
+
+# --- Assertions --------------------------------------------------------------
+
+check() { # check <description> <command...>
+  description=$1
+  shift
+  if "$@"; then
+    echo "ok - $description"
+  else
+    echo "not ok - $description"
+    failed=1
+  fi
+}
+contains() { case $1 in *"$2"*) return 0 ;; esac; echo "#   [$1] lacks [$2]" >&2; return 1; }
+lacks() { case $1 in *"$2"*) echo "#   [$1] has [$2]" >&2; return 1 ;; esac; return 0; }
+eq() { [ "$1" = "$2" ] || { echo "#   expected [$2], got [$1]" >&2; return 1; }; }
+lines() { if [ -z "$1" ]; then echo 0; else printf '%s\n' "$1" | wc -l | tr -d ' '; fi; }
+calls() { grep -c -- "$1" "$case_dir/fake/calls" 2>/dev/null || true; }
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
+wait_for_calls() { # wait_for_calls <count> <pattern>: up to 3 s for the fake hep to have been called so
+  n=0
+  while [ "$n" -lt 30 ]; do
+    [ "$(calls "$2")" -ge "$1" ] && return 0
+    sleep 0.1
+    n=$((n + 1))
+  done
+  return 1
+}
+
+# --- Fixtures ----------------------------------------------------------------
+
+# status_json <env> <gateway installs>: `hep status --json` as hep prints it:
+# compact, its product keys in no fixed order, and a hepm install for Claude
+# Code in every document, so only the Gateway's installs can count as Setup.
+status_json() {
+  printf '{"registry":{"env":"%s","api":"https://api.registry.hep.dev","key":"unavailable","packages":[],"config":[],"drift":[]},' "$1"
+  printf '"hepm":{"env":"%s","server":"hepm","endpoint":"https://gw.mcp.hep.dev/","key":"unavailable","installs":[{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","installed_at":"2026-12-14T18:10:21Z","files":["/home/u/.claude.json"],"drift":[],"found":true,"outdated":false}]},' "$1"
+  printf '"gateway":{"session":{"subject":"01a1","email":"a@example.com","workspace_name":"Founders \\"core\\" {team}","signed_in":true},"env":"%s","provider":"hep","key":"unavailable","installs":[%s],"models":0,"opencode_key_stale":false},' "$1" "$2"
+  printf '"suite":{"env":"%s","server":"suite","endpoint":"https://mcp.os.hep.dev/","installs":[]}}\n' "$1"
+}
+claude_code_install='{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","harness_version":"2.1.309","files":["/home/u/.claude/settings.json"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"session","signed_in":true,"models":{"count":12,"ok":true,"live":true}}}'
+omp_install='{"harness":"omp","name":"omp","profile":"default","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
+
+
+# generated_tree: $work/tree, the repository's marketplace, plugins and
+# scripts, with hep-qa generated from the working tree's plugins/hep.
+tree=$work/tree
+generated_tree() {
+  [ ! -d "$tree" ] || return 0
+  mkdir "$tree"
+  cp -R "$repo_root/.claude-plugin" "$repo_root/plugins" "$repo_root/scripts" "$tree/"
+  "$tree/scripts/generate-hep-qa" || { echo 'tests: scripts/generate-hep-qa failed' >&2; exit 1; }
+}
+
+new_case() { # new_case <name> [<plugin>]: a copy of plugins/hep (or <plugin>), data, home, project and a fake hep that answers from $case_dir/fake
+  case_dir=$work/$1
+  case_path=$system_path
+  mkdir -p "$case_dir/bin" "$case_dir/home" "$case_dir/data" "$case_dir/project" "$case_dir/fake"
+  generated_tree
+  cp -R "$tree/plugins/${2:-hep}" "$case_dir/plugin"
+  cat > "$case_dir/bin/hep" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_HEP/calls"
+if [ -e "$FAKE_HEP/hang" ]; then
+  echo "$$" >> "$FAKE_HEP/hanging"
+  exec sleep 6
+fi
+case $1 in
+  status)
+    env=prod
+    while [ "$#" -gt 0 ]; do
+      [ "$1" = --env ] && env=$2
+      shift
+    done
+    cat "$FAKE_HEP/status-$env.json" 2>/dev/null || exit 1
+    ;;
+  version) cat "$FAKE_HEP/version.json" 2>/dev/null || exit 1 ;;
+  *) exit 2 ;;
+esac
+EOF
+  chmod +x "$case_dir/bin/hep"
+  printf '{"version":"v0.1.4","go":"go1.27.3","platform":"linux/amd64","latest":"v0.1.4","update_available":false,"upgrade_command":"brew upgrade hepdevorg/hep/hep"}\n' > "$case_dir/fake/version.json"
+  set_manifest repository "file://$case_dir/remote.git"
+}
+set_up() { status_json "$1" "$claude_code_install" > "$case_dir/fake/status-$1.json"; }
+not_set_up() { status_json "$1" "$omp_install" > "$case_dir/fake/status-$1.json"; }
+set_manifest() { # set_manifest <field> <value>
+  sed "s#^\\(  \"$1\": \"\\)[^\"]*\"#\\1$2\"#" "$case_dir/plugin/.claude-plugin/plugin.json" > "$case_dir/manifest" &&
+    mv "$case_dir/manifest" "$case_dir/plugin/.claude-plugin/plugin.json"
+}
+run_hook() { # runs the hook; sets status, elapsed_ms and context (the additionalContext, or INVALID)
+  started=$(now_ms)
+  env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+    CLAUDE_PLUGIN_ROOT="$case_dir/plugin" CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" \
+    sh "$case_dir/plugin/scripts/session-start" < /dev/null > "$case_dir/out" 2> "$case_dir/err"
+  status=$?
+  elapsed_ms=$(($(now_ms) - started))
+  context=$("$python" - "$case_dir/out" <<'EOF'
+import json, sys
+text = open(sys.argv[1]).read()
+if not text.strip():
+    sys.exit(0)
+try:
+    out = json.loads(text)["hookSpecificOutput"]
+    assert out["hookEventName"] == "SessionStart"
+    print(out["additionalContext"])
+except Exception:
+    print("INVALID")
+    print("#   not a SessionStart JSON object: " + text, file=sys.stderr)
+EOF
+)
+}
+add_skill() { # add_skill <repository> <name> <text>: a skills/<name>/SKILL.md in a hepdevorg/skills-like repository
+  mkdir -p "$1/skills/$2" && printf -- '---\nname: %s\n---\n%s\n' "$2" "$3" > "$1/skills/$2/SKILL.md"
+}

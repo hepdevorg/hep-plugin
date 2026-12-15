@@ -1,0 +1,63 @@
+#!/bin/sh
+# Usage: scripts/release <X.Y.Z> [<skills commit>]
+#
+# Releases the hep plugin from a clean main: sets the version in
+# plugins/hep/.claude-plugin/plugin.json, re-vendors the Built-in skills at
+# <skills commit> when given (scripts/vendor-skills), regenerates
+# plugins/hep-qa, commits, and tags the commit hep--vX.Y.Z. A version may stay
+# the same only while it has no tag, as the first release does. It pushes nothing;
+# it prints the push command. A refused or failed release leaves the tree and
+# the tags as they were.
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+manifest=plugins/hep/.claude-plugin/plugin.json
+
+fail() {
+  echo "release: $*" >&2
+  exit 1
+}
+
+newer() { # newer <X.Y.Z> <X.Y.Z>: the first is the later release
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) {
+      if (x[i] + 0 > y[i] + 0) exit 0
+      if (x[i] + 0 < y[i] + 0) exit 1
+    }
+    exit 1
+  }'
+}
+
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || fail 'usage: scripts/release <X.Y.Z> [<skills commit>]'
+version=$1
+printf '%s\n' "$version" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' ||
+  fail "$version is not a version X.Y.Z (digits only, no leading zeros, no v)"
+tag=hep--v$version
+
+cd "$root"
+branch=$(git symbolic-ref --quiet --short HEAD) || fail 'HEAD is detached; release from main'
+[ "$branch" = main ] || fail "on branch $branch; release from main"
+[ -z "$(git status --porcelain --untracked-files=all)" ] || fail 'the working tree has changes; commit or stash them first'
+current=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$manifest")
+[ -n "$current" ] || fail "$manifest has no version"
+if newer "$current" "$version"; then
+  fail "$version is older than the current version, $current"
+fi
+if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
+  fail "the tag $tag exists"
+fi
+
+start=$(git rev-parse HEAD)
+trap 'git reset --quiet --hard "$start" && git clean --quiet -fd -- plugins' EXIT
+sed "s/^\\(  \"version\": *\\)\"[^\"]*\"/\\1\"$version\"/" "$manifest" > "$manifest.new"
+mv "$manifest.new" "$manifest"
+[ "$#" -eq 1 ] || scripts/vendor-skills "$2"
+scripts/generate-hep-qa
+git add --all -- plugins
+git diff --cached --quiet || git commit --quiet -m "Release hep $version"
+git tag -a "$tag" -m "hep $version"
+trap - EXIT
+
+echo "Committed and tagged $tag. Publish it with:"
+echo "  git push --atomic origin main $tag"

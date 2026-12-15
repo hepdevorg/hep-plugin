@@ -34,6 +34,14 @@ jobs:
       - run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
       - run: make validate
 
+  generated:
+    name: hep-qa generated from hep
+    runs-on: *runner
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - run: make generated
+
   test:
     name: Hook and script tests
     runs-on: *runner
