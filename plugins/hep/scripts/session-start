@@ -14,7 +14,7 @@ data=${CLAUDE_PLUGIN_DATA:-}
 { [ -n "$data" ] && mkdir -p "$data"; } 2>/dev/null || exit 0
 
 wait_ticks=20         # tenths of a second to wait for hep and git
-job_seconds=20        # bound on a background hep or git run, where timeout(1) exists
+job_seconds=20        # bound on a background hep or git run
 refresh_seconds=21600 # Model refresh: at most every 6 h
 day_seconds=86400     # update check and Update notice: at most once a day
 
@@ -57,12 +57,22 @@ stamp() { printf '%s\n' "$now" > "$data/$1"; }
 
 listed() { [ -f "$data/$2" ] && grep -Fqx -- "$1" "$data/$2"; }
 
+# bounded <command...>: runs the command, stopping it after $job_seconds. A
+# watchdog rather than timeout(1), which macOS does not ship.
 bounded() {
-  if command -v timeout >/dev/null 2>&1; then
-    timeout "$job_seconds" "$@"
-  else
-    "$@"
-  fi
+  "$@" &
+  pid=$!
+  (
+    trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+    sleep "$job_seconds" &
+    sleeper=$!
+    wait "$sleeper" && kill "$pid" 2>/dev/null
+  ) > /dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid"
+  rc=$?
+  kill "$watchdog" 2>/dev/null
+  return "$rc"
 }
 
 # json_member <key>: the object a top-level key of the JSON document on stdin
@@ -154,7 +164,10 @@ if due update-checked "$day_seconds"; then
   stamp update-checked
   job hep-version "$data/hep-version.json" "$hep" version --json --check
   if [ -n "$version" ] && [ -n "$repository" ]; then
-    job plugin-tags "$data/plugin-tags" env GIT_TERMINAL_PROMPT=0 git ls-remote --tags "$repository" "refs/tags/$plugin--v*"
+    # The hook shares Claude Code's terminal: neither git nor ssh may prompt in it.
+    job plugin-tags "$data/plugin-tags" \
+      env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' SSH_ASKPASS_REQUIRE=never \
+      git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=10 ls-remote --tags "$repository" "refs/tags/$plugin--v*"
   fi
 fi
 
@@ -181,7 +194,7 @@ if [ "$there" = 0 ]; then
   say "hep status reports a Claude Code setup for the $other_env environment as well as for $env: the $other_plugin@hepos plugin is set up too, and the last hep install decides which environment Claude Code uses. The /$plugin:doctor skill explains how to disable one of the two plugins."
 fi
 
-if [ "$here" = 0 ] && [ "$there" != 0 ] && due models-refreshed "$refresh_seconds"; then
+if [ "$here" = 0 ] && [ "$there" = 1 ] && due models-refreshed "$refresh_seconds"; then
   stamp models-refreshed
   (bounded "$hep" install gateway --harness claude-code --env "$env" --models-only) < /dev/null > /dev/null 2>&1 &
 fi

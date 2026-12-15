@@ -40,9 +40,10 @@ coming `hep install --harness claude-code`
 ([planning#358](https://github.com/hepdevorg/planning/issues/358)) also registers the marketplace and
 enables the plugin, so the last two lines become unnecessary.
 
-The plugin and `hep` never write Claude Code settings on their own: `hep` does every write, and only
-when you run Setup. Third-party marketplaces don't update on their own; turn on auto-update for
-`hepos` in `/plugin`, or run `/plugin update hep@hepos` when the plugin tells you a release is out.
+The plugin never writes Claude Code settings: `hep` does every write, when you run Setup and every 6 h
+when the session-start hook refreshes the models (`hep install gateway --models-only`). Third-party
+marketplaces don't update on their own; turn on auto-update for `hepos` in `/plugin`, or run
+`/plugin update hep@hepos` when the plugin tells you a release is out.
 
 ## What the plugin does
 
