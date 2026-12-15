@@ -1,16 +1,16 @@
 #!/bin/sh
 # Usage: scripts/validate <plugin or marketplace directory>...
 #
-# `claude plugin validate --strict`, except that hep-qa may lack a version:
-# it follows main and is never released (README "Two plugins"). Every other
-# error or warning fails. Plugin directory findings are not counted, as
-# --strict does not count them.
+# `claude plugin validate --strict` on each directory at once, except that
+# hep-qa may lack a version: it follows main and is never released (README
+# "Two plugins"). Every other error or warning fails. Plugin directory findings
+# are not counted, as --strict does not count them.
 set -eu
 
 [ "$#" -ge 1 ] || { echo 'usage: scripts/validate <directory>...' >&2; exit 2; }
-failed=0
-for target in "$@"; do
-  if claude plugin validate "$target" --json | perl -MJSON::PP -e '
+
+validate() { # validate <directory>: prints its problems; fails when it has any
+  claude plugin validate "$1" --json | perl -MJSON::PP -e '
     sub json_file { local $/; open my $f, "<", $_[0] or die "$_[0]: $!\n"; decode_json(<$f>) }
     my $report = do { local $/; decode_json(<STDIN>) };
     my $manifest = $report->{manifest};
@@ -24,17 +24,40 @@ for target in "$@"; do
     }
     my @problems;
     for my $part ($manifest, @{ $report->{contents} || [] }) {
-      push @problems, map { "error: $_->{path}: $_->{message}" } @{ $part->{errors} || [] };
-      push @problems, map { "warning: $_->{path}: $_->{message}" }
+      my $file = $part->{file} // $manifest->{file};
+      push @problems, map { "error: $file: $_->{path}: $_->{message}" } @{ $part->{errors} || [] };
+      push @problems, map { "warning: $file: $_->{path}: $_->{message}" }
         grep { !($part == $manifest && unversioned_by_design($_)) } @{ $part->{warnings} || [] };
     }
-    binmode STDERR, ":utf8";
-    print STDERR "$_\n" for @problems;
+    binmode STDOUT, ":utf8";
+    print "$_\n" for @problems;
     exit(@problems ? 1 : 0);
-  '; then
-    echo "$target: valid"
+  ' 2>&1
+}
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/validate.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+n=0
+for target in "$@"; do
+  n=$((n + 1))
+  (
+    if validate "$target" > "$work/$n"; then
+      echo "$target: valid" >> "$work/$n"
+    else
+      echo "$target: invalid" >> "$work/$n"
+    fi
+  ) &
+done
+wait
+
+failed=0
+n=0
+for target in "$@"; do
+  n=$((n + 1))
+  if grep -Fqx -- "$target: valid" "$work/$n"; then
+    cat "$work/$n"
   else
-    echo "$target: invalid" >&2
+    cat "$work/$n" >&2
     failed=1
   fi
 done

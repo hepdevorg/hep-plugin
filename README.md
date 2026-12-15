@@ -124,7 +124,8 @@ scripts/release                   releases hep
 scripts/validate                  claude plugin validate --strict, allowing hep-qa no version
 scripts/vendor-skills             vendors the Built-in skills
 docs/hep-contract.md              every hep command and field the plugin uses
-tests/run                         the tests
+tests/run                         runs the tests, tests/*.sh, eight files at a time
+tests/lib                         their assertions and fixtures
 ```
 
 ### Two plugins
@@ -135,8 +136,11 @@ no `version` (so Claude Code follows `main` by commit SHA), `env` becomes `qa`, 
 `.mcp.json` becomes `https://gw.mcp.qa.hepinfra.dev/`. The hook and skills read the environment and
 the plugin name from those files, so every other file stays the same, except text naming the plugin
 the way Claude Code does: `/hep:<skill>` and `hep:<skill>` (for any of the plugin's skills, commands,
-agents and MCP servers), `plugin:hep:<server>`, `hep@hepos` and the data directory `hep-hepos` become
-`hep-qa`'s, and the same names of `hep-qa`, which in `hep` mean the other plugin, become `hep`'s.
+agents and MCP servers), `plugin:hep:<server>`, the MCP tool prefix `mcp__plugin_hep_<server>__`,
+`hep@hepos` and the data directory `hep-hepos` become `hep-qa`'s, and the same names of `hep-qa`, which
+in `hep` mean the other plugin, become `hep`'s. So text in `plugins/hep` must name plugins relative to
+itself: `hep@hepos` means "this plugin" and `hep-qa@hepos` "the other one". A sentence naming both
+outright ("`hep@hepos` is prod") would come out reversed in `hep-qa`.
 
 `make check` (and CI) fails when `plugins/hep-qa` is not what the generator makes from `plugins/hep`.
 
@@ -166,8 +170,8 @@ make check   # hep-qa is current, scripts/validate, tests/run, and shellcheck wh
 ```
 
 `tests/run` runs the hook against fake `hep` executables and local git repositories, with no network,
-and tests the generator, the validation and the release flow. It needs `python3`, `perl`, `git` and
-`claude` (for `claude plugin validate`).
+and tests the generator, `scripts/validate` (against a fake `claude`) and the release flow. It needs
+`python3`, `perl` and `git`. `tests/run tests/<file>.sh` runs one file.
 
 To change the Built-in skills, run `scripts/vendor-skills <commit>` with a `hepdevorg/skills` commit:
 it replaces the skills the previous pin vendored, refuses a skill named like one of the plugin's own,

@@ -28,12 +28,10 @@ jobs:
         with:
           ref: ${{ env.CI_HEAD }}
           persist-credentials: false
-      - &node
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-      - &claude
-        run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
       - run: make validate
 
   generated:
@@ -50,8 +48,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - *checkout
-      - *node
-      - *claude
       - run: make test
 
   lint:

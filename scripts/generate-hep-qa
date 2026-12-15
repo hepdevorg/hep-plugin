@@ -4,9 +4,10 @@
 # Generates the QA plugin, plugins/hep-qa, from plugins/hep:
 # plugin.json named hep-qa without a version, env qa, and hepm at the QA URL.
 # Every other file is copied, except that a name Claude Code gives the plugin
-# (/hep:<skill>, hep:<skill>, plugin:hep:<server>, hep@hepos, the data
-# directory hep-hepos) becomes hep-qa's, and one naming hep-qa becomes hep's,
-# so text about the other plugin still names the other plugin.
+# (/hep:<skill>, hep:<skill>, plugin:hep:<server>, mcp__plugin_hep_<server>__,
+# hep@hepos, the data directory hep-hepos) becomes hep-qa's, and one naming
+# hep-qa becomes hep's, so text about the other plugin still names the other
+# plugin. Text in plugins/hep must therefore name plugins relative to itself.
 # --check generates into a scratch directory and fails when plugins/hep-qa
 # differs from it.
 # shellcheck disable=SC2016 # the single-quoted arguments are Perl, expanded by perl
@@ -27,6 +28,8 @@ json() { # json <file> <perl expression over $j>: prints the expression's value
   perl -MJSON::PP -e 'local $/; open my $f, "<", $ARGV[0] or die "$ARGV[0]: $!\n"; my $j = decode_json(<$f>); print eval($ARGV[1]) // ""' "$1" "$2"
 }
 
+servers() { [ ! -f "$source/.mcp.json" ] || json "$source/.mcp.json" 'join "\n", sort keys %{$j->{mcpServers}}'; }
+
 # The names Claude Code puts after "<plugin>:": skills, commands, agents and MCP servers.
 entry_names() {
   for path in "$source"/skills/*/SKILL.md "$source"/commands/*.md "$source"/agents/*.md; do
@@ -36,7 +39,7 @@ entry_names() {
       *) basename "$path" .md ;;
     esac
   done
-  [ ! -f "$source/.mcp.json" ] || json "$source/.mcp.json" 'join "\n", sort keys %{$j->{mcpServers}}'
+  servers
 }
 
 generate() { # generate <directory>
@@ -46,15 +49,20 @@ generate() { # generate <directory>
   marketplace=$(json "$root/.claude-plugin/marketplace.json" '$j->{name}')
   [ -n "$marketplace" ] || fail '.claude-plugin/marketplace.json has no name'
   names=$(entry_names | tr '\n' ' ')
+  server_names=$(servers | tr '\n' ' ')
 
   rm -rf "$out"
   cp -R "$source" "$out"
-  find "$out" -type f -exec env FROM="$plugin" TO="$qa_plugin" MARKETPLACE="$marketplace" NAMES="$names" perl -i -pe '
+  find "$out" -type f -exec env FROM="$plugin" TO="$qa_plugin" MARKETPLACE="$marketplace" NAMES="$names" SERVERS="$server_names" perl -i -pe '
     BEGIN {
-      my $entries = join "|", map quotemeta, split " ", $ENV{NAMES};
-      $suffix = qr/(?::(?:$entries)|[\@-]\Q$ENV{MARKETPLACE}\E)(?![\w-])/;
+      sub any_of { my @names = split " ", shift; @names ? join "|", map quotemeta, @names : "(?!)" }
+      my ($entries, $servers) = (any_of($ENV{NAMES}), any_of($ENV{SERVERS}));
+      $named = qr/(?<![\w.-])(\Q$ENV{TO}\E|\Q$ENV{FROM}\E)(?=(?::(?:$entries)|[\@-]\Q$ENV{MARKETPLACE}\E)(?![\w-]|\.\w))/;
+      $tool = qr/(?<=mcp__plugin_)(\Q$ENV{TO}\E|\Q$ENV{FROM}\E)(?=_(?:$servers)__)/;
+      sub other { $_[0] eq $ENV{FROM} ? $ENV{TO} : $ENV{FROM} }
     }
-    s/(?<![\w.-])(\Q$ENV{TO}\E|\Q$ENV{FROM}\E)(?=$suffix)/$1 eq $ENV{FROM} ? $ENV{TO} : $ENV{FROM}/ge
+    s/$named/other($1)/ge;
+    s/$tool/other($1)/ge;
   ' {} +
 
   manifest=$out/.claude-plugin/plugin.json
