@@ -40,6 +40,7 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const script = join(root, "scripts", "session-start");
 const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
 const dataDir = join(stateHome, "hep-plugin", "{{harness}}-{{plugin}}");
+const maxSessions = 1000;
 
 // OpenCode finds no skills in a plugin: each skills/<id>/SKILL.md is added with its frontmatter's
 // description and the Markdown after the frontmatter as its content, as OpenCode reads a skill file.
@@ -70,7 +71,8 @@ export default {
 
     // A session's lines are worked out once, at its first model call, and go into every model call
     // of the session: OpenCode rebuilds the system instructions for each call. Subagent sessions get
-    // none.
+    // none. A failure adds nothing: a rejected hook would fail the model call. The newest sessions'
+    // lines are kept; an evicted session that calls again runs the script again.
     const notes = new Map<string, Promise<string>>();
     await ctx.session.hook("context", async (call) => {
       let pending = notes.get(call.sessionID);
@@ -80,9 +82,10 @@ export default {
           () => "",
         );
         notes.set(call.sessionID, pending);
+        if (notes.size > maxSessions) notes.delete(notes.keys().next().value!);
       }
       const text = await pending;
-      if (text !== "") call.system.push({ type: "text", text });
+      if (text !== "") call.system.push({ type: "text", text: `At this session's start (hep plugin): ${text}` });
     });
   },
 };

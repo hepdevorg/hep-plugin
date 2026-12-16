@@ -4,9 +4,10 @@
 # shellcheck source=tests/lib disable=SC2016 # $XDG_STATE_HOME is text in a description
 . "$(dirname -- "$0")/lib"
 
-# opencode <session directory> <session subpath> <parent session, or none>: sets up the case's
-# plugin with a fake context, then makes two model calls of one session; sets result: the
-# plugin's id, its skills, MCP servers and hooks, and the system texts each call got.
+# opencode <session directory> <session subpath> <parent session, none, or fail>: sets up the case's
+# plugin with a fake context (whose session.get throws for fail), then makes two model calls of one
+# session; sets result: the plugin's id, its skills, MCP servers and hooks, and the system texts
+# each call got.
 opencode() {
   node=$(command -v node) || { echo 'tests: needs node 22.18 or later (to load the TypeScript plugin)' >&2; exit 1; }
   [ -f "$work/opencode.mjs" ] || cat > "$work/opencode.mjs" <<'EOF'
@@ -20,6 +21,7 @@ const ctx = {
   mcp: { async transform(edit) { edit({ set: (name, config) => { servers[name] = config; } }); } },
   session: {
     async get({ sessionID }) {
+      if (parent === "fail") throw new Error(`no session ${sessionID}`);
       return { id: sessionID, ...(parent === "none" ? {} : { parentID: parent }), location: { directory }, subpath };
     },
     async hook(name, callback) { hooks[name] = callback; },
@@ -39,6 +41,8 @@ EOF
 }
 opencode_install='{"harness":"opencode","name":"OpenCode","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 
+missing_line="At this session's start (hep plugin): hepos is not set up in OpenCode: the hep command is not installed. The @hep-setup skill installs hep and sets up the prod environment; offer it to the user."
+
 new_case opencode-plugin opencode/hep
 rm "$case_dir/bin/hep"
 opencode "$case_dir/project" '' none
@@ -52,7 +56,7 @@ check 'OpenCode plugin: a skill has its SKILL.md path, its description and the M
 check 'OpenCode plugin: registers hepm at the prod URL as a remote server' \
   eq "$(field 'servers')" "{'hepm': {'type': 'remote', 'url': 'https://gw.mcp.hep.dev/'}}"
 check 'OpenCode plugin: the script'"'"'s line goes into the system instructions of every model call of the session' \
-  eq "$(field 'calls')" "[['hepos is not set up in OpenCode: the hep command is not installed. The @hep-setup skill installs hep and sets up the prod environment; offer it to the user.'], ['hepos is not set up in OpenCode: the hep command is not installed. The @hep-setup skill installs hep and sets up the prod environment; offer it to the user.']]"
+  eq "$(field 'calls')" "[[\"$missing_line\"], [\"$missing_line\"]]"
 
 new_case opencode-plugin-once opencode/hep
 opencode "$case_dir/project" '' none
@@ -62,6 +66,16 @@ new_case opencode-plugin-subagent opencode/hep
 opencode "$case_dir/project" '' ses_parent
 check 'OpenCode plugin, subagent session: the script does not run' [ ! -e "$case_dir/fake/calls" ]
 check 'OpenCode plugin, subagent session: no instructions' eq "$(field 'calls')" '[[], []]'
+
+new_case opencode-plugin-get-fails opencode/hep
+rm "$case_dir/bin/hep"
+opencode "$case_dir/project" '' fail
+check 'OpenCode plugin, session.get fails: the model calls go on, with nothing added' eq "$(field 'calls')" '[[], []]'
+
+new_case opencode-plugin-script-fails opencode/hep
+printf '#!/bin/sh\necho "a line from a failed run"\nexit 3\n' > "$case_dir/plugin/scripts/session-start"
+opencode "$case_dir/project" '' none
+check 'OpenCode plugin, the script fails: the model calls go on, with nothing added' eq "$(field 'calls')" '[[], []]'
 
 new_case opencode-plugin-brain opencode/hep
 status_json prod "$opencode_install" > "$case_dir/fake/status-prod.json"

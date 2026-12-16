@@ -34,7 +34,7 @@ the placeholders filled in.
 | hepm only once | `hepm.installs` has no OpenCode entry (hep's own stdio server, also named `hepm`, which this plugin's replaces while it is installed) | `hep uninstall hepm --harness opencode --env prod` |
 | hepm connected | `opencode mcp list` shows `hepm` connected | Needs authentication: run `/mcps` in OpenCode, select `hepm` and sign in (or `opencode mcp auth hepm` in a terminal). Failed to connect: show the error |
 | Registry skills and agents installed | `registry.packages` has a `"kind": "skill"` or `"agent"` entry with `"harness": "opencode"` and no `pending` | `hep install registry --harness opencode --env prod` in a terminal, to pick them |
-| Plugin at its latest version | No `hep--vX.Y.Z` tag is newer than 0.1.0 | `opencode plugin update` (OpenCode also updates it by itself at start and every 24 h, and reloads it) |
+| Plugin at its latest version | No `hep--vX.Y.Z` tag is newer than 0.1.0 | `opencode plugin update` |
 | hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When the command exits 2 or prints no `update_available`, this hep has no release check (hepdevorg/planning#360): report the check as not run |
 
 Close with how many checks passed, failed and were not run.

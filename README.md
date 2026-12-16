@@ -103,8 +103,9 @@ opencode plugin add 'github:hepdevorg/hep-plugin#main::path:opencode/hep'
 ```
 
 It installs `opencode/hep`, whose server part (`server.ts`) adds the skills `hep-setup` and so on
-(mention one as `@hep-setup`), hepm and the session start. OpenCode checks a plugin that follows a
-branch at start and every 24 h and reloads it when `main` moves; `opencode plugin update` does it now.
+(mention one as `@hep-setup`), hepm and the session start. OpenCode flags it as outdated at start
+(checked at most daily) when `main` has moved. Update it with `opencode plugin update`, or with ctrl+u
+in the plugins dialog.
 At the next session the plugin offers `@hep-setup`, which installs `hep` when it is missing, signs you
 in, runs `hep install gateway --harness opencode`, installs the Registry skills and agents you pick,
 offers Brain, and asks you to restart OpenCode. After the restart, sign in to the Gateway with
@@ -192,7 +193,9 @@ OpenCode plugin adds it (`ctx.mcp.transform`) as the remote server `hepm` (`hepm
 `/mcps` or with `opencode mcp auth hepm`. Brain's tools come through it. The plugin never runs
 `hep install hepm`, whose stdio server would show next to it in omp, in Pi, where it has the same name,
 take its place, and in OpenCode, where it has the same name too, be replaced by it while the plugin is
-installed; the doctor skill flags one in all three (hep never adds it to Claude Code).
+installed; the doctor skill flags one in all three (hep never adds it to Claude Code). In OpenCode the
+plugin's `hepm` replaces any same-name entry of OpenCode's configuration whole, so that entry's
+`disabled`, `timeout`, `headers` and `oauth` are dropped.
 
 ### Session start
 
@@ -219,8 +222,10 @@ The Pi extension (`pi/hep/hep.ts`, in `package.json` under `pi.extensions`) does
 `session_start`, which Pi fires again for `/new`, `/resume` and `/fork` (not for `/reload`), with its state in
 `$XDG_STATE_HOME/hep-plugin/pi-hep/`. The OpenCode plugin (`opencode/hep/server.ts`) runs it at a
 session's first model call (not in subagent sessions), with a 5 s bound, and adds its lines to the
-system instructions of every model call of that session (its `context` hook), with its state in
-`$XDG_STATE_HOME/hep-plugin/opencode-hep/`; OpenCode's plugin server has no notice for the user.
+system instructions of every model call of that session (its `context` hook), prefixed "At this
+session's start (hep plugin): ", with its state in `$XDG_STATE_HOME/hep-plugin/opencode-hep/`;
+OpenCode's plugin server has no notice for the user. A plugin reload (after `opencode plugin update`,
+say) forgets the sessions, so each live session runs the script again at its next model call.
 
 ## Repository layout
 
@@ -284,7 +289,8 @@ equals the frontmatter `name`.
 `plugins/hep`, `omp/hep/package.json`, the omp catalog, the Pi packages and `opencode/hep/package.json`); with auto-update on, Claude
 Code installs it at the next start, omp upgrades it with `omp plugin upgrade hep@hepos` (or at start,
 with `marketplace.autoUpdate: auto`), Pi, which follows `main`, with `pi update --extensions`, and
-OpenCode, which follows `main` too, within a day or with `opencode plugin update`. The
+OpenCode, which follows `main` too and flags it as outdated at start (checked at most daily), with
+`opencode plugin update` or ctrl+u in the plugins dialog. The
 tag `hep--vX.Y.Z` is
 what the session-start hook and `/hep:doctor` read to tell users a release is out. From a clean
 checkout of an up-to-date `main`:

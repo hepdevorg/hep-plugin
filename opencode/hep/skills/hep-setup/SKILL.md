@@ -42,7 +42,7 @@ hep install gateway --harness opencode --env prod --yes
 ```
 
 This adds hep's Gateway plugin, which lists the workspace's models in OpenCode and signs in
-to the Gateway itself, to OpenCode's configuration directory (`$OPENCODE_CONFIG_DIR`, or `~/.config/opencode`).
+to the Gateway itself, to OpenCode's configuration directory (`${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/opencode}`).
 
 Show the user what it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show
 the message and ask the user before re-running with `--force`. For any other non-zero exit, show the

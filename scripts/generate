@@ -188,7 +188,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $vars{gateway_target} = {
       omp => 'the omp profile this session runs (`OMP_PROFILE`, or the default profile when it is unset)',
       pi => q{Pi's agent directory (`$PI_CODING_AGENT_DIR`, or `~/.pi/agent`)},
-      opencode => q{OpenCode's configuration directory (`$OPENCODE_CONFIG_DIR`, or `~/.config/opencode`)},
+      opencode => q{OpenCode's configuration directory (`${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/opencode}`)},
     }->{$harness};
     $vars{gateway_module} = $harness eq 'opencode' ? 'plugin' : 'extension';
     $vars{gateway_login} = $harness eq 'opencode' ? '`/connect`' : '`/login <provider>`';
@@ -205,7 +205,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     'claude-code' => "`/plugin update $plugin\@hepos` (or `claude plugin update $plugin\@hepos`), then restart Claude Code",
     omp => "`omp plugin marketplace update hepos && omp plugin upgrade $plugin\@hepos`, then restart omp",
     pi => '`pi update --extensions`, then restart Pi',
-    opencode => '`opencode plugin update` (OpenCode also updates it by itself at start and every 24 h, and reloads it)',
+    opencode => '`opencode plugin update`',
   }->{$harness};
   $vars{version} = $version if $env eq 'prod';
   my %conditions = ($harness => 1, $env => 1, versioned => $env eq 'prod');
