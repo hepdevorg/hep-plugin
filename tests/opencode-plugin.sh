@@ -1,0 +1,97 @@
+#!/bin/sh
+# The OpenCode plugin (opencode/hep/server.ts, opencode/hep-qa/server.ts), loaded by Node into a fake
+# OpenCode plugin context whose session hook runs the real script, against a fake hep.
+# shellcheck source=tests/lib disable=SC2016 # $XDG_STATE_HOME is text in a description
+. "$(dirname -- "$0")/lib"
+
+# opencode <session directory> <session subpath> <parent session, none, or fail>: sets up the case's
+# plugin with a fake context (whose session.get throws for fail), then makes two model calls of one
+# session; sets result: the plugin's id, its skills, MCP servers and hooks, and the system texts
+# each call got.
+opencode() {
+  node=$(command -v node) || { echo 'tests: needs node 22.18 or later (to load the TypeScript plugin)' >&2; exit 1; }
+  [ -f "$work/opencode.mjs" ] || cat > "$work/opencode.mjs" <<'EOF'
+import { pathToFileURL } from "node:url";
+
+const [plugin, directory, subpath, parent] = process.argv.slice(2);
+const { default: definition } = await import(pathToFileURL(`${plugin}/server.ts`).href);
+const skills = [], servers = {}, hooks = {};
+const ctx = {
+  skill: { async transform(edit) { edit({ add: (skill) => skills.push(skill) }); } },
+  mcp: { async transform(edit) { edit({ set: (name, config) => { servers[name] = config; } }); } },
+  session: {
+    async get({ sessionID }) {
+      if (parent === "fail") throw new Error(`no session ${sessionID}`);
+      return { id: sessionID, ...(parent === "none" ? {} : { parentID: parent }), location: { directory }, subpath };
+    },
+    async hook(name, callback) { hooks[name] = callback; },
+  },
+};
+await definition.setup(ctx);
+const calls = [];
+for (let i = 0; i < 2; i++) {
+  const call = { sessionID: "ses_1", system: [{ type: "text", text: "OpenCode's instructions" }] };
+  await hooks.context(call);
+  calls.push(call.system.slice(1).map((part) => part.text));
+}
+console.log(JSON.stringify({ id: definition.id, skills, servers, hooks: Object.keys(hooks), calls }));
+EOF
+  result=$(env -i PATH="$case_dir/bin:$case_path:$(dirname "$node")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+    XDG_STATE_HOME="$case_dir/state" "$node" "$work/opencode.mjs" "$case_dir/plugin" "$1" "$2" "$3" 2> "$case_dir/err")
+}
+opencode_install='{"harness":"opencode","name":"OpenCode","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
+
+missing_line="At this session's start (hep plugin): hepos is not set up in OpenCode: the hep command is not installed. The @hep-setup skill installs hep and sets up the prod environment; offer it to the user."
+
+new_case opencode-plugin opencode/hep
+rm "$case_dir/bin/hep"
+opencode "$case_dir/project" '' none
+check 'OpenCode plugin: its id is hepos.plugin.hep' eq "$(field 'id')" 'hepos.plugin.hep'
+check 'OpenCode plugin: adds the plugin'"'"'s skills under their folder names' \
+  eq "$(field 'sorted((s["id"], s["name"]) for s in skills)')" \
+  "[('hep-brain', 'hep-brain'), ('hep-brain-init', 'hep-brain-init'), ('hep-doctor', 'hep-doctor'), ('hep-setup', 'hep-setup')]"
+check 'OpenCode plugin: a skill has its SKILL.md path, its description and the Markdown after the frontmatter' \
+  eq "$(field '[(s["path"], s["description"][:31], s["content"] == open(s["path"]).read().split("---\n", 2)[2]) for s in skills if s["id"] == "hep-setup"]')" \
+  "[('$case_dir/plugin/skills/hep-setup/SKILL.md', 'Sets OpenCode up for hepos with', True)]"
+check 'OpenCode plugin: registers hepm at the prod URL as a remote server' \
+  eq "$(field 'servers')" "{'hepm': {'type': 'remote', 'url': 'https://gw.mcp.hep.dev/'}}"
+check 'OpenCode plugin: the script'"'"'s line goes into the system instructions of every model call of the session' \
+  eq "$(field 'calls')" "[[\"$missing_line\"], [\"$missing_line\"]]"
+
+new_case opencode-plugin-once opencode/hep
+opencode "$case_dir/project" '' none
+check 'OpenCode plugin: runs the script once per session, not per model call' eq "$(calls '^status --json --env prod$')" 1
+
+new_case opencode-plugin-subagent opencode/hep
+opencode "$case_dir/project" '' ses_parent
+check 'OpenCode plugin, subagent session: the script does not run' [ ! -e "$case_dir/fake/calls" ]
+check 'OpenCode plugin, subagent session: no instructions' eq "$(field 'calls')" '[[], []]'
+
+new_case opencode-plugin-get-fails opencode/hep
+rm "$case_dir/bin/hep"
+opencode "$case_dir/project" '' fail
+check 'OpenCode plugin, session.get fails: the model calls go on, with nothing added' eq "$(field 'calls')" '[[], []]'
+
+new_case opencode-plugin-script-fails opencode/hep
+printf '#!/bin/sh\necho "a line from a failed run"\nexit 3\n' > "$case_dir/plugin/scripts/session-start"
+opencode "$case_dir/project" '' none
+check 'OpenCode plugin, the script fails: the model calls go on, with nothing added' eq "$(field 'calls')" '[[], []]'
+
+new_case opencode-plugin-brain opencode/hep
+status_json prod "$opencode_install" > "$case_dir/fake/status-prod.json"
+git init -q "$case_dir/project"
+opencode "$case_dir" project none
+check 'OpenCode plugin: runs the script in the session'"'"'s directory and subpath (Brain offer for that repository)' \
+  contains "$(field 'calls[0]')" "The git repository $case_dir/project has no .brain.yaml"
+
+new_case opencode-plugin-qa opencode/hep-qa
+status_json qa "$opencode_install" > "$case_dir/fake/status-qa.json"
+opencode "$case_dir/project" '' none
+check 'OpenCode plugin (hep-qa): its id is hepos.plugin.hep-qa' eq "$(field 'id')" 'hepos.plugin.hep-qa'
+check 'OpenCode plugin (hep-qa): registers hepm-qa at the QA URL' \
+  eq "$(field 'servers')" "{'hepm-qa': {'type': 'remote', 'url': 'https://gw.mcp.qa.hepinfra.dev/'}}"
+check 'OpenCode plugin (hep-qa): set up, nothing to say' eq "$(field 'calls')" '[[], []]'
+check 'OpenCode plugin (hep-qa): keeps its data in $XDG_STATE_HOME/hep-plugin/opencode-hep-qa' \
+  [ -s "$case_dir/state/hep-plugin/opencode-hep-qa/status-qa.json" ]
+
+exit "$failed"

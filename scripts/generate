@@ -3,7 +3,7 @@
 #
 # Writes every plugin of the repository from src/ (README "One source"): for each
 # harness and Plugin environment, the plugin directory (plugins/<plugin> for Claude
-# Code, omp/<plugin> for omp, pi/<plugin> for Pi); the omp catalog,
+# Code, omp/<plugin> for omp, pi/<plugin> for Pi, opencode/<plugin> for OpenCode); the omp catalog,
 # .omp-plugin/marketplace.json, from src/omp-marketplace.json with each plugin's source
 # and the released plugin's version; and package.json, the Pi package of the repository
 # root, which loads pi/hep.
@@ -24,7 +24,7 @@ use JSON::PP;
 
 my $root = abs_path(dirname(__FILE__) . '/..');
 my $src = "$root/src";
-my @managed = ('plugins', 'omp', '.omp-plugin', 'pi', 'package.json');
+my @managed = ('plugins', 'omp', '.omp-plugin', 'pi', 'opencode', 'package.json');
 
 my %plugin_of = (prod => 'hep', qa => 'hep-qa');
 my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hepinfra.dev/');
@@ -46,6 +46,12 @@ my %harnesses = (
     dir => 'pi',
     config => q{Pi's `settings.json`, `mcp.json`, `models.json` or extensions},
     registry_kinds => 'skills',
+  },
+  opencode => {
+    name => 'OpenCode',
+    dir => 'opencode',
+    config => q{OpenCode's `opencode.json`, its plugins or its MCP servers},
+    registry_kinds => 'skills and agents',
   },
 );
 
@@ -167,21 +173,31 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     hepm_url => $hepm_url{$env},
     data => $claude ? '${CLAUDE_PLUGIN_DATA}' : "\${XDG_STATE_HOME:-\$HOME/.local/state}/hep-plugin/$harness-$plugin",
   );
-  # hepm is named like the stdio server `hep install hepm` adds to Pi, so a leftover one
-  # shadows it there instead of showing twice.
-  $vars{hepm} = { 'claude-code' => "plugin:$plugin:hepm", omp => "$plugin:hepm", pi => $env eq 'prod' ? 'hepm' : 'hepm-qa' }->{$harness};
+  # hepm is named like the stdio server `hep install hepm` adds to Pi and OpenCode, so a leftover
+  # one never shows next to it there: in Pi it shadows the plugin's, in OpenCode the plugin's
+  # replaces it.
+  my $hepm_name = $env eq 'prod' ? 'hepm' : 'hepm-qa';
+  $vars{hepm} = { 'claude-code' => "plugin:$plugin:hepm", omp => "$plugin:hepm", pi => $hepm_name, opencode => $hepm_name }->{$harness};
   $vars{hepm_sign_in} = {
     'claude-code' => "run `/mcp`, select `$vars{hepm}` and choose Authenticate",
     omp => "run `/mcp reauth $vars{hepm}` in omp",
     pi => "run `/mcp login $vars{hepm}` in Pi",
+    opencode => "run `/mcps` in OpenCode, select `$vars{hepm}` and sign in (or `opencode mcp auth $vars{hepm}` in a terminal)",
   }->{$harness};
   if (!$claude) {
     $vars{gateway_target} = {
       omp => 'the omp profile this session runs (`OMP_PROFILE`, or the default profile when it is unset)',
       pi => q{Pi's agent directory (`$PI_CODING_AGENT_DIR`, or `~/.pi/agent`)},
+      opencode => q{OpenCode's configuration directory (`${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/opencode}`)},
     }->{$harness};
-    $vars{registry_flag} = { omp => '--agent', pi => '--skill' }->{$harness};
-    $vars{registry_kind} = { omp => 'agent', pi => 'skill' }->{$harness};
+    $vars{gateway_module} = $harness eq 'opencode' ? 'plugin' : 'extension';
+    $vars{gateway_login} = $harness eq 'opencode' ? '`/connect`' : '`/login <provider>`';
+    $vars{registry_flag} = { omp => '--agent', pi => '--skill' }->{$harness} if $harness ne 'opencode';
+    $vars{registry_entry} = {
+      omp => 'a `"kind": "agent"` entry',
+      pi => 'a `"kind": "skill"` entry',
+      opencode => 'a `"kind": "skill"` or `"agent"` entry',
+    }->{$harness};
     $vars{Entry} = "The $h->{name} entry";
     $vars{entry} = "the $h->{name} entry";
   }
@@ -189,6 +205,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     'claude-code' => "`/plugin update $plugin\@hepos` (or `claude plugin update $plugin\@hepos`), then restart Claude Code",
     omp => "`omp plugin marketplace update hepos && omp plugin upgrade $plugin\@hepos`, then restart omp",
     pi => '`pi update --extensions`, then restart Pi',
+    opencode => '`opencode plugin update`',
   }->{$harness};
   $vars{version} = $version if $env eq 'prod';
   my %conditions = ($harness => 1, $env => 1, versioned => $env eq 'prod');
@@ -203,7 +220,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $name =~ /^[a-z0-9]+(?:-[a-z0-9]+)*$/ && length $name <= 64 or fail("skill name $name is not lowercase-hyphen within 64 characters");
     grep { $_ eq $name } values %name_of and fail("two skills of $plugin in $h->{name} are named $name");
     $name_of{$skill} = $name;
-    $skills{$skill} = $claude ? "/$plugin:$name" : "/skill:$name";
+    $skills{$skill} = $claude ? "/$plugin:$name" : $harness eq 'opencode' ? "\@$name" : "/skill:$name";
   }
 
   remove_tree($out);
@@ -218,9 +235,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   }
 
   spew("$out/env", "$env\n");
-  # Pi reads no plugin .mcp.json: its extension registers hepm.
+  # Pi and OpenCode read no plugin .mcp.json: the extension (plugin) registers hepm.
   spew("$out/.mcp.json", json_text({ mcpServers => { hepm => { type => 'http', url => $hepm_url{$env} } } }))
-    unless $harness eq 'pi';
+    unless $harness eq 'pi' || $harness eq 'opencode';
   copy_executable("$src/scripts/session-start", "$out/scripts/session-start");
   if ($claude) {
     my $text = $manifest_text =~ s/^(  "name": *)"hep"/$1"$plugin"/mr;
@@ -230,7 +247,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     copy_executable("$src/scripts/brain-decline", "$out/scripts/brain-decline");
   } else {
     spew("$out/package.json", package_json(package_fields($harness, $env, '.')));
-    spew("$out/$plugin.ts", render(slurp("$src/extension.ts"), \%vars, \%conditions, \%skills, 'src/extension.ts'));
+    # OpenCode finds a local plugin directory's server part as server.ts, not through package.json.
+    my ($module, $file) = $harness eq 'opencode' ? ('opencode.ts', 'server.ts') : ('extension.ts', "$plugin.ts");
+    spew("$out/$file", render(slurp("$src/$module"), \%vars, \%conditions, \%skills, "src/$module"));
   }
 }
 
@@ -242,6 +261,7 @@ sub package_fields { # package_fields <harness> <env> <plugin directory from the
     : $manifest->{description} =~ s/Claude Code/$harnesses{$harness}{name}/r;
   my $resources = $harness eq 'pi'
     ? qq{{\n    "extensions": ["$dir/$plugin.ts"],\n    "skills": ["$dir/skills"]\n  }}
+    : $harness eq 'opencode' ? qq{{\n    ".": "$dir/server.ts"\n  }}
     : qq{{\n    "extensions": ["$dir/$plugin.ts"]\n  }};
   return (
     ['name', json_string("\@hepos/$plugin-$harness")],
@@ -252,7 +272,7 @@ sub package_fields { # package_fields <harness> <env> <plugin directory from the
     ['private', 'true'],
     ['type', '"module"'],
     $harness eq 'pi' ? ['keywords', '["pi-package"]'] : (),
-    [$harness, $resources],
+    [$harness eq 'opencode' ? 'exports' : $harness, $resources],
   );
 }
 

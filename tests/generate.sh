@@ -26,7 +26,7 @@ check 'generate: plugins/hep-qa keeps the reload-models skill' [ -f "$tree/plugi
 
 built_in=$(sed -n 's/^skill hepos-\(.*\)$/hepos-\1 \1/p; s/^skill \(.*\)$/\1/p' "$tree/src/skills.lock" | tr '\n' ' ')
 
-for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa; do
+for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa opencode/hep opencode/hep-qa; do
   dir=$tree/$plugin_dir
   case $plugin_dir in
     */hep) env=prod mcp=https://gw.mcp.hep.dev/ ;;
@@ -34,7 +34,7 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   esac
   check "$plugin_dir: env is $env" eq "$(cat "$dir/env")" "$env"
   case $plugin_dir in
-    pi/*) check "$plugin_dir: no .mcp.json (Pi reads none; the extension registers hepm)" [ ! -e "$dir/.mcp.json" ] ;;
+    pi/* | opencode/*) check "$plugin_dir: no .mcp.json (the harness reads none; the extension or plugin registers hepm)" [ ! -e "$dir/.mcp.json" ] ;;
     *) check "$plugin_dir: hepm is the $env URL" eq "$(json_field "$dir/.mcp.json" 'j["mcpServers"]["hepm"]["url"]')" "$mcp" ;;
   esac
   check "$plugin_dir: the session start script is src/'s, executable" cmp "$tree/src/scripts/session-start" "$dir/scripts/session-start"
@@ -66,6 +66,15 @@ check 'package.json: the repository root is the prod Pi package, loading pi/hep 
   "({'extensions': ['./pi/hep/hep.ts'], 'skills': ['./pi/hep/skills']}, '$(json_field "$tree/src/plugin.json" 'j["version"]')')"
 check 'pi/hep-qa: its package.json is a Pi package root of its own (the pi-qa branch), without a version' \
   eq "$(json_field "$tree/pi/hep-qa/package.json" '(j["pi"], "version" in j)')" "({'extensions': ['./hep-qa.ts'], 'skills': ['./skills']}, False)"
+check 'opencode/hep: skills are named hep-<name>, without reload-models' eq "$(skills_of opencode/hep)" 'hep-brain hep-brain-init hep-doctor hep-setup '
+check 'opencode/hep-qa: the skills pass hep the qa environment and the opencode harness, and install Registry skills and agents' \
+  contains "$(cat "$tree/opencode/hep-qa/skills/hep-qa-setup/SKILL.md")" 'hep install registry --harness opencode --env qa --skill <name>,… --agent <name>,… --yes'
+check 'opencode/hep-qa: a skill names the other skills as OpenCode starts them' \
+  contains "$(cat "$tree/opencode/hep-qa/skills/hep-qa-setup/SKILL.md")" '`@hep-qa-brain-init` skill'
+check 'opencode/hep: its package.json loads server.ts as the server part, with the release version' \
+  eq "$(json_field "$tree/opencode/hep/package.json" '(j["exports"], j["version"])')" \
+  "({'.': './server.ts'}, '$(json_field "$tree/src/plugin.json" 'j["version"]')')"
+check 'opencode/hep-qa: its package.json has no version' eq "$(json_field "$tree/opencode/hep-qa/package.json" '"version" in j')" False
 check 'omp/hep: the Built-in skill is copied as it is, but for its name' \
   eq "$(sed 1,2d "$tree/omp/hep/skills/hep-brain/SKILL.md")" "$(sed 1,2d "$tree/src/skills/hepos-brain/SKILL.md")"
 check 'omp/hep-qa: a skill names the other skills as omp starts them' \

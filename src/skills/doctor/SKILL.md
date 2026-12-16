@@ -28,6 +28,9 @@ Run these, independently:
 {{#if claude-code}}
 - `claude mcp list`.
 {{/if}}
+{{#if opencode}}
+- `opencode mcp list`.
+{{/if}}
 {{#if versioned}}
 - `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/{{plugin}}--v*'`.
 {{/if}}
@@ -39,6 +42,9 @@ Run these, independently:
 {{/if}}
 {{#if pi}}
 - Below, "the Pi entry" of a list is the item with `"harness": "pi"`.
+{{/if}}
+{{#if opencode}}
+- Below, "the OpenCode entry" of a list is the item with `"harness": "opencode"`.
 {{/if}}
 {{#if omp}}
 - The omp profile this session runs, `<profile>` below: `OMP_PROFILE` when it is set (even empty),
@@ -75,7 +81,7 @@ the placeholders filled in.
 |---|---|---|
 | hep on PATH | `command -v hep` finds it | Add `~/.local/bin` to `PATH` in the shell profile |
 | Gateway set up | `gateway.installs` has {{entry}} | Run the `{{skill:setup}}` skill |
-| Gateway signed in | {{Entry}}'s `sign_in.signed_in` is `true` | Its `sign_in.how` (`/login <provider>` inside {{harness_name}}) |
+| Gateway signed in | {{Entry}}'s `sign_in.signed_in` is `true` | Its `sign_in.how` ({{gateway_login}} inside {{harness_name}}) |
 | Gateway answers `/v1/models` | {{Entry}}'s `sign_in.models.ok` is `true` | Show `sign_in.models.error` (or `sign_in.error`) and `hep status --env {{env}}` |
 {{#if omp}}
 | hepm only once | `hepm.installs` has no omp entry (hep's own stdio hepm server would show next to this plugin's `{{hepm}}`, with the same tools) | `hep uninstall hepm --harness omp --omp-profile <profile> --env {{env}}`, then restart omp |
@@ -83,8 +89,13 @@ the placeholders filled in.
 {{#if pi}}
 | hepm only once | `hepm.installs` has no Pi entry (hep's own stdio server, also named `{{hepm}}`, would take this plugin's place and sign in with hep's credential) | `hep uninstall hepm --harness pi --env {{env}}`, then restart Pi |
 {{/if}}
+{{#if opencode}}
+| hepm only once | `hepm.installs` has no OpenCode entry (hep's own stdio server, also named `{{hepm}}`, which this plugin's replaces while it is installed) | `hep uninstall hepm --harness opencode --env {{env}}` |
+| hepm connected | `opencode mcp list` shows `{{hepm}}` connected | Needs authentication: {{hepm_sign_in}}. Failed to connect: show the error |
+{{else}}
 | hepm connected | The user sees `{{hepm}}` connected in `/mcp` (ask them; this skill cannot open it) | {{hepm_sign_in}} |
-| Registry {{registry_kinds}} installed | `registry.packages` has a `"kind": "{{registry_kind}}"` entry with `"harness": "{{harness}}"` and no `pending` | `hep install registry --harness {{harness}} --env {{env}}` in a terminal, to pick them |
+{{/if}}
+| Registry {{registry_kinds}} installed | `registry.packages` has {{registry_entry}} with `"harness": "{{harness}}"` and no `pending` | `hep install registry --harness {{harness}} --env {{env}}` in a terminal, to pick them |
 {{#if versioned}}
 | Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | {{plugin_update}} |
 {{/if}}

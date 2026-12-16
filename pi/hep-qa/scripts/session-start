@@ -1,9 +1,9 @@
 #!/bin/sh
-# Usage: session-start [claude-code | omp <data directory> | pi <data directory>]
+# Usage: session-start [claude-code | omp <data directory> | pi <data directory> | opencode <data directory>]
 #
 # Session start of the hep plugin (README "Session start"), for the harness
 # named by the argument: claude-code (the default) runs it as a SessionStart
-# hook; in omp and Pi the plugin's extension runs it.
+# hook; in omp and Pi the plugin's extension runs it, in OpenCode the plugin.
 #
 # Tells the agent when Setup is missing, when to offer Brain for this
 # repository and when a newer plugin or hep release exists; in Claude Code also
@@ -24,9 +24,12 @@ case $harness in
     project=${CLAUDE_PROJECT_DIR:-.}
     manifest=$plugin_root/.claude-plugin/plugin.json
     ;;
-  omp | pi)
-    harness_name=omp
-    [ "$harness" = omp ] || harness_name=Pi
+  omp | pi | opencode)
+    case $harness in
+      omp) harness_name=omp ;;
+      pi) harness_name=Pi ;;
+      opencode) harness_name=OpenCode ;;
+    esac
     data=${2:-}
     project=.
     manifest=$plugin_root/package.json
@@ -73,11 +76,16 @@ case $harness in
     install_entry='"harness":"pi"'
     update_command='pi update --extensions, then restart Pi'
     ;;
+  opencode)
+    install_entry='"harness":"opencode"'
+    update_command='opencode plugin update'
+    ;;
 esac
 
 skill() { # skill <name>: how the user starts one of the plugin's skills
   case $harness in
     claude-code) printf '/%s:%s' "$plugin" "$1" ;;
+    opencode) printf '@%s-%s' "$plugin" "$1" ;;
     *) printf '/skill:%s-%s' "$plugin" "$1" ;;
   esac
 }

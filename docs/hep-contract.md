@@ -5,14 +5,15 @@ it ([hep-cli ADR 0006](https://github.com/hepdevorg/hep-cli/blob/main/docs/adr/0
 This page lists every `hep` command, flag, exit code and JSON field the plugin uses, and whether
 hep-cli's `main` has it today or a ticket adds it:
 
-- **exists**: on hep-cli `main` (checked at `7d33182`; the omp and Pi rows at `ad0b13d`).
+- **exists**: on hep-cli `main` (checked at `7d33182`; the omp and Pi rows at `ad0b13d`, the OpenCode
+  rows at `51d31df`).
 - **#358**: added by [planning#358](https://github.com/hepdevorg/planning/issues/358), complete Claude
   Code setup with `hep install --harness claude-code`.
 - **#360**: added by [planning#360](https://github.com/hepdevorg/planning/issues/360), the update check.
 
 `<env>` is the Plugin environment (`prod` for `hep`, `qa` for `hep-qa`; the plugin's `env` file, and
 written into its skills), and `<other>` the other one. `<harness>` is the plugin's harness ID,
-`claude-code`, `omp` or `pi`. Every `hep` call passes `--env <env>` except `hep version`, which has no
+`claude-code`, `omp`, `pi` or `opencode`. Every `hep` call passes `--env <env>` except `hep version`, which has no
 environment. The session-start hook treats any failure, timeout or unknown flag as "nothing to report"
 and stays silent; the skills explain the failure to the user.
 
@@ -31,15 +32,17 @@ and stays silent; the skills explain the failure to the user.
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | `hep version --json` exists; `--check` is #360. Until then it exits 2 |
 | `hep login --env <env>` | `setup`, `brain-init` | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
-| `hep install gateway --harness <harness> --env <env> --yes` | `setup`; printed by `doctor` (Claude Code) | exists. For omp, with `--yes` and no `--omp-profile`, hep installs into the profile omp runs: `OMP_PROFILE` when set (even empty), else `PI_PROFILE`, trimmed, else the default profile. For Pi, into `$PI_CODING_AGENT_DIR` or `~/.pi/agent` |
+| `hep install gateway --harness <harness> --env <env> --yes` | `setup`; printed by `doctor` (Claude Code) | exists. For omp, with `--yes` and no `--omp-profile`, hep installs into the profile omp runs: `OMP_PROFILE` when set (even empty), else `PI_PROFILE`, trimmed, else the default profile. For Pi, into `$PI_CODING_AGENT_DIR` or `~/.pi/agent`. For OpenCode (2.1.0 or later, login mode), hep's Gateway plugin into `${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/opencode}/plugins/hepos-gateway-<provider>/`, signed in with `/connect` |
 | `hep install gateway --harness claude-code --env <env> --models-only` | hook (every 6 h), `reload-models`; printed by `doctor` | #358. Until then it exits 2 |
 | `hep install registry --harness claude-code --env <env> --skill <name>,… --agent <name>,… --yes` | `setup` | exists |
 | `hep install registry --harness omp --env <env> --agent <name>,… --yes` | `setup` (omp) | exists. Skills do not go into omp (hep's skills tool has no omp), only agents |
 | `hep install registry --harness pi --env <env> --skill <name>,… --yes` | `setup` (Pi) | exists. Agents do not go into Pi (agnthub has no Pi), only skills |
+| `hep install registry --harness opencode --env <env> --skill <name>,… --agent <name>,… --yes` | `setup` (OpenCode) | exists |
 | `hep install registry --harness <harness> --env <env>` (terminal picker) | printed by `setup` and `doctor` | exists |
 | `hep uninstall gateway --harness claude-code --env <other>` | printed by `doctor` | exists |
 | `hep uninstall hepm --harness omp --omp-profile <profile> --env <env>` | printed by `doctor` (omp), to remove the stdio hepm an earlier `hep install hepm` added next to the plugin's | exists |
 | `hep uninstall hepm --harness pi --env <env>` | printed by `doctor` (Pi), to remove the stdio `hepm` (`hepm-qa`) an earlier `hep install hepm` added, which takes the plugin's place (same name) | exists |
+| `hep uninstall hepm --harness opencode --env <env>` | printed by `doctor` (OpenCode), to remove the stdio `hepm` (`hepm-qa`) an earlier `hep install hepm` added, which the plugin's replaces while it is installed (same name) | exists |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --env <env>` | `brain-init` | exists |
 
@@ -47,7 +50,9 @@ The plugin never runs `hep install hepm`: it ships hepm itself as the HTTP MCP s
 plugin's `.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hepinfra.dev/` for QA),
 which the harness signs in to with OAuth (`/mcp` in Claude Code, `/mcp reauth <plugin>:hepm` in omp). Pi
 reads no plugin `.mcp.json`: the Pi extension registers `hepm` (`hepm-qa` for QA, the names
-`hep install hepm` gives its stdio server) at the same URLs, signed in with `/mcp login`.
+`hep install hepm` gives its stdio server) at the same URLs, signed in with `/mcp login`. Neither does
+OpenCode: its plugin adds the remote server `hepm` (`hepm-qa`) at the same URLs, signed in in `/mcps` or
+with `opencode mcp auth`, and replaces a same-name server from OpenCode's configuration.
 
 ## Exit codes
 
@@ -74,8 +79,8 @@ fixed order, so the hook reads the `gateway` member by matching braces, not by p
 |---|---|---|---|
 | `gateway.installs[].harness` | hook, `doctor` | an entry with the plugin's harness means Setup is done for that environment. In `<other>`'s status, `"claude-code"` means an environment conflict (Claude Code only) | exists |
 | `gateway.installs[].profile` | hook, `doctor` (omp) | the omp profile of an omp entry (`default` for the default profile); Setup in omp needs the entry of the profile omp runs (`OMP_PROFILE`, which omp sets for a named profile only, else `default`). The hook relies on Go printing an entry's `harness`, `name` and `profile` in that order | exists |
-| omp and Pi entry: `sign_in.signed_in`, `sign_in.how`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `doctor` (omp, Pi) | the Gateway extension's own sign-in (as it last reported it), what to run to sign in (`/login <provider> inside omp …`), and its `/v1/models` check | exists |
-| `hepm.installs[]`: `harness`, `profile` | `doctor` (omp, Pi) | an omp entry for the running profile, or a Pi entry, is a stdio hepm hep added | exists |
+| omp, Pi and OpenCode entry: `sign_in.signed_in`, `sign_in.how`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `doctor` (omp, Pi, OpenCode) | the Gateway extension's own sign-in (as it last reported it), what to run to sign in (`/login <provider> inside omp …`), and its `/v1/models` check | exists |
+| `hepm.installs[]`: `harness`, `profile` | `doctor` (omp, Pi, OpenCode) | an omp entry for the running profile, or a Pi or OpenCode entry, is a stdio hepm hep added | exists |
 | `gateway.session.signed_in`, `gateway.session.error` | `setup`, `doctor` | hep's sign-in | exists |
 | `gateway.session.models.ok`, `.error` | `doctor` | the Gateway answers `/v1/models` | exists |
 | `gateway.installs[].sign_in.models.ok` | `doctor` | the same, for the Claude Code entry | exists |
@@ -106,6 +111,10 @@ with exit 0 when offline. The hook also runs it at most once a day.
 - **Registry skills in omp, agents in Pi**: hep installs Registry skills with the skills CLI, which has
   no omp, and agents with agnthub, which has no Pi, so `setup` offers only agents in omp and only
   skills in Pi.
+- **hepm's stdio server in OpenCode 2**: `hep install hepm --harness opencode` writes
+  `opencode.json` `mcp.<name>` with `"enabled": true`, OpenCode 1's shape. OpenCode 2.1.3 still
+  decodes it into `mcp.servers.<name>`, so the doctor's "hepm only once" check holds, but hep-cli
+  should write `mcp.servers.<name>` with `disabled` for OpenCode 2.
 - **Registry picks in Claude Code**: `hep install registry` lists the catalogue only in a terminal
   picker. `setup` therefore asks the user for names, or sends them to run the picker in their own
   terminal. A non-interactive listing would let `setup` offer the picks itself.
