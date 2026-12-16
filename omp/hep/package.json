@@ -1,0 +1,12 @@
+{
+  "name": "@hepos/hep-omp",
+  "version": "0.1.0",
+  "description": "Sets omp up for hepos (prod) through the hep command and keeps it current.",
+  "repository": "https://github.com/hepdevorg/hep-plugin",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "omp": {
+    "extensions": ["./hep.ts"]
+  }
+}

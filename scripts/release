@@ -2,16 +2,16 @@
 # Usage: scripts/release <X.Y.Z> [<skills commit>]
 #
 # Releases the hep plugin from a clean main: sets the version in
-# plugins/hep/.claude-plugin/plugin.json, re-vendors the Built-in skills at
-# <skills commit> when given (scripts/vendor-skills), regenerates
-# plugins/hep-qa, commits, and tags the commit hep--vX.Y.Z. A version may stay
-# the same only while it has no tag, as the first release does. It pushes nothing;
-# it prints the push command. A refused or failed release leaves the tree and
+# src/plugin.json, re-vendors the Built-in skills at <skills commit> when given
+# (scripts/vendor-skills), regenerates every plugin (scripts/generate), commits,
+# and tags the commit hep--vX.Y.Z. A version may stay the same only while it
+# has no tag, as the first release does. It pushes nothing; it prints the push
+# command. A refused or failed release leaves the tree and
 # the tags as they were.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-manifest=plugins/hep/.claude-plugin/plugin.json
+manifest=src/plugin.json
 
 fail() {
   echo "release: $*" >&2
@@ -49,12 +49,12 @@ if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
 fi
 
 start=$(git rev-parse HEAD)
-trap 'git reset --quiet --hard "$start" && git clean --quiet -fd -- plugins' EXIT
+trap 'git reset --quiet --hard "$start" && git clean --quiet -fd -- src plugins omp .omp-plugin' EXIT
 sed "s/^\\(  \"version\": *\\)\"[^\"]*\"/\\1\"$version\"/" "$manifest" > "$manifest.new"
 mv "$manifest.new" "$manifest"
 [ "$#" -eq 1 ] || scripts/vendor-skills "$2"
-scripts/generate-hep-qa
-git add --all -- plugins
+scripts/generate
+git add --all -- src plugins omp .omp-plugin
 git diff --cached --quiet || git commit --quiet -m "Release hep $version"
 git tag -a "$tag" -m "hep $version"
 trap - EXIT

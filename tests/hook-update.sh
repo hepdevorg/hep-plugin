@@ -1,5 +1,5 @@
 #!/bin/sh
-# The session-start hook: the Update notice, offline, and the Plugin environment of hep and hep-qa.
+# The session-start hook: the Update notice and offline.
 # shellcheck source=tests/lib
 . "$(dirname -- "$0")/lib"
 
@@ -67,20 +67,5 @@ run_hook
 check 'offline: the hook exits 0' eq "$status" 0
 check 'offline: no Update notice and no error text' eq "$context" ''
 check 'offline: the hook writes nothing to stdout but JSON' eq "$(cat "$case_dir/out")" ''
-
-generated_tree
-
-# --- Plugin environment --------------------------------------------------------------
-
-for plugin_dir in "$repo_root/plugins/hep" "$tree/plugins/hep-qa"; do
-  mcp_url=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["mcpServers"]["hepm"]["url"])' "$plugin_dir/.mcp.json")
-  case $(head -n 1 "$plugin_dir/env") in
-    prod) expected_mcp=https://gw.mcp.hep.dev/ ;;
-    qa) expected_mcp=https://gw.mcp.qa.hepinfra.dev/ ;;
-    *) expected_mcp='a Plugin environment of prod or qa' ;;
-  esac
-  check "$(basename "$plugin_dir"): hepm in .mcp.json is the Plugin environment's" eq "$mcp_url" "$expected_mcp"
-done
-check 'hep is prod and hep-qa is qa' eq "$(cat "$repo_root/plugins/hep/env" "$tree/plugins/hep-qa/env" | tr '\n' ' ')" 'prod qa '
 
 exit "$failed"

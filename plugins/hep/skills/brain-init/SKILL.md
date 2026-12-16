@@ -6,13 +6,12 @@ allowed-tools: Bash(hep brain *) Bash(~/.local/bin/hep brain *) Bash("${CLAUDE_P
 
 # Initialize hepos Brain in this repository
 
-Read `${CLAUDE_PLUGIN_ROOT}/env`: its one line, `prod` or `qa`, is the Plugin environment, written
-`<env>` below. Pass `--env <env>` to every `hep` command.
+This plugin is built for hep's `prod` environment: pass `--env prod` to every `hep` command.
 
 ## 1. Check the repository
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
-If the top level already has `.brain.yaml`, Brain is set up: offer `hep brain sync --env <env>` to
+If the top level already has `.brain.yaml`, Brain is set up: offer `hep brain sync --env prod` to
 refresh its instructions and stop.
 
 ## 2. Ask
@@ -44,11 +43,11 @@ or team they pick.
 ## 4. Initialize and sync
 
 ```sh
-hep brain init --project <slug> --env <env>
+hep brain init --project <slug> --env prod
 ```
 
 `init` writes `.brain.yaml` with the project and `/company`, and ignores the personal files in Git.
-Exit 5 means hep is not signed in: run `hep login --env <env>` (show the user the address and code it
+Exit 5 means hep is not signed in: run `hep login --env prod` (show the user the address and code it
 prints) and retry. On any other failure, show the message and stop.
 
 If the user picked division, team or person scopes, write them to `.brain.local.yaml` at the
@@ -63,7 +62,7 @@ include:
 Then render the instructions:
 
 ```sh
-hep brain sync --env <env>
+hep brain sync --env prod
 ```
 
 Show the user which files changed, and remind them to commit `.brain.yaml`, the `.gitignore` change and

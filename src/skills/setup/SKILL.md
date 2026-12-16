@@ -1,0 +1,106 @@
+---
+name: setup
+description: Sets {{harness_name}} up for hepos with the hep command - installs hep when it is missing, signs in, installs the hepos Gateway and the workspace's Registry {{registry_kinds}}, offers hepos Brain for this repository, then asks for a restart. Use when hepos is not set up, or the user asks to set up or repair hepos in {{harness_name}}.
+{{#if claude-code}}
+allowed-tools: Bash(hep status *) Bash(hep login *) Bash(hep install *) Bash(hep brain *) Bash(~/.local/bin/hep *)
+{{/if}}
+---
+
+# Set up hepos in {{harness_name}}
+
+Setup is always done by `hep`: never edit {{harness_config}} or any other {{harness_name}}
+configuration yourself, and never install `hep` with Homebrew. This plugin is built for hep's `{{env}}`
+environment: pass `--env {{env}}` to every `hep` command in this skill.
+
+## 1. Install hep when it is missing
+
+Run `command -v hep || ls -l ~/.local/bin/hep`. If neither finds `hep`, install the latest release with
+hep-cli's own installer, which verifies the binary against `SHA256SUMS` and puts it in `~/.local/bin`:
+
+```sh
+(dir=$(mktemp -d) && trap 'rm -rf "$dir"' EXIT &&
+  curl -q --proto '=https' --proto-redir '=https' -fsSL \
+    https://github.com/hepdevorg/hep-cli/releases/latest/download/install.sh -o "$dir/install.sh" &&
+  sh "$dir/install.sh")
+```
+
+If `~/.local/bin` is not on `PATH`, call hep as `~/.local/bin/hep` for the rest of this skill and tell
+the user to add `~/.local/bin` to `PATH` in their shell profile. Then run `hep version`.
+
+## 2. Sign in
+
+Run `hep status --json --env {{env}}`. When `gateway.session.signed_in` is not `true`, sign in with the
+device grant: start `hep login --env {{env}}` in the background (it waits for the user), read the address
+and code it prints, and show both to the user exactly as printed:
+
+> Open `<address>` in your browser, confirm the code `<code>` and choose your workspace.
+
+Wait for the command to finish. It prints `Signed in to …` on success. On any other result, show its
+output and stop.
+
+## 3. Install the hepos Gateway
+
+```sh
+hep install gateway --harness {{harness}} --env {{env}} --yes
+```
+
+{{#if claude-code}}
+This writes the Gateway settings (`apiKeyHelper`, `ANTHROPIC_BASE_URL`, the models). Show the user what
+it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show the message and ask
+the user before re-running with `--force`. For any other non-zero exit, show the message and stop.
+{{/if}}
+{{#if omp}}
+This adds hep's Gateway extension, which lists the workspace's models in omp and signs in to the
+Gateway itself, to the omp profile this session runs (`OMP_PROFILE`, or the default profile when it is
+unset). Show the user what it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show the message and
+ask the user before re-running with `--force`. For any other non-zero exit, show the message and stop.
+{{/if}}
+
+## 4. Install Registry {{registry_kinds}}
+
+The Registry installs only the {{registry_kinds}} the user picks, and its picker needs a terminal.
+Ask the user which of the workspace's approved {{registry_kinds}} they want, by name (they can see the
+catalogue by running `hep install registry --harness {{harness}} --env {{env}}` in their own terminal,
+which also installs the ones they pick there). For the names they give you, run:
+
+```sh
+{{#if claude-code}}
+hep install registry --harness claude-code --env {{env}} --skill <name>,… --agent <name>,… --yes
+{{/if}}
+{{#if omp}}
+hep install registry --harness omp --env {{env}} --agent <name>,… --yes
+{{/if}}
+```
+
+{{#if claude-code}}
+Leave out `--skill` or `--agent` when they named none of that kind. If they want none, skip this step.
+{{else}}
+hep's Registry installs only agents into omp. If they want none, skip this step.
+{{/if}}
+
+## 5. hepm
+
+This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: {{harness_name}} shows it as
+`{{hepm}}` ({{hepm_url}}). Do not run `hep install hepm`. Tell the user that after the restart they
+sign in to it once: {{hepm_sign_in}}. Brain's tools come through hepm.
+
+## 6. hepos Brain for this repository
+
+If the working directory is in a git repository (`git rev-parse --show-toplevel`) whose top level has
+no `.brain.yaml`, follow the `{{skill:brain-init}}` skill from its step 1. If the user declines there, that
+skill records it so the session start does not offer Brain again.
+
+## 7. Finish
+
+Run `rm -f "{{data}}"/status-*.json` so the next session start reads hep's status afresh instead of
+the cached one from before Setup.
+
+{{#if claude-code}}
+Tell the user to restart Claude Code: the Gateway settings take effect from the next session. After the
+restart, they authenticate hepm in `/mcp` (step 5).
+{{/if}}
+{{#if omp}}
+Tell the user to restart omp: hep's Gateway extension loads from the next session. After the restart,
+they sign in to the Gateway with what `sign_in.how` says on the `"harness": "omp"` entry of
+`gateway.installs` in `hep status --json --env {{env}}` (`/login <provider>`), and to hepm (step 5).
+{{/if}}

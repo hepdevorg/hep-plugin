@@ -1,68 +1,148 @@
 #!/bin/sh
-# scripts/generate-hep-qa.
-# shellcheck source=tests/lib disable=SC2329 # helpers run through check
+# scripts/generate.
+# shellcheck source=tests/lib disable=SC2329,SC2016 # helpers run through check; backticks are Markdown
 . "$(dirname -- "$0")/lib"
 
 generated_tree
 
-# --- generate-hep-qa -------------------------------------------------------------------
+json_field() { # json_field <file> <Python expression over j>
+  "$python" -c 'import json, sys; j = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2"
+}
 
-qa=$tree/plugins/hep-qa
-manifests_apart=$("$python" - "$tree/plugins/hep/.claude-plugin/plugin.json" "$qa/.claude-plugin/plugin.json" <<'EOF'
+# --- Claude Code ----------------------------------------------------------------------
+
+manifests_apart=$("$python" - "$tree/src/plugin.json" "$tree/plugins/hep/.claude-plugin/plugin.json" "$tree/plugins/hep-qa/.claude-plugin/plugin.json" <<'EOF'
 import json, sys
-hep, qa = (json.load(open(path)) for path in sys.argv[1:])
-print(qa.get("name"), "version" in qa, {k: v for k, v in hep.items() if k not in ("name", "version")} == {k: v for k, v in qa.items() if k != "name"})
+src, hep, qa = (json.load(open(path)) for path in sys.argv[1:])
+print(hep == src, qa.get("name"), "version" in qa, {k: v for k, v in src.items() if k not in ("name", "version")} == {k: v for k, v in qa.items() if k != "name"})
 EOF
 )
-check 'generate-hep-qa: plugin.json is named hep-qa, has no version and keeps every other field' eq "$manifests_apart" 'hep-qa False True'
-copied() {
-  diff -r "$tree/plugins/hep/hooks" "$qa/hooks" && diff -r "$tree/plugins/hep/scripts" "$qa/scripts" &&
-    cmp "$tree/plugins/hep/skills.lock" "$qa/skills.lock"
-}
-check 'generate-hep-qa: the hooks, scripts and skills.lock are byte-identical' copied
-check 'generate-hep-qa: the hook stays executable' [ -x "$qa/scripts/session-start" ]
-check 'generate-hep-qa --check: passes on a fresh hep-qa' "$tree/scripts/generate-hep-qa" --check
+check 'generate: hep has src/plugin.json; hep-qa is named hep-qa, has no version and keeps every other field' \
+  eq "$manifests_apart" 'True hep-qa False True'
+check 'generate: the Claude Code plugins keep the reload-models skill' \
+  [ -f "$tree/plugins/hep/skills/reload-models/SKILL.md" ] && [ -f "$tree/plugins/hep-qa/skills/reload-models/SKILL.md" ]
 
-stale_case() { # stale_case <name>: a fresh copy of the tree to make hep-qa stale in
+# --- Every plugin -----------------------------------------------------------------------
+
+for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa; do
+  dir=$tree/$plugin_dir
+  case $plugin_dir in
+    */hep) env=prod mcp=https://gw.mcp.hep.dev/ ;;
+    */hep-qa) env=qa mcp=https://gw.mcp.qa.hepinfra.dev/ ;;
+  esac
+  check "$plugin_dir: env is $env" eq "$(cat "$dir/env")" "$env"
+  check "$plugin_dir: hepm is the $env URL" eq "$(json_field "$dir/.mcp.json" 'j["mcpServers"]["hepm"]["url"]')" "$mcp"
+  check "$plugin_dir: the session start script is src/'s, executable" cmp "$tree/src/scripts/session-start" "$dir/scripts/session-start"
+  check "$plugin_dir: the session start script stays executable" [ -x "$dir/scripts/session-start" ]
+  misnamed=''
+  for skill in "$dir"/skills/*/SKILL.md; do
+    folder=$(basename "$(dirname "$skill")")
+    [ "$(sed -n 's/^name: //p' "$skill" | head -n 1)" = "$folder" ] || misnamed="$misnamed $folder"
+  done
+  check "$plugin_dir: each skill's frontmatter name is its folder name" eq "$misnamed" ''
+  check "$plugin_dir: no template syntax is left" eq "$(grep -rl '{{' "$dir" || true)" ''
+done
+
+skills_of() { for skill in "$tree/$1"/skills/*/; do basename "$skill"; done | LC_ALL=C sort | tr '\n' ' '; }
+check 'omp/hep: skills are named hep-<name>, the Built-in hepos-brain hep-brain, without reload-models' \
+  eq "$(skills_of omp/hep)" 'hep-brain hep-brain-init hep-doctor hep-setup '
+check 'omp/hep-qa: skills are named hep-qa-<name>' eq "$(skills_of omp/hep-qa)" 'hep-qa-brain hep-qa-brain-init hep-qa-doctor hep-qa-setup '
+check 'omp/hep: the Built-in skill is copied as it is, but for its name' \
+  eq "$(sed 1,2d "$tree/omp/hep/skills/hep-brain/SKILL.md")" "$(sed 1,2d "$tree/src/skills/hepos-brain/SKILL.md")"
+check 'omp/hep-qa: a skill names the other skills as omp starts them' \
+  contains "$(cat "$tree/omp/hep-qa/skills/hep-qa-setup/SKILL.md")" '`/skill:hep-qa-brain-init` skill'
+check 'plugins/hep-qa: a skill names the other skills as Claude Code starts them' \
+  contains "$(cat "$tree/plugins/hep-qa/skills/setup/SKILL.md")" '`/hep-qa:brain-init` skill'
+check 'omp/hep-qa: the skills pass hep the qa environment and the omp harness' \
+  contains "$(cat "$tree/omp/hep-qa/skills/hep-qa-setup/SKILL.md")" 'hep install gateway --harness omp --env qa --yes'
+
+check 'omp/hep: package.json loads the extension named after the plugin, with the release version' \
+  eq "$(json_field "$tree/omp/hep/package.json" '(j["omp"]["extensions"], j["version"])')" "(['./hep.ts'], '$(json_field "$tree/src/plugin.json" 'j["version"]')')"
+check 'omp/hep-qa: package.json loads hep-qa.ts and has no version' \
+  eq "$(json_field "$tree/omp/hep-qa/package.json" '(j["omp"]["extensions"], "version" in j)')" "(['./hep-qa.ts'], False)"
+check 'omp/hep-qa: the extension passes the omp harness and its own data directory' \
+  contains "$(cat "$tree/omp/hep-qa/hep-qa.ts")" '[script, "omp", dataDir]'
+check 'omp/hep-qa: the extension keeps its data in hep-plugin/omp-hep-qa' \
+  contains "$(cat "$tree/omp/hep-qa/hep-qa.ts")" '"hep-plugin", "omp-hep-qa"'
+check 'omp catalog: each plugin from omp/, the released one with its version' \
+  eq "$(json_field "$tree/.omp-plugin/marketplace.json" '[(p["name"], p["source"], p.get("version")) for p in j["plugins"]]')" \
+  "[('hep', './omp/hep', '$(json_field "$tree/src/plugin.json" 'j["version"]')'), ('hep-qa', './omp/hep-qa', None)]"
+check 'omp catalog: named like the Claude Code one, so the install commands are the same' \
+  eq "$(json_field "$tree/.omp-plugin/marketplace.json" 'j["name"]')" "$(json_field "$tree/.claude-plugin/marketplace.json" 'j["name"]')"
+
+# --- generate --check -----------------------------------------------------------------
+
+check 'generate --check: passes on fresh outputs' "$tree/scripts/generate" --check
+
+scratch() { # scratch <name>: a fresh copy of the tree to change
   stale=$work/stale-$1
   cp -R "$tree" "$stale"
 }
-refuses_stale() { ! "$stale/scripts/generate-hep-qa" --check > /dev/null 2>&1; }
-stale_case own-skill
-printf 'Run /hep:doctor first.\n' >> "$stale/plugins/hep/skills/setup/SKILL.md"
-check 'generate-hep-qa --check: fails when plugins/hep changed after generating' refuses_stale
-stale_case edited
-printf '\n' >> "$stale/plugins/hep-qa/skills/doctor/SKILL.md"
-check 'generate-hep-qa --check: fails when hep-qa was edited by hand' refuses_stale
-stale_case extra
-: > "$stale/plugins/hep-qa/skills/extra.md"
-check 'generate-hep-qa --check: fails on a file only hep-qa has' refuses_stale
-stale_case mode
-chmod -x "$stale/plugins/hep-qa/scripts/session-start"
-check 'generate-hep-qa --check: fails when a script lost its executable bit' refuses_stale
-stale_case missing
-rm -rf "$stale/plugins/hep-qa"
-check 'generate-hep-qa --check: fails when hep-qa is missing' refuses_stale
+refuses_stale() { ! "$stale/scripts/generate" --check > /dev/null 2>&1; }
+refuses_generating() { ! "$stale/scripts/generate" > /dev/null 2>&1; }
 
-stale_case names
-mkdir -p "$stale/plugins/hep/skills/fixture"
-cat > "$stale/plugins/hep/skills/fixture/SKILL.md" <<'EOF'
-Run /hep:setup, then /hep:fixture; the Skill tool calls it hep:reload-models. Authenticate plugin:hep:hepm.
-Update with `/plugin update hep@hepos`. Its data is in ~/.claude/plugins/data/hep-hepos/.
-The other plugin: hep-qa@hepos, /hep-qa:doctor, plugin:hep-qa:hepm and hep-qa-hepos.
-Kept: the hep command, hep install gateway, ~/.local/bin/hep, /hep:nonesuch, hep@heposx, myhep:setup, hep.dev, hep-cli.
-Tools: mcp__plugin_hep_hepm__brain_recall and mcp__plugin_hep-qa_hepm__brain_get; kept: mcp__plugin_hep_other__x.
-Kept: mail hep@hepos.dev, clone github.com/hepdevorg/hep-hepos.git.
+scratch source
+printf 'Run it twice.\n' >> "$stale/src/skills/setup/SKILL.md"
+check 'generate --check: fails when src/ changed after generating' refuses_stale
+scratch edited
+printf '\n' >> "$stale/omp/hep-qa/skills/hep-qa-doctor/SKILL.md"
+check 'generate --check: fails when an output was edited by hand' refuses_stale
+scratch extra
+: > "$stale/plugins/hep/skills/extra.md"
+check 'generate --check: fails on a file only the committed output has' refuses_stale
+scratch mode
+chmod -x "$stale/omp/hep/scripts/session-start"
+check 'generate --check: fails when a script lost its executable bit' refuses_stale
+scratch missing
+rm -rf "$stale/omp/hep-qa"
+check 'generate --check: fails when an output is missing' refuses_stale
+scratch catalog
+rm "$stale/.omp-plugin/marketplace.json"
+check 'generate --check: fails when the omp catalog is missing' refuses_stale
+
+# --- Templates ------------------------------------------------------------------------
+
+scratch dangling
+printf '\nSee the {{skill:reload-models}} skill.\n' >> "$stale/src/skills/doctor/SKILL.md"
+check 'generate: refuses a {{skill:…}} naming a skill the harness does not get' refuses_generating
+scratch unknown
+printf '\n{{nonesuch}}\n' >> "$stale/src/skills/doctor/SKILL.md"
+check 'generate: refuses an unknown variable' refuses_generating
+scratch unversioned
+printf '\n{{#if qa}}\n{{version}}\n{{/if}}\n' >> "$stale/src/skills/doctor/SKILL.md"
+check 'generate: refuses {{version}} in hep-qa, which has none' refuses_generating
+scratch unclosed
+printf '\n{{#if omp}}\nomp only\n' >> "$stale/src/skills/doctor/SKILL.md"
+check 'generate: refuses an {{#if}} without {{/if}}' refuses_generating
+scratch clash
+mkdir "$stale/src/skills/brain"
+printf -- '---\nname: brain\ndescription: x\n---\n' > "$stale/src/skills/brain/SKILL.md"
+check 'generate: refuses an own skill named like a Built-in one outside Claude Code (brain, hepos-brain)' refuses_generating
+
+scratch conditions
+mkdir "$stale/src/skills/fixture"
+cat > "$stale/src/skills/fixture/SKILL.md" <<'EOF'
+---
+name: fixture
+description: x
+---
+{{#if claude-code}}
+claude {{plugin}}
+{{else}}
+{{#if prod}}
+prod {{harness_name}}
+{{else}}
+qa {{harness}}
+{{/if}}
+{{/if}}
+{{#if omp,versioned}}
+omp-or-versioned
+{{/if}}
 EOF
-"$stale/scripts/generate-hep-qa"
-# shellcheck disable=SC2016 # the expected text has Markdown backticks, not command substitution
-check 'generate-hep-qa: names of the plugin become hep-qa'"'"'s and names of hep-qa become hep'"'"'s' \
-  eq "$(cat "$stale/plugins/hep-qa/skills/fixture/SKILL.md")" \
-  'Run /hep-qa:setup, then /hep-qa:fixture; the Skill tool calls it hep-qa:reload-models. Authenticate plugin:hep-qa:hepm.
-Update with `/plugin update hep-qa@hepos`. Its data is in ~/.claude/plugins/data/hep-qa-hepos/.
-The other plugin: hep@hepos, /hep:doctor, plugin:hep:hepm and hep-hepos.
-Kept: the hep command, hep install gateway, ~/.local/bin/hep, /hep:nonesuch, hep@heposx, myhep:setup, hep.dev, hep-cli.
-Tools: mcp__plugin_hep-qa_hepm__brain_recall and mcp__plugin_hep_hepm__brain_get; kept: mcp__plugin_hep_other__x.
-Kept: mail hep@hepos.dev, clone github.com/hepdevorg/hep-hepos.git.'
+"$stale/scripts/generate"
+body() { sed 1,4d "$stale/$1/SKILL.md" | tr '\n' ' '; }
+check 'generate: {{#if}}, {{else}} and nesting by harness, environment and version' \
+  eq "$(body plugins/hep/skills/fixture)|$(body plugins/hep-qa/skills/fixture)|$(body omp/hep/skills/hep-fixture)|$(body omp/hep-qa/skills/hep-qa-fixture)" \
+  'claude hep omp-or-versioned |claude hep-qa |prod omp omp-or-versioned |qa omp omp-or-versioned '
 
 exit "$failed"

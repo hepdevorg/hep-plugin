@@ -1,12 +1,12 @@
 .POSIX:
 
-SHELL_SCRIPTS = plugins/hep/scripts/session-start plugins/hep/scripts/brain-decline \
-	scripts/generate-hep-qa scripts/release scripts/validate scripts/vendor-skills tests/run tests/lib tests/*.sh
+SHELL_SCRIPTS = src/scripts/session-start src/scripts/brain-decline \
+	scripts/release scripts/validate scripts/vendor-skills tests/run tests/lib tests/*.sh
 
 check: generated validate test lint
 
 generated:
-	scripts/generate-hep-qa --check
+	scripts/generate --check
 
 validate:
 	scripts/validate . plugins/hep plugins/hep-qa
@@ -15,6 +15,7 @@ test:
 	tests/run
 
 lint:
+	perl -wc scripts/generate
 	@if command -v shellcheck >/dev/null 2>&1; then \
 		shellcheck -x $(SHELL_SCRIPTS); \
 	else \
