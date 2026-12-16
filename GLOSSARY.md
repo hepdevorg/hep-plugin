@@ -1,13 +1,13 @@
 # hepos plugins
 
-The `hepos` marketplace and its plugins, which leave a harness (Claude Code, omp) ready to work with
+The `hepos` marketplace and its plugins, which leave a harness (Claude Code, omp, Pi) ready to work with
 hepos. The `hep` command's terms (Environment, Login mode, Key mode, Install target) are in the
 [hep-cli GLOSSARY](https://github.com/hepdevorg/hep-cli/blob/main/GLOSSARY.md).
 
 ## Language
 
 **Harness**:
-A coding agent the plugin serves, named by its hep harness ID: `claude-code` or `omp`.
+A coding agent the plugin serves, named by its hep harness ID: `claude-code`, `omp` or `pi`.
 _Avoid_: client, IDE, host
 
 **Marketplace** (`hepos`):
@@ -16,7 +16,8 @@ The catalogue in this repository that a harness adds with `plugin marketplace ad
 _Avoid_: store, registry (the Registry is the hepos skill product)
 
 **Plugin**:
-An installable unit of the marketplace: `hep` (prod) or `hep-qa` (QA), built once per harness.
+An installable unit of the marketplace: `hep` (prod) or `hep-qa` (QA), built once per harness. In Pi
+it is a Pi package: the repository root for `hep`, the branch `pi-qa` for `hep-qa`.
 _Avoid_: extension, add-on
 
 **Plugin source**:
