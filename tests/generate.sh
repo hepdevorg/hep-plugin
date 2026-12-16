@@ -43,7 +43,12 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
     [ "$(sed -n 's/^name: //p' "$skill" | head -n 1)" = "$folder" ] || misnamed="$misnamed $folder"
   done
   check "$plugin_dir: each skill's frontmatter name is its folder name" eq "$misnamed" ''
-  check "$plugin_dir: no template syntax is left" eq "$(grep -rl '{{' "$dir" || true)" ''
+  leftover=''
+  for file in "$dir"/*.ts "$dir"/skills/*/SKILL.md; do
+    case $file in */hepos-brain/* | */hep-brain/* | */hep-qa-brain/*) continue ;; esac
+    [ ! -f "$file" ] || ! grep -q '{{' "$file" || leftover="$leftover $file"
+  done
+  check "$plugin_dir: no template syntax is left in the own skills and the extension" eq "$leftover" ''
 done
 
 skills_of() { for skill in "$tree/$1"/skills/*/; do basename "$skill"; done | LC_ALL=C sort | tr '\n' ' '; }
@@ -71,10 +76,6 @@ check 'omp/hep: package.json loads the extension named after the plugin, with th
   eq "$(json_field "$tree/omp/hep/package.json" '(j["omp"]["extensions"], j["version"])')" "(['./hep.ts'], '$(json_field "$tree/src/plugin.json" 'j["version"]')')"
 check 'omp/hep-qa: package.json loads hep-qa.ts and has no version' \
   eq "$(json_field "$tree/omp/hep-qa/package.json" '(j["omp"]["extensions"], "version" in j)')" "(['./hep-qa.ts'], False)"
-check 'omp/hep-qa: the extension passes the omp harness and its own data directory' \
-  contains "$(cat "$tree/omp/hep-qa/hep-qa.ts")" '[script, "omp", dataDir]'
-check 'omp/hep-qa: the extension keeps its data in hep-plugin/omp-hep-qa' \
-  contains "$(cat "$tree/omp/hep-qa/hep-qa.ts")" '"hep-plugin", "omp-hep-qa"'
 check 'omp catalog: each plugin from omp/, the released one with its version' \
   eq "$(json_field "$tree/.omp-plugin/marketplace.json" '[(p["name"], p["source"], p.get("version")) for p in j["plugins"]]')" \
   "[('hep', './omp/hep', '$(json_field "$tree/src/plugin.json" 'j["version"]')'), ('hep-qa', './omp/hep-qa', None)]"
@@ -125,6 +126,9 @@ check 'generate: refuses an unknown variable' refuses_generating
 scratch unversioned
 printf '\n{{#if qa}}\n{{version}}\n{{/if}}\n' >> "$stale/src/skills/doctor/SKILL.md"
 check 'generate: refuses {{version}} in hep-qa, which has none' refuses_generating
+scratch two-else
+printf '\n{{#if omp}}\na\n{{else}}\nb\n{{else}}\nc\n{{/if}}\n' >> "$stale/src/skills/doctor/SKILL.md"
+check 'generate: refuses a second {{else}} in one {{#if}}' refuses_generating
 scratch unclosed
 printf '\n{{#if omp}}\nomp only\n' >> "$stale/src/skills/doctor/SKILL.md"
 check 'generate: refuses an {{#if}} without {{/if}}' refuses_generating

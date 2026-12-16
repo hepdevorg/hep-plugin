@@ -8,7 +8,7 @@ new_case extension-missing omp/hep
 rm "$case_dir/bin/hep"
 start omp main ui
 missing_line='hepos is not set up in omp: the hep command is not installed. The /skill:hep-setup skill installs hep and sets up the prod environment; offer it to the user.'
-check 'extension: one session_start handler' eq "$(field handlers)" 1
+check 'extension: handles session_start and session_switch, once each' eq "$(field events)" "[['session_start', 1], ['session_switch', 1]]"
 check 'extension: the hook'"'"'s line reaches the agent as a hidden next-turn message' \
   eq "$(field 'sent')" "[{'customType': 'hep-session-start', 'content': '$missing_line', 'display': False, 'deliverAs': 'nextTurn'}]"
 check 'extension: and the user as one notice' eq "$(field 'notices')" "[{'text': 'hepos: $missing_line', 'level': 'info'}]"
@@ -20,6 +20,17 @@ check 'extension without a UI: no notice' eq "$(field 'notices')" '[]'
 start omp sub ui
 check 'extension in a subagent: the hook does not run again' eq "$(field 'execs')" '[]'
 check 'extension in a subagent: nothing is sent' eq "$(field 'sent')" '[]'
+
+start omp main no-ui session_switch
+check 'extension after /new or /resume (session_switch): the hook'"'"'s line reaches the agent again' \
+  eq "$(field '[m["content"] for m in sent]')" "['$missing_line']"
+
+new_case extension-qa omp/hep-qa
+rm "$case_dir/bin/hep"
+start omp main no-ui
+check 'extension (hep-qa): offers /skill:hep-qa-setup for qa' \
+  contains "$(field 'sent')" 'The /skill:hep-qa-setup skill installs hep and sets up the qa environment'
+check 'extension (hep-qa): keeps its data in $XDG_STATE_HOME/hep-plugin/omp-hep-qa' [ -d "$case_dir/state/hep-plugin/omp-hep-qa" ]
 
 new_case extension-set-up omp/hep
 status_json prod "$omp_install" > "$case_dir/fake/status-prod.json"

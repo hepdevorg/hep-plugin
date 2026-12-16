@@ -16,8 +16,9 @@ Run these, independently:
   the fix "run the `/skill:hep-qa-setup` skill" and stop.
 - `hep status --json --env qa`.
 - `hep version --json --check` (it has no `--env`).
-- The omp profile this session runs, `<profile>` below: `${OMP_PROFILE:-${PI_PROFILE:-default}}` (omp
-  sets them only for a named profile). hep records one install per profile; below, "the omp entry" of
+- The omp profile this session runs, `<profile>` below: `OMP_PROFILE` when it is set (even empty),
+  else `PI_PROFILE`, trimmed, and `default` when that is empty (omp sets them only for a named
+  profile). hep records one install per profile; below, "the omp entry" of
   a list is the item with `"harness": "omp"` and that `profile`, and `omp …` in a fix is
   `omp --profile <profile> …` for a named profile.
 

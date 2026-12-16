@@ -98,10 +98,11 @@ sub render {
   for my $line (split /^/, $text) {
     if ($line =~ /^\{\{#if ([\w,-]+)\}\}\n?$/) {
       my $holds = grep { $conditions->{$_} } split /,/, $1;
-      push @open, [$keep, $holds];
+      push @open, [$keep, $holds, 0];
       $keep &&= $holds;
     } elsif ($line =~ /^\{\{else\}\}\n?$/) {
       @open or fail("$file: {{else}} outside {{#if}}");
+      $open[-1][2]++ and fail("$file: a second {{else}} in one {{#if}}");
       $keep = $open[-1][0] && !$open[-1][1];
     } elsif ($line =~ /^\{\{\/if\}\}\n?$/) {
       @open or fail("$file: {{/if}} without {{#if}}");

@@ -151,21 +151,22 @@ run_harness_hook() { # run_harness_hook <harness> [<env assignment>...]
   status=$?
   context=$(cat "$case_dir/out")
 }
-# start <harness> <agent kind, or none> <ui|no-ui>: loads the case's extension
-# (<plugin>.ts) with Node into a fake extension API of omp or Pi whose exec runs
-# the real command, and runs its session_start handlers; sets result, the API's
-# record of handlers, execs, messages, notices and (Pi) registered MCP servers.
+# start <harness> <agent kind, or none> <ui|no-ui> [<event>]: loads the case's
+# extension (<plugin>.ts) with Node into a fake extension API of omp or Pi whose
+# exec runs the real command, and runs its handlers of <event> (session_start by
+# default); sets result, the API's record of the events handled, execs,
+# messages, notices and (Pi) registered MCP servers.
 start() {
   node=$(command -v node) || { echo 'tests: needs node 22.18 or later (to load the TypeScript extension)' >&2; exit 1; }
   [ -f "$work/host.mjs" ] || cat > "$work/host.mjs" <<'EOF'
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-const [harness, extension, project, kind, hasUI] = process.argv.slice(2);
+const [harness, extension, project, kind, hasUI, event] = process.argv.slice(2);
 const { default: register } = await import(pathToFileURL(extension).href);
-const handlers = [], execs = [], sent = [], notices = [], servers = [];
+const handlers = {}, execs = [], sent = [], notices = [], servers = [];
 const api = {
-  on(event, handler) { if (event === "session_start") handlers.push(handler); },
+  on(name, handler) { (handlers[name] ??= []).push(handler); },
   async exec(command, args, options) {
     execs.push([command, ...args]);
     const run = spawnSync(command, args, { cwd: options.cwd, timeout: options.timeout, encoding: "utf8" });
@@ -177,12 +178,13 @@ if (harness === "pi") api.registerMcpServer = (name, config) => servers.push({ n
 register(api);
 const ctx = { hasUI: hasUI === "ui", cwd: project, ui: { notify: (text, level) => notices.push({ text, level }) } };
 if (kind !== "none") ctx.agent = { kind };
-for (const handler of handlers) await handler({ type: "session_start" }, ctx);
-console.log(JSON.stringify({ handlers: handlers.length, execs, sent, notices, servers }));
+for (const handler of handlers[event] ?? []) await handler({ type: event }, ctx);
+const events = Object.keys(handlers).sort().map((name) => [name, handlers[name].length]);
+console.log(JSON.stringify({ events, execs, sent, notices, servers }));
 EOF
   for extension in "$case_dir"/plugin/*.ts; do :; done
   result=$(env -i PATH="$case_dir/bin:$case_path:$(dirname "$node")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
-    XDG_STATE_HOME="$case_dir/state" "$node" "$work/host.mjs" "$1" "$extension" "$case_dir/project" "$2" "$3" 2> "$case_dir/err")
+    XDG_STATE_HOME="$case_dir/state" "$node" "$work/host.mjs" "$1" "$extension" "$case_dir/project" "$2" "$3" "${4:-session_start}" 2> "$case_dir/err")
 }
 field() { "$python" -c 'import json, sys; print(eval(sys.argv[1], {}, json.loads(sys.argv[2])))' "$1" "$result"; }
 add_skill() { # add_skill <repository> <name> <text>: a skills/<name>/SKILL.md in a hepdevorg/skills-like repository
