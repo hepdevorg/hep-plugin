@@ -27,52 +27,62 @@ start=$(git -C "$release" rev-parse HEAD)
 start_version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/src/plugin.json")
 
 released() { "$release/scripts/release" "$@" > "$work/release.out" 2>&1; }
-snapshot() { # HEAD, the branch, the tags and the working tree's state
+snapshot() { # HEAD, the branch, the branches' commits, the tags and the working tree's state
   git -C "$release" rev-parse HEAD
   git -C "$release" branch --show-current
+  git -C "$release" for-each-ref refs/heads
   git -C "$release" tag
   git -C "$release" status --porcelain --untracked-files=all
   git -C "$release" diff
 }
-refused() { # refused <description> <release arguments...>
+pi_qa() { "$release/scripts/pi-qa" > "$work/pi-qa.out" 2>&1; }
+refused() { # refused <description> <released|pi_qa> <arguments...>
   description=$1
   shift
   before=$(snapshot)
-  if released "$@"; then rc=0; else rc=1; fi
-  check "release $*: $description" eq "$rc" 1
-  check "release $*: changes nothing" eq "$(snapshot)" "$before"
+  if "$@"; then rc=0; else rc=1; fi
+  check "$*: $description" eq "$rc" 1
+  check "$*: changes nothing" eq "$(snapshot)" "$before"
 }
 
 for bad in 1.2 v1.2.3 1.02.3 1.2.3-rc.1 '1.2.3 ' 1.2.3.4; do
-  refused 'refuses a version that is not X.Y.Z' "$bad"
+  refused 'refuses a version that is not X.Y.Z' released "$bad"
 done
-refused 'refuses a version older than the current one' 0.0.9
+refused 'refuses a version older than the current one' released 0.0.9
 
 printf 'draft\n' > "$release/src/notes.txt"
-refused 'refuses an untracked file, even with status.showUntrackedFiles=no' 9.0.0
+refused 'refuses an untracked file, even with status.showUntrackedFiles=no' released 9.0.0
 rm "$release/src/notes.txt"
 printf '\n' >> "$release/src/skills/setup/SKILL.md"
-refused 'refuses a modified tracked file' 9.0.0
+refused 'refuses a modified tracked file' released 9.0.0
 git -C "$release" checkout -q -- src
 
 git -C "$release" checkout -q -b topic
-refused 'refuses a branch other than main' 9.0.0
+refused 'refuses a branch other than main' released 9.0.0
 git -C "$release" checkout -q main
 git -C "$release" checkout -q --detach
-refused 'refuses a detached HEAD' 9.0.0
+refused 'refuses a detached HEAD' released 9.0.0
 git -C "$release" checkout -q main
 
-refused 'restores the tree when vendoring fails' 9.0.0 0000000000000000000000000000000000000000
+refused 'restores the tree when vendoring fails' released 9.0.0 0000000000000000000000000000000000000000
 git -C "$release" config tag.gpgSign true
 git -C "$release" config gpg.program false
-refused 'drops the release commit when tagging fails' 9.0.0
+refused 'drops the release commit when tagging fails' released 9.0.0
 git -C "$release" config --unset tag.gpgSign
 git -C "$release" config --unset gpg.program
 
 check "release $start_version: tags the current version while it has no tag" released "$start_version"
 check "release $start_version: no commit, the tag is on HEAD" \
   eq "$(git -C "$release" rev-parse HEAD "hep--v$start_version^{commit}" | tr '\n' ' ')" "$start $start "
-refused 'refuses a version whose tag exists' "$start_version"
+check "release $start_version: pi-qa's root is the QA Pi package of HEAD" \
+  eq "$(git -C "$release" rev-parse 'pi-qa^{tree}')" "$(git -C "$release" rev-parse 'HEAD:pi/hep-qa')"
+first_pi_qa=$(git -C "$release" rev-parse pi-qa)
+refused 'refuses a version whose tag exists' released "$start_version"
+git -C "$release" config tag.gpgSign true
+git -C "$release" config gpg.program false
+refused 'puts pi-qa back when tagging fails after moving it' released 9.0.0 "$second"
+git -C "$release" config --unset tag.gpgSign
+git -C "$release" config --unset gpg.program
 
 check 'release 9.1.0 <skills commit>: succeeds' released 9.1.0 "$second"
 head=$(git -C "$release" rev-parse HEAD)
@@ -88,7 +98,12 @@ check 'release 9.1.0: hep-qa still has no version' lacks "$(cat "$release/plugin
 check 'release 9.1.0: omp gets the release in package.json and the catalog' \
   eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/omp/hep/package.json") $(grep -c '"version": "9.1.0"' "$release/.omp-plugin/marketplace.json")" '9.1.0 1'
 check 'release 9.1.0: omp gets the newly vendored skills, prefixed' [ -f "$release/omp/hep/skills/hep-gamma/SKILL.md" ]
-check 'release 9.1.0: prints the push command' contains "$(cat "$work/release.out")" 'git push --atomic origin main hep--v9.1.0'
+check 'release 9.1.0: pi-qa'"'"'s root is the released QA Pi package' \
+  eq "$(git -C "$release" rev-parse 'pi-qa^{tree}')" "$(git -C "$release" rev-parse 'hep--v9.1.0:pi/hep-qa')"
+check 'release 9.1.0: pi-qa builds on the previous pi-qa, so it is pushed without force' \
+  eq "$(git -C "$release" rev-parse 'pi-qa^')" "$first_pi_qa"
+check 'release 9.1.0: pi-qa'"'"'s package.json loads hep-qa' contains "$(git -C "$release" show pi-qa:package.json)" '"extensions": ["./hep-qa.ts"]'
+check 'release 9.1.0: prints the push command, pi-qa included' contains "$(cat "$work/release.out")" 'git push --atomic origin main hep--v9.1.0 pi-qa'
 
 git clone -q --bare "$release" "$work/released.git"
 new_case released
@@ -97,5 +112,37 @@ set_manifest repository "file://$work/released.git"
 run_hook
 check 'released tag: the hook of an earlier hep sees the release' \
   contains "$context" "A newer hep@hepos release, 9.1.0, is available; this session runs $start_version."
+
+# --- pi-qa -------------------------------------------------------------------------------
+
+check 'pi-qa: records the main commit it comes from' \
+  eq "$(git -C "$release" log -1 --format='%(trailers:key=Source,valueonly)' pi-qa)" "$head"
+git -C "$release" clone -q --bare "$release" "$work/origin.git"
+git -C "$release" remote add origin "$work/origin.git"
+git -C "$release" fetch -q origin
+git -C "$release" branch -q -D pi-qa
+check 'release 9.2.0 without a local pi-qa: succeeds' released 9.2.0
+check 'release 9.2.0: the QA Pi package is unchanged, so pi-qa is origin/pi-qa' \
+  eq "$(git -C "$release" rev-parse pi-qa)" "$(git -C "$release" rev-parse origin/pi-qa)"
+check 'release 9.2.0: the printed push command publishes the release' \
+  git -C "$release" push -q --atomic origin main hep--v9.2.0 pi-qa
+
+git -C "$release" checkout -q -B topic
+refused 'refuses a branch other than main' pi_qa
+git -C "$release" checkout -q main
+printf 'A QA change.\n' >> "$release/src/skills/setup/SKILL.md"
+"$release/scripts/generate"
+git -C "$release" add -A
+git -C "$release" commit -q -m 'QA change'
+changed=$(git -C "$release" rev-parse HEAD)
+published=$(git -C "$release" rev-parse origin/pi-qa)
+git -C "$release" update-ref refs/heads/pi-qa "$first_pi_qa"
+check 'pi-qa, the local branch behind origin/pi-qa: succeeds' pi_qa
+check 'pi-qa: builds on origin/pi-qa, not the older local branch' eq "$(git -C "$release" rev-parse 'pi-qa^')" "$published"
+check 'pi-qa: its root is the changed QA Pi package' \
+  eq "$(git -C "$release" rev-parse 'pi-qa^{tree}')" "$(git -C "$release" rev-parse 'HEAD:pi/hep-qa')"
+git -C "$release" reset -q --hard HEAD^
+refused 'refuses a main without the commit pi-qa comes from' pi_qa
+git -C "$release" reset -q --hard "$changed"
 
 exit "$failed"

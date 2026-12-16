@@ -1,0 +1,13 @@
+{
+  "name": "@hepos/hep-qa-pi",
+  "description": "Sets Pi up for hepos through the hep command: Gateway models, hepm's tools including Brain, Registry skills and built-in skills, with update notices for the plugin and hep.",
+  "repository": "https://github.com/hepdevorg/hep-plugin",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./hep-qa.ts"],
+    "skills": ["./skills"]
+  }
+}

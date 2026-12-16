@@ -1,9 +1,9 @@
 #!/bin/sh
-# Usage: session-start [claude-code | omp <data directory>]
+# Usage: session-start [claude-code | omp <data directory> | pi <data directory>]
 #
 # Session start of the hep plugin (README "Session start"), for the harness
 # named by the argument: claude-code (the default) runs it as a SessionStart
-# hook; in omp the plugin's extension runs it.
+# hook; in omp and Pi the plugin's extension runs it.
 #
 # Tells the agent when Setup is missing, when to offer Brain for this
 # repository and when a newer plugin or hep release exists; in Claude Code also
@@ -24,8 +24,9 @@ case $harness in
     project=${CLAUDE_PROJECT_DIR:-.}
     manifest=$plugin_root/.claude-plugin/plugin.json
     ;;
-  omp)
+  omp | pi)
     harness_name=omp
+    [ "$harness" = omp ] || harness_name=Pi
     data=${2:-}
     project=.
     manifest=$plugin_root/package.json
@@ -59,12 +60,18 @@ case $harness in
     update_command="/plugin update $plugin@hepos"
     ;;
   omp)
-    profile=${OMP_PROFILE:-${PI_PROFILE:-default}}
+    # As hep's ActiveOMPProfile: a set OMP_PROFILE wins even when empty.
+    profile=$(printf '%s' "${OMP_PROFILE-${PI_PROFILE:-}}" | tr -d '[:space:]')
+    [ -n "$profile" ] || profile=default
     profile_pattern=$(printf '%s' "$profile" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
     install_entry='"harness":"omp","name":"([^"\\]|\\.)*","profile":"'"$profile_pattern"'"'
     omp_command=omp
     [ "$profile" = default ] || omp_command="omp --profile $profile"
     update_command="$omp_command plugin marketplace update hepos && $omp_command plugin upgrade $plugin@hepos, then restart omp"
+    ;;
+  pi)
+    install_entry='"harness":"pi"'
+    update_command='pi update --extensions, then restart Pi'
     ;;
 esac
 
@@ -86,7 +93,7 @@ say() {
 emit() {
   [ -n "$context" ] || return 0
   if [ "$harness" != claude-code ]; then
-    printf '%s' "$context"
+    printf '%s' "$context" | tr -d '\000-\011\013-\037'
     return 0
   fi
   text=$(printf '%s' "$context" | tr -d '\000-\011\013-\037' |
@@ -260,7 +267,10 @@ if [ "$here" = 0 ]; then
   fi
 fi
 
-if due update-noticed "$day_seconds"; then
+# omp installs plugins per profile, so each profile gets its own Update notice.
+noticed_stamp=update-noticed
+[ "$harness" != omp ] || noticed_stamp=update-noticed-$profile
+if due "$noticed_stamp" "$day_seconds"; then
   noticed=0
   if [ -n "$version" ] && [ -s "$data/plugin-tags" ]; then
     latest=$(newest_release < "$data/plugin-tags")
@@ -275,7 +285,7 @@ if due update-noticed "$day_seconds"; then
     say "A newer hep release, $latest, is available. Suggest that the user upgrade it with: $upgrade"
     noticed=1
   fi
-  [ "$noticed" = 1 ] && stamp update-noticed
+  [ "$noticed" = 1 ] && stamp "$noticed_stamp"
 fi
 
 emit

@@ -19,7 +19,7 @@ interface SessionContext {
 }
 
 interface HostAPI {
-  on(event: "session_start", handler: (event: unknown, ctx: SessionContext) => Promise<void>): void;
+  on(event: "session_start" | "session_switch", handler: (event: unknown, ctx: SessionContext) => Promise<void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
   sendMessage(
     message: { customType: string; content: string; display: boolean },
@@ -32,12 +32,16 @@ const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state
 const dataDir = join(stateHome, "hep-plugin", "omp-hep");
 
 export default function hepSessionStart(host: HostAPI): void {
-  host.on("session_start", async (_event, ctx) => {
+  const start = async (event: unknown, ctx: SessionContext): Promise<void> => {
     if (ctx.agent?.kind === "sub") return;
     const result = await host.exec("sh", [script, "omp", dataDir], { timeout: 5000, cwd: ctx.cwd });
     const notes = result.stdout.trim();
     if (result.code !== 0 || notes === "") return;
     host.sendMessage({ customType: "hep-session-start", content: notes, display: false }, { deliverAs: "nextTurn" });
     if (ctx.hasUI) ctx.ui.notify(`hepos: ${notes}`, "info");
-  });
+  };
+  host.on("session_start", start);
+  // omp fires session_start once per process; /new and /resume fire session_switch, where Claude
+  // Code would run its SessionStart hook again.
+  host.on("session_switch", start);
 }

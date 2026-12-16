@@ -4,10 +4,10 @@
 # Releases the hep plugin from a clean main: sets the version in
 # src/plugin.json, re-vendors the Built-in skills at <skills commit> when given
 # (scripts/vendor-skills), regenerates every plugin (scripts/generate), commits,
-# and tags the commit hep--vX.Y.Z. A version may stay the same only while it
-# has no tag, as the first release does. It pushes nothing; it prints the push
-# command. A refused or failed release leaves the tree and
-# the tags as they were.
+# moves the branch pi-qa to the commit's QA Pi package (scripts/pi-qa) and tags
+# the commit hep--vX.Y.Z. A version may stay the same only while it has no tag,
+# as the first release does. It pushes nothing; it prints the push command. A
+# refused or failed release leaves the tree, pi-qa and the tags as they were.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -48,16 +48,26 @@ if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
   fail "the tag $tag exists"
 fi
 
+generated='src plugins omp .omp-plugin pi package.json'
 start=$(git rev-parse HEAD)
-trap 'git reset --quiet --hard "$start" && git clean --quiet -fd -- src plugins omp .omp-plugin' EXIT
+pi_qa=$(git rev-parse --verify --quiet refs/heads/pi-qa || true)
+restore() {
+  git reset --quiet --hard "$start"
+  # shellcheck disable=SC2086 # the generated paths are words
+  git clean --quiet -fd -- $generated
+  if [ -n "$pi_qa" ]; then git update-ref refs/heads/pi-qa "$pi_qa"; else git update-ref -d refs/heads/pi-qa; fi
+}
+trap restore EXIT
 sed "s/^\\(  \"version\": *\\)\"[^\"]*\"/\\1\"$version\"/" "$manifest" > "$manifest.new"
 mv "$manifest.new" "$manifest"
 [ "$#" -eq 1 ] || scripts/vendor-skills "$2"
 scripts/generate
-git add --all -- src plugins omp .omp-plugin
+# shellcheck disable=SC2086 # the generated paths are words
+git add --all -- $generated
 git diff --cached --quiet || git commit --quiet -m "Release hep $version"
+scripts/pi-qa > /dev/null
 git tag -a "$tag" -m "hep $version"
 trap - EXIT
 
-echo "Committed and tagged $tag. Publish it with:"
-echo "  git push --atomic origin main $tag"
+echo "Committed and tagged $tag, and moved pi-qa. Publish them with:"
+echo "  git push --atomic origin main $tag pi-qa"

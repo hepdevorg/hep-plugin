@@ -1,6 +1,7 @@
 # hep-plugin
 
-The `hepos` plugin marketplace for Claude Code and omp. Its `hep` plugin leaves the harness ready to
+The `hepos` plugin marketplace for Claude Code and omp, and the `hep` package for Pi. Its `hep` plugin
+leaves the harness ready to
 work with hepos: models through the hepos Gateway, hepm's tools (Brain's included), the workspace's
 Registry skills and agents, built-in skills that teach the agent hepos, and a notice when the plugin or
 `hep` has a newer release. Terms are defined in [GLOSSARY.md](GLOSSARY.md); the design is in the
@@ -70,9 +71,27 @@ pick, offers Brain, and asks you to restart omp. After the restart, sign in to t
 
 The plugin never writes omp's configuration: `hep` does. omp upgrades a marketplace plugin when the
 catalog's version changes: run `omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
-(`omp --profile <name> plugin …` for a named profile) when the plugin tells you a release is out, or set `marketplace.autoUpdate: auto` in omp's settings to
-upgrade at start (omp refreshes catalogs older than a day). Model refreshes are not the plugin's job in
-omp: hep's Gateway extension lists the workspace's models live.
+(`omp --profile <name> plugin …` for a named profile) when the plugin tells you a release is out, or
+set `marketplace.autoUpdate: auto` in omp's settings to upgrade at start (omp refreshes catalogs older
+than a day). Model refreshes are not the plugin's job in omp: hep's Gateway extension lists the
+workspace's models live.
+
+### Pi
+
+Pi (1.5.2 or later) installs the repository itself as a Pi package; its root `package.json` loads
+`pi/hep`:
+
+```sh
+pi install git:github.com/hepdevorg/hep-plugin
+```
+
+The install follows `main`: `pi update --extensions` moves it to the latest commit, which
+is what you run when the plugin tells you a release is out. At the next start the plugin offers
+`/skill:hep-setup`, which installs `hep` when it is missing, signs you in, runs
+`hep install gateway --harness pi`, installs the Registry skills you pick, offers Brain, and asks you to
+restart Pi. After the restart, sign in to the Gateway with `/login hep` and to hepm with
+`/mcp login hepm`. The plugin never writes Pi's configuration: `hep` does. As in omp, hep's Gateway
+extension lists the models live, so there is no Model refresh.
 
 ### The hepos team: `hep-qa`
 
@@ -94,6 +113,20 @@ In omp, `omp plugin install hep-qa@hepos` installs `omp/hep-qa`: its skills are 
 so on, and its MCP server is `hep-qa:hepm`. It has no version, so it follows `main` by re-install:
 `omp plugin marketplace update hepos && omp plugin upgrade hep-qa@hepos` fetches the latest commit.
 
+In Pi, install the branch `pi-qa`, whose root is `pi/hep-qa` (skills `/skill:hep-qa-setup` and so on, MCP
+server `hepm-qa`):
+
+```sh
+pi install git:github.com/hepdevorg/hep-plugin@pi-qa
+```
+
+Pi pins a ref, but `pi update --extensions` still moves a branch ref to its latest commit. `pi-qa` moves
+when hep is released (`scripts/release` runs `scripts/pi-qa`), or when someone runs `scripts/pi-qa` on an
+up-to-date `main` and pushes `pi-qa`. `scripts/pi-qa` runs on `main` only, builds on the newer of `pi-qa`
+and `origin/pi-qa`, records the `main` commit in a `Source:` trailer, and refuses a `main` that lacks the
+previous `Source`, so `pi-qa` never goes back to older content. Pi knows a git package by its URL without the ref, so `hep` and
+`hep-qa` cannot be installed side by side in Pi: installing one replaces the other.
+
 **In Claude Code, enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
 decides whether it points at prod or QA, while both plugins would keep refreshing models and offering
 skills for their own environment. When `hep status` shows Claude Code set up for both, the session-start
@@ -107,28 +140,30 @@ there `hep` and `hep-qa` can be installed side by side.
 
 ### Skills
 
-The plugin's own skills, as Claude Code and omp name them (`hep-qa` names them `/hep-qa:setup` and
+The plugin's own skills, as Claude Code and omp or Pi name them (`hep-qa` names them `/hep-qa:setup` and
 `/skill:hep-qa-setup`):
 
-| Claude Code | omp | What it does |
+| Claude Code | omp, Pi | What it does |
 |---|---|---|
 | `/hep:setup` | `/skill:hep-setup` | Installs `hep` with `install.sh` when it is missing, signs in (`hep login`, a device code you confirm in the browser), runs `hep install gateway` and `hep install registry` for the harness, offers Brain for this repository, then asks for a restart |
-| `/hep:doctor` | `/skill:hep-doctor` | Reads `hep status --json` and `hep version --json --check` and checks hep, the Gateway install and its sign-in, the Gateway's model list, hepm, the Registry installs and the versions (in Claude Code also the apiKeyHelper path, the Mapped models and the Plugin environment; in omp that hep did not also add its own stdio hepm); prints the command that fixes each failure |
+| `/hep:doctor` | `/skill:hep-doctor` | Reads `hep status --json` and `hep version --json --check` and checks hep, the Gateway install and its sign-in, the Gateway's model list, hepm, the Registry installs and the versions (in Claude Code also the apiKeyHelper path, the Mapped models and the Plugin environment; in omp and Pi that hep did not also add its own stdio hepm); prints the command that fixes each failure |
 | `/hep:reload-models` | | Runs a Model refresh now (`hep install gateway --models-only`) |
 | `/hep:brain-init` | `/skill:hep-brain-init` | Asks whether to use Brain in this git repository and which scopes, then runs `hep brain init` and `hep brain sync`, or remembers that you declined |
 
 Built-in skills come from [hepdevorg/skills](https://github.com/hepdevorg/skills) at the commit pinned in
 [`src/skills.lock`](src/skills.lock), which lists them. Today that is `/hep:hepos-brain`
-(`/skill:hep-brain` in omp: outside Claude Code a Built-in `hepos-<name>` becomes `hep-<name>`).
+(`/skill:hep-brain` in omp and Pi: outside Claude Code a Built-in `hepos-<name>` becomes `hep-<name>`).
 
 ### hepm
 
 The plugin ships hepm, the hepos MCP Gateway, as its HTTP MCP server `hepm` (`https://gw.mcp.hep.dev/`;
 `hep-qa`'s is `https://gw.mcp.qa.hepinfra.dev/`), which the harness signs in to itself with OAuth: in
 Claude Code it is `plugin:hep:hepm`, authenticated once in `/mcp`; in omp it is `hep:hepm`, signed in
-with `/mcp reauth hep:hepm`. Brain's tools come through it. The plugin never runs `hep install hepm`,
-whose stdio server would show next to it; in omp the doctor skill flags one (hep never adds it to
-Claude Code).
+with `/mcp reauth hep:hepm`; Pi reads no plugin `.mcp.json`, so the Pi extension registers it
+(`pi.registerMcpServer`) as `hepm` (`hepm-qa` for `hep-qa`), signed in with `/mcp login hepm`. Brain's
+tools come through it. The plugin never runs `hep install hepm`, whose stdio server would show next to
+it in omp, and in Pi, where it has the same name, take its place; the doctor skill flags one in both
+(hep never adds it to Claude Code).
 
 ### Session start
 
@@ -148,25 +183,32 @@ repositories offered Brain or declined) in the plugin's data directory,
 `~/.claude/plugins/data/hep-hepos/`. omp ignores Claude Code hooks, so the omp plugin declares an
 extension (`omp/hep/hep.ts`, in `package.json` under `omp.extensions`) that runs the same script on
 omp's `session_start` (not in subagents), with a 5 s bound, and hands its lines to the agent as a hidden
-message and to you as a notice. Its state is in `$XDG_STATE_HOME/hep-plugin/omp-hep/`
-(`~/.local/state/…` when `XDG_STATE_HOME` is unset), shared by all omp profiles.
+message and to you as a notice; it runs again on `session_switch` (`/new`, `/resume`), as Claude Code's
+hook does after `/clear`. Its state is in `$XDG_STATE_HOME/hep-plugin/omp-hep/` (`~/.local/state/…` when
+`XDG_STATE_HOME` is unset), shared by all omp profiles except the Update notice, which each profile gets.
+The Pi extension (`pi/hep/hep.ts`, in `package.json` under `pi.extensions`) does the same on Pi's
+`session_start`, which Pi fires again for `/new`, `/resume` and `/fork`, with its state in
+`$XDG_STATE_HOME/hep-plugin/pi-hep/`.
 
 ## Repository layout
 
 ```text
 .claude-plugin/marketplace.json   the hepos marketplace, as Claude Code reads it
 .omp-plugin/marketplace.json      the same marketplace for omp (generated)
+package.json                      the prod Pi package, loading pi/hep (generated)
 src/                              the Plugin source; edit only here
   plugin.json                       hep's Claude Code manifest: name and version
   omp-marketplace.json              the omp catalog, without sources and versions
   hooks/hooks.json                  Claude Code's session-start hook
   scripts/                          session-start, brain-decline (Claude Code only)
-  extension.ts                      omp's session-start extension (a template)
+  extension.ts                      the omp and Pi session-start extension (a template)
   skills/                           own skills (templates) and Built-in skills
   skills.lock                       the pinned hepdevorg/skills commit and its skills
 plugins/hep/, plugins/hep-qa/     the Claude Code plugins (generated)
 omp/hep/, omp/hep-qa/             the omp plugins (generated)
+pi/hep/, pi/hep-qa/               the Pi packages (generated); pi/hep-qa is the root of branch pi-qa
 scripts/generate                  generates every plugin from src/
+scripts/pi-qa                     moves branch pi-qa to HEAD's pi/hep-qa
 scripts/release                   releases hep
 scripts/validate                  claude plugin validate --strict, allowing hep-qa no version
 scripts/vendor-skills             vendors the Built-in skills into src/
@@ -179,18 +221,20 @@ tests/lib                         their assertions and fixtures
 
 Every plugin directory is generated: edit `src/`, run `scripts/generate`, and commit both. For each
 harness and Plugin environment it writes the plugin (`plugins/<plugin>` for Claude Code, `omp/<plugin>`
-for omp) with its `env`, its `.mcp.json` (hepm at the environment's URL), `scripts/session-start`, and
-the skills; for Claude Code also `.claude-plugin/plugin.json` (`hep-qa`'s named `hep-qa` and without a
-`version`, so Claude Code follows `main` by commit SHA), `hooks/hooks.json` and `brain-decline`; for omp
-`package.json` and the extension `<plugin>.ts`. It also writes `.omp-plugin/marketplace.json`.
+for omp, `pi/<plugin>` for Pi) with its `env`, `scripts/session-start` and the skills, and except in Pi
+its `.mcp.json` (hepm at the environment's URL); for Claude Code also `.claude-plugin/plugin.json`
+(`hep-qa`'s named `hep-qa` and without a `version`, so Claude Code follows `main` by commit SHA),
+`hooks/hooks.json` and `brain-decline`; for omp and Pi `package.json` and the extension `<plugin>.ts`.
+It also writes `.omp-plugin/marketplace.json` and the root `package.json`, the prod Pi package.
 
 Own skills are templates. `{{name}}` is replaced by a value of the plugin being written: `plugin`,
 `other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (hep only),
 `hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `data` (the session start's
-data directory), `harness_config` and `registry_kinds`. `{{skill:<name>}}` becomes how the user starts
+data directory), `harness_config`, `registry_kinds` and `plugin_update`, and outside Claude Code
+`gateway_target`, `registry_flag`, `registry_kind`, `entry` and `Entry`. `{{skill:<name>}}` becomes how the user starts
 that skill in the harness (`/hep:setup`, `/skill:hep-setup`), and fails when the harness does not get
 it. A line `{{#if <a>,<b>}}` keeps the lines up to `{{else}}` or `{{/if}}` when the plugin's harness,
-environment or `versioned` is one of the names; blocks nest. A skill whose frontmatter has
+environment or `versioned` is one of the names; blocks nest, and each has at most one `{{else}}`. A skill whose frontmatter has
 `harnesses: <harness>…` is written only for those (`reload-models` is Claude Code only). Built-in skills
 are copied as they are. In Claude Code skills keep their names (`/hep:setup`); elsewhere they are
 `<plugin>-<name>`, and a Built-in `hepos-<name>` becomes `<plugin>-<name>`; the folder name always
@@ -201,23 +245,25 @@ equals the frontmatter `name`.
 ## Releasing hep
 
 `hep` users get a release when `version` in `src/plugin.json` changes on `main` (it reaches
-`plugins/hep`, `omp/hep/package.json` and the omp catalog); with auto-update on, Claude Code installs
-it at the next start, and omp upgrades it with `omp plugin upgrade hep@hepos` (or at start, with
-`marketplace.autoUpdate: auto`). The tag `hep--vX.Y.Z` is
+`plugins/hep`, `omp/hep/package.json`, the omp catalog and the Pi packages); with auto-update on, Claude
+Code installs it at the next start, omp upgrades it with `omp plugin upgrade hep@hepos` (or at start,
+with `marketplace.autoUpdate: auto`), and Pi, which follows `main`, with `pi update --extensions`. The
+tag `hep--vX.Y.Z` is
 what the session-start hook and `/hep:doctor` read to tell users a release is out. From a clean
 checkout of an up-to-date `main`:
 
 ```sh
 scripts/release 0.2.0                # or: scripts/release 0.2.0 <hepdevorg/skills commit>
-git push --atomic origin main hep--v0.2.0
+git push --atomic origin main hep--v0.2.0 pi-qa
 ```
 
 `scripts/release <X.Y.Z> [<skills commit>]` refuses a dirty tree, a branch other than `main`, a
 version that is not `X.Y.Z` or is older than the current one, and an existing tag. It sets the
 version, re-vendors the Built-in skills at `<skills commit>` when given (`scripts/vendor-skills`),
-regenerates every plugin, commits `Release hep X.Y.Z`, and tags that commit `hep--vX.Y.Z`. It pushes
-nothing: it prints the push command. A refused or failed release leaves the tree and the tags as they
-were. The first release keeps the version already in `plugin.json` and only tags it.
+regenerates every plugin, commits `Release hep X.Y.Z`, moves the branch `pi-qa` to that commit's
+`pi/hep-qa` (`scripts/pi-qa`, on top of the previous `pi-qa`, so it needs no force push), and tags the
+commit `hep--vX.Y.Z`. It pushes nothing: it prints the push command. A refused or failed release leaves
+the tree, `pi-qa` and the tags as they were. The first release keeps the version already in `plugin.json` and only tags it.
 
 ## Development
 
@@ -226,8 +272,9 @@ make check   # the plugins are current, scripts/validate, tests/run, perl -c and
 ```
 
 `tests/run` runs the hook against fake `hep` executables and local git repositories, with no network,
-loads the omp extension into a fake omp API, and tests the generator, `scripts/validate` (against a
-fake `claude`) and the release flow. It needs `python3`, `perl`, `git` and Node.js 22.18 or later. `tests/run tests/<file>.sh` runs one file.
+loads the omp and Pi extensions into fake omp and Pi APIs, and tests the generator, `scripts/validate`
+(against a fake `claude`) and the release flow. It needs `python3`, `perl`, `git` and Node.js 22.18 or
+later. `tests/run tests/<file>.sh` runs one file.
 
 To change the Built-in skills, run `scripts/vendor-skills <commit>` with a `hepdevorg/skills` commit:
 it replaces the skills the previous pin vendored, refuses a skill named like one of the plugin's own,

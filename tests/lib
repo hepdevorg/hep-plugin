@@ -61,6 +61,7 @@ status_json() {
 }
 claude_code_install='{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","harness_version":"2.1.309","files":["/home/u/.claude/settings.json"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"session","signed_in":true,"models":{"count":12,"ok":true,"live":true}}}'
 omp_install='{"harness":"omp","name":"omp","profile":"default","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
+pi_install='{"harness":"pi","name":"Pi","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 omp_work_install='{"harness":"omp","name":"omp (work)","profile":"work","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 
 
@@ -137,13 +138,55 @@ EOF
 )
 }
 run_omp_hook() { # run_omp_hook [<env assignment>...]: runs the hook as omp's extension does; sets status and context (its stdout)
+  run_harness_hook omp "$@"
+}
+run_pi_hook() { run_harness_hook pi; } # run_pi_hook: runs the hook as Pi's extension does
+run_harness_hook() { # run_harness_hook <harness> [<env assignment>...]
+  harness=$1
+  shift
   # shellcheck disable=SC2016 # the single-quoted script is for sh -c, which expands it
   env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" "$@" \
-    sh -c 'cd "$1" && exec sh "$2/scripts/session-start" omp "$3"' sh "$case_dir/project" "$case_dir/plugin" "$case_dir/data" \
+    sh -c 'cd "$1" && exec sh "$2/scripts/session-start" "$4" "$3"' sh "$case_dir/project" "$case_dir/plugin" "$case_dir/data" "$harness" \
     < /dev/null > "$case_dir/out" 2> "$case_dir/err"
   status=$?
   context=$(cat "$case_dir/out")
 }
+# start <harness> <agent kind, or none> <ui|no-ui> [<event> [<reason>]]: loads the
+# case's extension (<plugin>.ts) with Node into a fake extension API of omp or Pi
+# whose exec runs the real command, and runs its handlers of <event>
+# (session_start by default) with the event's reason (startup by default); sets result, the API's record of the events handled, execs,
+# messages, notices and (Pi) registered MCP servers.
+start() {
+  node=$(command -v node) || { echo 'tests: needs node 22.18 or later (to load the TypeScript extension)' >&2; exit 1; }
+  [ -f "$work/host.mjs" ] || cat > "$work/host.mjs" <<'EOF'
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+const [harness, extension, project, kind, hasUI, event, reason] = process.argv.slice(2);
+const { default: register } = await import(pathToFileURL(extension).href);
+const handlers = {}, execs = [], sent = [], notices = [], servers = [];
+const api = {
+  on(name, handler) { (handlers[name] ??= []).push(handler); },
+  async exec(command, args, options) {
+    execs.push([command, ...args]);
+    const run = spawnSync(command, args, { cwd: options.cwd, timeout: options.timeout, encoding: "utf8" });
+    return { stdout: run.stdout ?? "", stderr: run.stderr ?? "", code: run.status ?? -1, killed: Boolean(run.error) };
+  },
+  sendMessage(message, options) { sent.push({ ...message, ...options }); },
+};
+if (harness === "pi") api.registerMcpServer = (name, config) => servers.push({ name, ...config });
+register(api);
+const ctx = { hasUI: hasUI === "ui", cwd: project, ui: { notify: (text, level) => notices.push({ text, level }) } };
+if (kind !== "none") ctx.agent = { kind };
+for (const handler of handlers[event] ?? []) await handler({ type: event, reason }, ctx);
+const events = Object.keys(handlers).sort().map((name) => [name, handlers[name].length]);
+console.log(JSON.stringify({ events, execs, sent, notices, servers }));
+EOF
+  for extension in "$case_dir"/plugin/*.ts; do :; done
+  result=$(env -i PATH="$case_dir/bin:$case_path:$(dirname "$node")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+    XDG_STATE_HOME="$case_dir/state" "$node" "$work/host.mjs" "$1" "$extension" "$case_dir/project" "$2" "$3" "${4:-session_start}" "${5:-startup}" 2> "$case_dir/err")
+}
+field() { "$python" -c 'import json, sys; print(eval(sys.argv[1], {}, json.loads(sys.argv[2])))' "$1" "$result"; }
 add_skill() { # add_skill <repository> <name> <text>: a skills/<name>/SKILL.md in a hepdevorg/skills-like repository
   mkdir -p "$1/skills/$2" && printf -- '---\nname: %s\n---\n%s\n' "$2" "$3" > "$1/skills/$2/SKILL.md"
 }

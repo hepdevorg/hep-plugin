@@ -28,6 +28,8 @@ run_omp_hook OMP_PROFILE=work PI_PROFILE=work
 check 'omp work profile (OMP_PROFILE=work): its own install is Setup' eq "$context" ''
 run_omp_hook PI_PROFILE=work
 check 'omp: PI_PROFILE names the profile when OMP_PROFILE is unset, as hep reads it' eq "$context" ''
+run_omp_hook OMP_PROFILE= PI_PROFILE=work
+check 'omp: an empty OMP_PROFILE means the default profile, as hep reads it' contains "$context" 'not set up in omp'
 
 new_case omp-set-up omp/hep
 omp_status prod "$omp_install"
@@ -62,10 +64,21 @@ git clone -q --bare "$case_dir/source" "$case_dir/remote.git"
 run_omp_hook
 check 'omp Update notice: reads package.json and tells how omp upgrades the plugin' \
   contains "$context" 'A newer hep@hepos release, 9.0.0, is available; this session runs 0.1.0. Suggest that the user run omp plugin marketplace update hepos && omp plugin upgrade hep@hepos, then restart omp.'
-rm "$case_dir/data/update-checked" "$case_dir/data/update-noticed"
 omp_status prod "$omp_work_install"
 run_omp_hook OMP_PROFILE=work PI_PROFILE=work
-check 'omp Update notice in a named profile: upgrades that profile'"'"'s plugin' \
+check 'omp Update notice in a named profile: its own notice the same day, upgrading that profile'"'"'s plugin' \
   contains "$context" 'Suggest that the user run omp --profile work plugin marketplace update hepos && omp --profile work plugin upgrade hep@hepos, then restart omp.'
+
+new_case omp-control omp/hep
+omp_status prod "$omp_install"
+escape=$(printf '\033')
+project="$case_dir/work${escape}]0;title"
+mkdir -p "$project"
+git init -q "$project"
+rm -rf "$case_dir/project"
+ln -s "$project" "$case_dir/project"
+run_omp_hook
+check 'omp: control characters (a repository path with an escape) never reach the output' lacks "$context" "$escape"
+check 'omp: the rest of that line does' contains "$context" ']0;title has no .brain.yaml'
 
 exit "$failed"

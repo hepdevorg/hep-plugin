@@ -37,9 +37,13 @@ Run these, independently:
   then read the first word of `apiKeyHelper` in `~/.claude/settings.json`
   (`$CLAUDE_CONFIG_DIR/settings.json` when that is set).
 {{/if}}
+{{#if pi}}
+- Below, "the Pi entry" of a list is the item with `"harness": "pi"`.
+{{/if}}
 {{#if omp}}
-- The omp profile this session runs, `<profile>` below: `${OMP_PROFILE:-${PI_PROFILE:-default}}` (omp
-  sets them only for a named profile). hep records one install per profile; below, "the omp entry" of
+- The omp profile this session runs, `<profile>` below: `OMP_PROFILE` when it is set (even empty),
+  else `PI_PROFILE`, trimmed, and `default` when that is empty (omp sets them only for a named
+  profile). hep records one install per profile; below, "the omp entry" of
   a list is the item with `"harness": "omp"` and that `profile`, and `omp …` in a fix is
   `omp --profile <profile> …` for a named profile.
 {{/if}}
@@ -63,22 +67,26 @@ the placeholders filled in.
 | Registry skills installed | `registry.packages` in `{{env}}`'s status has a `"kind": "skill"` or `"agent"` entry with `"harness": "claude-code"` and no `pending` | `hep install registry --harness claude-code --env {{env}}` in a terminal, to pick them |
 | Plugin environment matches | `gateway.installs` in `{{other_env}}`'s status has no `"harness": "claude-code"` entry (its `plugin.enabled`, where present, says whether `{{other_plugin}}@hepos` is also enabled) | Both `{{plugin}}@hepos` and `{{other_plugin}}@hepos` are set up, and the last `hep install` decides which environment Claude Code uses. Keep one: `claude plugin disable {{other_plugin}}@hepos` and `hep uninstall gateway --harness claude-code --env {{other_env}}`, then `hep install gateway --harness claude-code --env {{env}} --yes` and restart Claude Code |
 {{#if versioned}}
-| Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | `/plugin update {{plugin}}@hepos` (or `claude plugin update {{plugin}}@hepos`), then restart Claude Code |
+| Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | {{plugin_update}} |
 {{/if}}
 | hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When the command exits 2 or prints no `update_available`, this hep has no release check (hepdevorg/planning#360): report the check as not run |
-{{/if}}
-{{#if omp}}
+{{else}}
 | Check | Passes when | Fix |
 |---|---|---|
 | hep on PATH | `command -v hep` finds it | Add `~/.local/bin` to `PATH` in the shell profile |
-| Gateway set up | `gateway.installs` has the omp entry | Run the `{{skill:setup}}` skill |
-| Gateway signed in | The omp entry's `sign_in.signed_in` is `true` | Its `sign_in.how` (`/login <provider>` inside omp) |
-| Gateway answers `/v1/models` | The omp entry's `sign_in.models.ok` is `true` | Show `sign_in.models.error` (or `sign_in.error`) and `hep status --env {{env}}` |
+| Gateway set up | `gateway.installs` has {{entry}} | Run the `{{skill:setup}}` skill |
+| Gateway signed in | {{Entry}}'s `sign_in.signed_in` is `true` | Its `sign_in.how` (`/login <provider>` inside {{harness_name}}) |
+| Gateway answers `/v1/models` | {{Entry}}'s `sign_in.models.ok` is `true` | Show `sign_in.models.error` (or `sign_in.error`) and `hep status --env {{env}}` |
+{{#if omp}}
 | hepm only once | `hepm.installs` has no omp entry (hep's own stdio hepm server would show next to this plugin's `{{hepm}}`, with the same tools) | `hep uninstall hepm --harness omp --omp-profile <profile> --env {{env}}`, then restart omp |
+{{/if}}
+{{#if pi}}
+| hepm only once | `hepm.installs` has no Pi entry (hep's own stdio server, also named `{{hepm}}`, would take this plugin's place and sign in with hep's credential) | `hep uninstall hepm --harness pi --env {{env}}`, then restart Pi |
+{{/if}}
 | hepm connected | The user sees `{{hepm}}` connected in `/mcp` (ask them; this skill cannot open it) | {{hepm_sign_in}} |
-| Registry agents installed | `registry.packages` has a `"kind": "agent"` entry with `"harness": "omp"` and no `pending` | `hep install registry --harness omp --env {{env}}` in a terminal, to pick them |
+| Registry {{registry_kinds}} installed | `registry.packages` has a `"kind": "{{registry_kind}}"` entry with `"harness": "{{harness}}"` and no `pending` | `hep install registry --harness {{harness}} --env {{env}}` in a terminal, to pick them |
 {{#if versioned}}
-| Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | `omp plugin marketplace update hepos && omp plugin upgrade {{plugin}}@hepos`, then restart omp |
+| Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | {{plugin_update}} |
 {{/if}}
 | hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When the command exits 2 or prints no `update_available`, this hep has no release check (hepdevorg/planning#360): report the check as not run |
 {{/if}}

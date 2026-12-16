@@ -3,8 +3,10 @@
 #
 # Writes every plugin of the repository from src/ (README "One source"): for each
 # harness and Plugin environment, the plugin directory (plugins/<plugin> for Claude
-# Code, omp/<plugin> for omp) and the omp catalog, .omp-plugin/marketplace.json, from
-# src/omp-marketplace.json with each plugin's source and the released plugin's version.
+# Code, omp/<plugin> for omp, pi/<plugin> for Pi); the omp catalog,
+# .omp-plugin/marketplace.json, from src/omp-marketplace.json with each plugin's source
+# and the released plugin's version; and package.json, the Pi package of the repository
+# root, which loads pi/hep.
 # Own skills in src/skills are templates (see render); the Built-in skills listed in
 # src/skills.lock are copied as they are. Outside Claude Code a skill is named
 # <plugin>-<name>, a Built-in skill hepos-<name> <plugin>-<name>.
@@ -22,7 +24,7 @@ use JSON::PP;
 
 my $root = abs_path(dirname(__FILE__) . '/..');
 my $src = "$root/src";
-my @managed = ('plugins', 'omp', '.omp-plugin');
+my @managed = ('plugins', 'omp', '.omp-plugin', 'pi', 'package.json');
 
 my %plugin_of = (prod => 'hep', qa => 'hep-qa');
 my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hepinfra.dev/');
@@ -38,6 +40,12 @@ my %harnesses = (
     dir => 'omp',
     config => q{omp's `config.yml`, `mcp.json`, `models.yml` or extensions},
     registry_kinds => 'agents',
+  },
+  pi => {
+    name => 'Pi',
+    dir => 'pi',
+    config => q{Pi's `settings.json`, `mcp.json`, `models.json` or extensions},
+    registry_kinds => 'skills',
   },
 );
 
@@ -66,6 +74,9 @@ my $json = JSON::PP->new->utf8->indent->indent_length(2)->space_after->sort_by(s
 });
 sub json_text { $json->encode($_[0]) }
 sub json_string { JSON::PP->new->allow_nonref->encode($_[0]) }
+sub package_json { # package_json <[field, JSON text]…>: a package.json with the fields in that order
+  return "{\n" . join(",\n", map { qq{  "$_->[0]": $_->[1]} } @_) . "\n}\n";
+}
 
 my $manifest_text = slurp("$src/plugin.json");
 my $manifest = decode_json($manifest_text);
@@ -87,10 +98,11 @@ sub render {
   for my $line (split /^/, $text) {
     if ($line =~ /^\{\{#if ([\w,-]+)\}\}\n?$/) {
       my $holds = grep { $conditions->{$_} } split /,/, $1;
-      push @open, [$keep, $holds];
+      push @open, [$keep, $holds, 0];
       $keep &&= $holds;
     } elsif ($line =~ /^\{\{else\}\}\n?$/) {
       @open or fail("$file: {{else}} outside {{#if}}");
+      $open[-1][2]++ and fail("$file: a second {{else}} in one {{#if}}");
       $keep = $open[-1][0] && !$open[-1][1];
     } elsif ($line =~ /^\{\{\/if\}\}\n?$/) {
       @open or fail("$file: {{/if}} without {{#if}}");
@@ -153,11 +165,31 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     harness_config => $h->{config},
     registry_kinds => $h->{registry_kinds},
     hepm_url => $hepm_url{$env},
-    hepm => $claude ? "plugin:$plugin:hepm" : "$plugin:hepm",
-    hepm_sign_in => $claude ? "run `/mcp`, select `plugin:$plugin:hepm` and choose Authenticate"
-      : "run `/mcp reauth $plugin:hepm` in omp",
     data => $claude ? '${CLAUDE_PLUGIN_DATA}' : "\${XDG_STATE_HOME:-\$HOME/.local/state}/hep-plugin/$harness-$plugin",
   );
+  # hepm is named like the stdio server `hep install hepm` adds to Pi, so a leftover one
+  # shadows it there instead of showing twice.
+  $vars{hepm} = { 'claude-code' => "plugin:$plugin:hepm", omp => "$plugin:hepm", pi => $env eq 'prod' ? 'hepm' : 'hepm-qa' }->{$harness};
+  $vars{hepm_sign_in} = {
+    'claude-code' => "run `/mcp`, select `$vars{hepm}` and choose Authenticate",
+    omp => "run `/mcp reauth $vars{hepm}` in omp",
+    pi => "run `/mcp login $vars{hepm}` in Pi",
+  }->{$harness};
+  if (!$claude) {
+    $vars{gateway_target} = {
+      omp => 'the omp profile this session runs (`OMP_PROFILE`, or the default profile when it is unset)',
+      pi => q{Pi's agent directory (`$PI_CODING_AGENT_DIR`, or `~/.pi/agent`)},
+    }->{$harness};
+    $vars{registry_flag} = { omp => '--agent', pi => '--skill' }->{$harness};
+    $vars{registry_kind} = { omp => 'agent', pi => 'skill' }->{$harness};
+    $vars{Entry} = "The $h->{name} entry";
+    $vars{entry} = "the $h->{name} entry";
+  }
+  $vars{plugin_update} = {
+    'claude-code' => "`/plugin update $plugin\@hepos` (or `claude plugin update $plugin\@hepos`), then restart Claude Code",
+    omp => "`omp plugin marketplace update hepos && omp plugin upgrade $plugin\@hepos`, then restart omp",
+    pi => '`pi update --extensions`, then restart Pi',
+  }->{$harness};
   $vars{version} = $version if $env eq 'prod';
   my %conditions = ($harness => 1, $env => 1, versioned => $env eq 'prod');
 
@@ -186,7 +218,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   }
 
   spew("$out/env", "$env\n");
-  spew("$out/.mcp.json", json_text({ mcpServers => { hepm => { type => 'http', url => $hepm_url{$env} } } }));
+  # Pi reads no plugin .mcp.json: its extension registers hepm.
+  spew("$out/.mcp.json", json_text({ mcpServers => { hepm => { type => 'http', url => $hepm_url{$env} } } }))
+    unless $harness eq 'pi';
   copy_executable("$src/scripts/session-start", "$out/scripts/session-start");
   if ($claude) {
     my $text = $manifest_text =~ s/^(  "name": *)"hep"/$1"$plugin"/mr;
@@ -195,19 +229,31 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     spew("$out/hooks/hooks.json", slurp("$src/hooks/hooks.json"));
     copy_executable("$src/scripts/brain-decline", "$out/scripts/brain-decline");
   } else {
-    my @fields = (
-      ['name', json_string("\@hepos/$plugin-$harness")],
-      $env eq 'prod' ? ['version', json_string($version)] : (),
-      ['description', json_string($omp_description{$plugin} // fail("src/omp-marketplace.json does not describe $plugin"))],
-      ['repository', json_string($manifest->{repository})],
-      ['license', json_string($manifest->{license})],
-      ['private', 'true'],
-      ['type', '"module"'],
-      [$harness, "{\n    \"extensions\": [\"./$plugin.ts\"]\n  }"],
-    );
-    spew("$out/package.json", "{\n" . join(",\n", map { qq{  "$_->[0]": $_->[1]} } @fields) . "\n}\n");
+    spew("$out/package.json", package_json(package_fields($harness, $env, '.')));
     spew("$out/$plugin.ts", render(slurp("$src/extension.ts"), \%vars, \%conditions, \%skills, 'src/extension.ts'));
   }
+}
+
+sub package_fields { # package_fields <harness> <env> <plugin directory from the package root>
+  my ($harness, $env, $dir) = @_;
+  my $plugin = $plugin_of{$env};
+  my $description = $harness eq 'omp'
+    ? $omp_description{$plugin} // fail("src/omp-marketplace.json does not describe $plugin")
+    : $manifest->{description} =~ s/Claude Code/$harnesses{$harness}{name}/r;
+  my $resources = $harness eq 'pi'
+    ? qq{{\n    "extensions": ["$dir/$plugin.ts"],\n    "skills": ["$dir/skills"]\n  }}
+    : qq{{\n    "extensions": ["$dir/$plugin.ts"]\n  }};
+  return (
+    ['name', json_string("\@hepos/$plugin-$harness")],
+    $env eq 'prod' ? ['version', json_string($version)] : (),
+    ['description', json_string($description)],
+    ['repository', json_string($manifest->{repository})],
+    ['license', json_string($manifest->{license})],
+    ['private', 'true'],
+    ['type', '"module"'],
+    $harness eq 'pi' ? ['keywords', '["pi-package"]'] : (),
+    [$harness, $resources],
+  );
 }
 
 sub generate_omp_catalog {
@@ -226,6 +272,7 @@ sub generate {
     generate_plugin($out_root, $harness, $_) for qw(prod qa);
   }
   generate_omp_catalog($out_root);
+  spew("$out_root/package.json", package_json(package_fields('pi', 'prod', './pi/hep')));
 }
 
 sub modes { # modes <directory>: its files' paths and executable bits
