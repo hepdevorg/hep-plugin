@@ -1,7 +1,7 @@
 .POSIX:
 
 SHELL_SCRIPTS = src/scripts/session-start src/scripts/brain-decline \
-	scripts/release scripts/validate scripts/vendor-skills tests/run tests/lib tests/*.sh
+	scripts/pi-qa scripts/release scripts/validate scripts/vendor-skills tests/run tests/lib tests/*.sh
 
 check: generated validate test lint
 

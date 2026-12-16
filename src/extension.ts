@@ -25,6 +25,9 @@ interface HostAPI {
     message: { customType: string; content: string; display: boolean },
     options: { deliverAs: "nextTurn" },
   ): void;
+{{#if pi}}
+  registerMcpServer(name: string, config: { url: string }): void;
+{{/if}}
 }
 
 const script = fileURLToPath(new URL("./scripts/session-start", import.meta.url));
@@ -32,6 +35,10 @@ const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state
 const dataDir = join(stateHome, "hep-plugin", "{{harness}}-{{plugin}}");
 
 export default function hepSessionStart(host: HostAPI): void {
+{{#if pi}}
+  // Pi reads no plugin .mcp.json; it signs in to a registered server itself (/mcp login).
+  host.registerMcpServer("{{hepm}}", { url: "{{hepm_url}}" });
+{{/if}}
   host.on("session_start", async (_event, ctx) => {
     if (ctx.agent?.kind === "sub") return;
     const result = await host.exec("sh", [script, "{{harness}}", dataDir], { timeout: 5000, cwd: ctx.cwd });

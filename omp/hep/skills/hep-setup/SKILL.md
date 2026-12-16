@@ -41,10 +41,12 @@ output and stop.
 hep install gateway --harness omp --env prod --yes
 ```
 
-This adds hep's Gateway extension, which lists the workspace's models in omp and signs in to the
-Gateway itself, to the omp profile this session runs (`OMP_PROFILE`, or the default profile when it is
-unset). Show the user what it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show the message and
-ask the user before re-running with `--force`. For any other non-zero exit, show the message and stop.
+This adds hep's Gateway extension, which lists the workspace's models in omp and signs in
+to the Gateway itself, to the omp profile this session runs (`OMP_PROFILE`, or the default profile when it is unset).
+
+Show the user what it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show
+the message and ask the user before re-running with `--force`. For any other non-zero exit, show the
+message and stop.
 
 ## 4. Install Registry agents
 
@@ -76,6 +78,6 @@ skill records it so the session start does not offer Brain again.
 Run `rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/hep-plugin/omp-hep"/status-*.json` so the next session start reads hep's status afresh instead of
 the cached one from before Setup.
 
-Tell the user to restart omp: hep's Gateway extension loads from the next session. After the restart,
-they sign in to the Gateway with what `sign_in.how` says on the `"harness": "omp"` entry of
-`gateway.installs` in `hep status --json --env prod` (`/login <provider>`), and to hepm (step 5).
+Tell the user to restart omp: hep's Gateway extension loads from the next session. After the
+restart, they sign in to the Gateway with what `sign_in.how` says on the `"harness": "omp"` entry
+of `gateway.installs` in `hep status --json --env prod` (`/login <provider>`), and to hepm (step 5).

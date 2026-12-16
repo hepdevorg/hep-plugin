@@ -1,0 +1,28 @@
+#!/bin/sh
+# Usage: scripts/pi-qa
+#
+# Moves the local branch pi-qa to a commit whose root is HEAD's pi/hep-qa, the
+# QA Pi package, so `pi install git:github.com/hepdevorg/hep-plugin@pi-qa`
+# installs hep-qa (Pi reads a git package's root package.json). The commit
+# builds on pi-qa, or on origin/pi-qa when there is no local branch, so the
+# branch moves forward without a force push. It pushes nothing.
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+fail() {
+  echo "pi-qa: $*" >&2
+  exit 1
+}
+
+[ "$#" -eq 0 ] || fail 'usage: scripts/pi-qa'
+tree=$(git rev-parse --verify --quiet HEAD:pi/hep-qa) || fail 'HEAD has no pi/hep-qa; run scripts/generate and commit'
+parent=$(git rev-parse --verify --quiet refs/heads/pi-qa || git rev-parse --verify --quiet refs/remotes/origin/pi-qa || true)
+if [ -n "$parent" ] && [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
+  echo "pi-qa already has pi/hep-qa of $(git rev-parse --short HEAD)."
+  exit 0
+fi
+commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "hep-qa for Pi from $(git rev-parse --short HEAD)")
+git update-ref refs/heads/pi-qa "$commit"
+echo "pi-qa is at $(git rev-parse --short "$commit"), pi/hep-qa of $(git rev-parse --short HEAD)."

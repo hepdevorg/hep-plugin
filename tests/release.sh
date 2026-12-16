@@ -27,9 +27,10 @@ start=$(git -C "$release" rev-parse HEAD)
 start_version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/src/plugin.json")
 
 released() { "$release/scripts/release" "$@" > "$work/release.out" 2>&1; }
-snapshot() { # HEAD, the branch, the tags and the working tree's state
+snapshot() { # HEAD, the branch, the branches' commits, the tags and the working tree's state
   git -C "$release" rev-parse HEAD
   git -C "$release" branch --show-current
+  git -C "$release" for-each-ref refs/heads
   git -C "$release" tag
   git -C "$release" status --porcelain --untracked-files=all
   git -C "$release" diff
@@ -72,6 +73,9 @@ git -C "$release" config --unset gpg.program
 check "release $start_version: tags the current version while it has no tag" released "$start_version"
 check "release $start_version: no commit, the tag is on HEAD" \
   eq "$(git -C "$release" rev-parse HEAD "hep--v$start_version^{commit}" | tr '\n' ' ')" "$start $start "
+check "release $start_version: pi-qa's root is the QA Pi package of HEAD" \
+  eq "$(git -C "$release" rev-parse 'pi-qa^{tree}')" "$(git -C "$release" rev-parse 'HEAD:pi/hep-qa')"
+first_pi_qa=$(git -C "$release" rev-parse pi-qa)
 refused 'refuses a version whose tag exists' "$start_version"
 
 check 'release 9.1.0 <skills commit>: succeeds' released 9.1.0 "$second"
@@ -88,7 +92,12 @@ check 'release 9.1.0: hep-qa still has no version' lacks "$(cat "$release/plugin
 check 'release 9.1.0: omp gets the release in package.json and the catalog' \
   eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/omp/hep/package.json") $(grep -c '"version": "9.1.0"' "$release/.omp-plugin/marketplace.json")" '9.1.0 1'
 check 'release 9.1.0: omp gets the newly vendored skills, prefixed' [ -f "$release/omp/hep/skills/hep-gamma/SKILL.md" ]
-check 'release 9.1.0: prints the push command' contains "$(cat "$work/release.out")" 'git push --atomic origin main hep--v9.1.0'
+check 'release 9.1.0: pi-qa'"'"'s root is the released QA Pi package' \
+  eq "$(git -C "$release" rev-parse 'pi-qa^{tree}')" "$(git -C "$release" rev-parse 'hep--v9.1.0:pi/hep-qa')"
+check 'release 9.1.0: pi-qa builds on the previous pi-qa, so it is pushed without force' \
+  eq "$(git -C "$release" rev-parse 'pi-qa^')" "$first_pi_qa"
+check 'release 9.1.0: pi-qa'"'"'s package.json loads hep-qa' contains "$(git -C "$release" show pi-qa:package.json)" '"extensions": ["./hep-qa.ts"]'
+check 'release 9.1.0: prints the push command, pi-qa included' contains "$(cat "$work/release.out")" 'git push --atomic origin main hep--v9.1.0 pi-qa'
 
 git clone -q --bare "$release" "$work/released.git"
 new_case released
