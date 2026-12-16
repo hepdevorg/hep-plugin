@@ -1,14 +1,19 @@
 # hep-plugin
 
-The `hepos` plugin marketplace for Claude Code. Its `hep` plugin leaves Claude Code ready to work with
-hepos: models through the hepos Gateway, hepm's tools (Brain's included), the workspace's Registry
-skills, built-in skills that teach the agent hepos, and a notice when the plugin or `hep` has a newer
-release. Terms are defined in [GLOSSARY.md](GLOSSARY.md); the design is in the
+The `hepos` plugin marketplace for Claude Code and omp. Its `hep` plugin leaves the harness ready to
+work with hepos: models through the hepos Gateway, hepm's tools (Brain's included), the workspace's
+Registry skills and agents, built-in skills that teach the agent hepos, and a notice when the plugin or
+`hep` has a newer release. Terms are defined in [GLOSSARY.md](GLOSSARY.md); the design is in the
 [spec](https://github.com/hepdevorg/planning/blob/main/products/hep-plugin/spec.md).
 
 ## Install
 
-You need a hepos workspace. Pick either door; both end in the same Setup, done by the `hep` command.
+You need a hepos workspace. In every harness, Setup is done by the `hep` command, which the plugin's
+setup skill installs when it is missing.
+
+### Claude Code
+
+Pick either door; both end in the same Setup.
 
 **Plugin first**, from inside Claude Code:
 
@@ -45,10 +50,34 @@ when the session-start hook refreshes the models (`hep install gateway --models-
 marketplaces don't update on their own; turn on auto-update for `hepos` in `/plugin`, or run
 `/plugin update hep@hepos` when the plugin tells you a release is out.
 
+### omp
+
+omp installs the same marketplace natively, from a shell:
+
+```sh
+omp plugin marketplace add hepdevorg/hep-plugin
+omp plugin install hep@hepos
+```
+
+(`/marketplace add hepdevorg/hep-plugin` and `/marketplace install hep@hepos` inside omp). omp reads
+the marketplace's omp catalog, `.omp-plugin/marketplace.json`, which installs `omp/hep`: the skills
+named `hep-<skill>`, hepm and a session-start extension. Plugins are per omp profile: run both commands
+once in each profile (`omp --profile <name> plugin …`, or with `OMP_PROFILE` set). Restart omp; at the
+next start the plugin offers `/skill:hep-setup`, which installs `hep` when it is missing, signs you in,
+runs `hep install gateway --harness omp` for the profile omp runs, installs the Registry agents you
+pick, offers Brain, and asks you to restart omp. After the restart, sign in to the Gateway with
+`/login hep` and to hepm with `/mcp reauth hep:hepm`.
+
+The plugin never writes omp's configuration: `hep` does. omp upgrades a marketplace plugin when the
+catalog's version changes: run `omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
+(`omp --profile <name> plugin …` for a named profile) when the plugin tells you a release is out, or set `marketplace.autoUpdate: auto` in omp's settings to
+upgrade at start (omp refreshes catalogs older than a day). Model refreshes are not the plugin's job in
+omp: hep's Gateway extension lists the workspace's models live.
+
 ### The hepos team: `hep-qa`
 
 `hep` is for customers and talks to prod. The hepos team dogfoods QA with `hep-qa`, the same plugin
-built for the QA environment and following `main`:
+built for the QA environment and following `main`. In Claude Code:
 
 ```text
 /plugin marketplace add hepdevorg/hep-plugin
@@ -61,93 +90,120 @@ commit to `main` reaches it within Claude Code's update window; `/plugin update 
 it now. On the CLI-first path, use `hep install gateway --harness claude-code --env qa --yes` and
 `claude plugin install hep-qa@hepos`.
 
-**Enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
+In omp, `omp plugin install hep-qa@hepos` installs `omp/hep-qa`: its skills are `/skill:hep-qa-setup` and
+so on, and its MCP server is `hep-qa:hepm`. It has no version, so it follows `main` by re-install:
+`omp plugin marketplace update hepos && omp plugin upgrade hep-qa@hepos` fetches the latest commit.
+
+**In Claude Code, enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
 decides whether it points at prod or QA, while both plugins would keep refreshing models and offering
 skills for their own environment. When `hep status` shows Claude Code set up for both, the session-start
 hook says so, and `/hep:doctor` (or `/hep-qa:doctor`) explains how to keep one: `claude plugin disable`
 the other plugin, `hep uninstall gateway --harness claude-code --env <other>` for its environment, then
 `hep install gateway --harness claude-code --env <env> --yes` for the one you keep, and restart Claude
-Code.
+Code. omp keeps the prod and QA Gateways apart (`hep` and `hep-qa-infra` are separate providers), so
+there `hep` and `hep-qa` can be installed side by side.
 
 ## What the plugin does
 
 ### Skills
 
-The plugin's own skills:
+The plugin's own skills, as Claude Code and omp name them (`hep-qa` names them `/hep-qa:setup` and
+`/skill:hep-qa-setup`):
 
-| Skill | What it does |
-|---|---|
-| `/hep:setup` | Installs `hep` with `install.sh` when it is missing, signs in (`hep login`, a device code you confirm in the browser), runs `hep install gateway` and `hep install registry` for Claude Code, offers Brain for this repository, then asks for a restart |
-| `/hep:doctor` | Reads `hep status --json` and `hep version --json --check` and checks hep, the apiKeyHelper path, the sign-in, the Gateway's model list, the Mapped models, hepm, Registry skills, the Plugin environment and the versions; prints the command that fixes each failure |
-| `/hep:reload-models` | Runs a Model refresh now (`hep install gateway --models-only`) |
-| `/hep:brain-init` | Asks whether to use Brain in this git repository and which scopes, then runs `hep brain init` and `hep brain sync`, or remembers that you declined |
+| Claude Code | omp | What it does |
+|---|---|---|
+| `/hep:setup` | `/skill:hep-setup` | Installs `hep` with `install.sh` when it is missing, signs in (`hep login`, a device code you confirm in the browser), runs `hep install gateway` and `hep install registry` for the harness, offers Brain for this repository, then asks for a restart |
+| `/hep:doctor` | `/skill:hep-doctor` | Reads `hep status --json` and `hep version --json --check` and checks hep, the Gateway install and its sign-in, the Gateway's model list, hepm, the Registry installs and the versions (in Claude Code also the apiKeyHelper path, the Mapped models and the Plugin environment; in omp that hep did not also add its own stdio hepm); prints the command that fixes each failure |
+| `/hep:reload-models` | | Runs a Model refresh now (`hep install gateway --models-only`) |
+| `/hep:brain-init` | `/skill:hep-brain-init` | Asks whether to use Brain in this git repository and which scopes, then runs `hep brain init` and `hep brain sync`, or remembers that you declined |
 
 Built-in skills come from [hepdevorg/skills](https://github.com/hepdevorg/skills) at the commit pinned in
-[`plugins/hep/skills.lock`](plugins/hep/skills.lock), which lists them. Today that is `/hep:hepos-brain`.
+[`src/skills.lock`](src/skills.lock), which lists them. Today that is `/hep:hepos-brain`
+(`/skill:hep-brain` in omp: outside Claude Code a Built-in `hepos-<name>` becomes `hep-<name>`).
 
 ### hepm
 
-The plugin ships hepm, the hepos MCP Gateway, as its MCP server `plugin:hep:hepm`
-(`https://gw.mcp.hep.dev/`). Brain's tools come through it. Authenticate it once in `/mcp`.
+The plugin ships hepm, the hepos MCP Gateway, as its HTTP MCP server `hepm` (`https://gw.mcp.hep.dev/`;
+`hep-qa`'s is `https://gw.mcp.qa.hepinfra.dev/`), which the harness signs in to itself with OAuth: in
+Claude Code it is `plugin:hep:hepm`, authenticated once in `/mcp`; in omp it is `hep:hepm`, signed in
+with `/mcp reauth hep:hepm`. Brain's tools come through it. The plugin never runs `hep install hepm`,
+whose stdio server would show next to it; in omp the doctor skill flags one (hep never adds it to
+Claude Code).
 
 ### Session start
 
-At each session start a hook spends at most about 2 s (it never blocks the session and always exits
-successfully) and tells the agent:
+At each session start `scripts/session-start` spends at most about 2 s (it never blocks the session and
+always exits successfully) and tells the agent:
 
 | When | What |
 |---|---|
-| Setup is missing, or `hep` is not installed | to offer `/hep:setup` |
-| `hep status` shows Claude Code set up for both prod and QA (`hep@hepos` and `hep-qa@hepos`) | that the last `hep install` wins, and that `/hep:doctor` explains how to disable one |
-| A Model refresh is due (every 6 h) | nothing: it runs `hep install gateway --models-only` in the background |
-| This git repository has no `.brain.yaml` and was never offered Brain | to offer `/hep:brain-init`, once |
-| A newer `hep@hepos` release or `hep` release exists (checked once a day) | to suggest `/plugin update hep@hepos` or hep's upgrade command |
+| Setup is missing for this harness (in omp: for the profile omp runs), or `hep` is not installed | to offer the setup skill |
+| Claude Code only: `hep status` shows Claude Code set up for both prod and QA (`hep@hepos` and `hep-qa@hepos`) | that the last `hep install` wins, and that `/hep:doctor` explains how to disable one |
+| Claude Code only: a Model refresh is due (every 6 h) | nothing: it runs `hep install gateway --models-only` in the background |
+| This git repository has no `.brain.yaml` and was never offered Brain | to offer the brain-init skill, once |
+| A newer `hep@hepos` release or `hep` release exists (checked once a day) | to suggest the harness's plugin update command or hep's upgrade command |
 
-It keeps its state (stamps, cached status, the repositories offered Brain or declined) in the plugin's
-data directory, `~/.claude/plugins/data/hep-hepos/`.
+In Claude Code it runs as a SessionStart hook and keeps its state (stamps, cached status, the
+repositories offered Brain or declined) in the plugin's data directory,
+`~/.claude/plugins/data/hep-hepos/`. omp ignores Claude Code hooks, so the omp plugin declares an
+extension (`omp/hep/hep.ts`, in `package.json` under `omp.extensions`) that runs the same script on
+omp's `session_start` (not in subagents), with a 5 s bound, and hands its lines to the agent as a hidden
+message and to you as a notice. Its state is in `$XDG_STATE_HOME/hep-plugin/omp-hep/`
+(`~/.local/state/…` when `XDG_STATE_HOME` is unset), shared by all omp profiles.
 
 ## Repository layout
 
 ```text
-.claude-plugin/marketplace.json   the hepos marketplace
-plugins/hep/                      the hep plugin
-  .claude-plugin/plugin.json        name and version
-  env                               the Plugin environment: prod
-  .mcp.json                         hepm for that environment
-  hooks/hooks.json                  the session-start hook
-  scripts/                          session-start, brain-decline
-  skills/                           own skills and Built-in skills
+.claude-plugin/marketplace.json   the hepos marketplace, as Claude Code reads it
+.omp-plugin/marketplace.json      the same marketplace for omp (generated)
+src/                              the Plugin source; edit only here
+  plugin.json                       hep's Claude Code manifest: name and version
+  omp-marketplace.json              the omp catalog, without sources and versions
+  hooks/hooks.json                  Claude Code's session-start hook
+  scripts/                          session-start, brain-decline (Claude Code only)
+  extension.ts                      omp's session-start extension (a template)
+  skills/                           own skills (templates) and Built-in skills
   skills.lock                       the pinned hepdevorg/skills commit and its skills
-plugins/hep-qa/                   the hep-qa plugin, generated from plugins/hep; never edit it
-scripts/generate-hep-qa           generates plugins/hep-qa
+plugins/hep/, plugins/hep-qa/     the Claude Code plugins (generated)
+omp/hep/, omp/hep-qa/             the omp plugins (generated)
+scripts/generate                  generates every plugin from src/
 scripts/release                   releases hep
 scripts/validate                  claude plugin validate --strict, allowing hep-qa no version
-scripts/vendor-skills             vendors the Built-in skills
+scripts/vendor-skills             vendors the Built-in skills into src/
 docs/hep-contract.md              every hep command and field the plugin uses
 tests/run                         runs the tests, tests/*.sh, eight files at a time
 tests/lib                         their assertions and fixtures
 ```
 
-### Two plugins
+### One source
 
-`plugins/hep-qa` is generated: edit `plugins/hep` and run `scripts/generate-hep-qa`, then commit both.
-The generator copies `plugins/hep` and changes three files: `plugin.json` gets the name `hep-qa` and
-no `version` (so Claude Code follows `main` by commit SHA), `env` becomes `qa`, and the `hepm` URL in
-`.mcp.json` becomes `https://gw.mcp.qa.hepinfra.dev/`. The hook and skills read the environment and
-the plugin name from those files, so every other file stays the same, except text naming the plugin
-the way Claude Code does: `/hep:<skill>` and `hep:<skill>` (for any of the plugin's skills, commands,
-agents and MCP servers), `plugin:hep:<server>`, the MCP tool prefix `mcp__plugin_hep_<server>__`,
-`hep@hepos` and the data directory `hep-hepos` become `hep-qa`'s, and the same names of `hep-qa`, which
-in `hep` mean the other plugin, become `hep`'s. So text in `plugins/hep` must name plugins relative to
-itself: `hep@hepos` means "this plugin" and `hep-qa@hepos` "the other one". A sentence naming both
-outright ("`hep@hepos` is prod") would come out reversed in `hep-qa`.
+Every plugin directory is generated: edit `src/`, run `scripts/generate`, and commit both. For each
+harness and Plugin environment it writes the plugin (`plugins/<plugin>` for Claude Code, `omp/<plugin>`
+for omp) with its `env`, its `.mcp.json` (hepm at the environment's URL), `scripts/session-start`, and
+the skills; for Claude Code also `.claude-plugin/plugin.json` (`hep-qa`'s named `hep-qa` and without a
+`version`, so Claude Code follows `main` by commit SHA), `hooks/hooks.json` and `brain-decline`; for omp
+`package.json` and the extension `<plugin>.ts`. It also writes `.omp-plugin/marketplace.json`.
 
-`make check` (and CI) fails when `plugins/hep-qa` is not what the generator makes from `plugins/hep`.
+Own skills are templates. `{{name}}` is replaced by a value of the plugin being written: `plugin`,
+`other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (hep only),
+`hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `data` (the session start's
+data directory), `harness_config` and `registry_kinds`. `{{skill:<name>}}` becomes how the user starts
+that skill in the harness (`/hep:setup`, `/skill:hep-setup`), and fails when the harness does not get
+it. A line `{{#if <a>,<b>}}` keeps the lines up to `{{else}}` or `{{/if}}` when the plugin's harness,
+environment or `versioned` is one of the names; blocks nest. A skill whose frontmatter has
+`harnesses: <harness>…` is written only for those (`reload-models` is Claude Code only). Built-in skills
+are copied as they are. In Claude Code skills keep their names (`/hep:setup`); elsewhere they are
+`<plugin>-<name>`, and a Built-in `hepos-<name>` becomes `<plugin>-<name>`; the folder name always
+equals the frontmatter `name`.
+
+`make check` (and CI) fails when a generated file is not what `scripts/generate` makes from `src/`.
 
 ## Releasing hep
 
-`hep` users get a release when `version` in `plugins/hep/.claude-plugin/plugin.json` changes on
-`main`; with auto-update on, Claude Code installs it at the next start. The tag `hep--vX.Y.Z` is
+`hep` users get a release when `version` in `src/plugin.json` changes on `main` (it reaches
+`plugins/hep`, `omp/hep/package.json` and the omp catalog); with auto-update on, Claude Code installs
+it at the next start, and omp upgrades it with `omp plugin upgrade hep@hepos` (or at start, with
+`marketplace.autoUpdate: auto`). The tag `hep--vX.Y.Z` is
 what the session-start hook and `/hep:doctor` read to tell users a release is out. From a clean
 checkout of an up-to-date `main`:
 
@@ -159,22 +215,23 @@ git push --atomic origin main hep--v0.2.0
 `scripts/release <X.Y.Z> [<skills commit>]` refuses a dirty tree, a branch other than `main`, a
 version that is not `X.Y.Z` or is older than the current one, and an existing tag. It sets the
 version, re-vendors the Built-in skills at `<skills commit>` when given (`scripts/vendor-skills`),
-regenerates `hep-qa`, commits `Release hep X.Y.Z`, and tags that commit `hep--vX.Y.Z`. It pushes
+regenerates every plugin, commits `Release hep X.Y.Z`, and tags that commit `hep--vX.Y.Z`. It pushes
 nothing: it prints the push command. A refused or failed release leaves the tree and the tags as they
 were. The first release keeps the version already in `plugin.json` and only tags it.
 
 ## Development
 
 ```sh
-make check   # hep-qa is current, scripts/validate, tests/run, and shellcheck when installed
+make check   # the plugins are current, scripts/validate, tests/run, perl -c and shellcheck when installed
 ```
 
 `tests/run` runs the hook against fake `hep` executables and local git repositories, with no network,
-and tests the generator, `scripts/validate` (against a fake `claude`) and the release flow. It needs
-`python3`, `perl` and `git`. `tests/run tests/<file>.sh` runs one file.
+loads the omp extension into a fake omp API, and tests the generator, `scripts/validate` (against a
+fake `claude`) and the release flow. It needs `python3`, `perl`, `git` and Node.js 22.18 or later. `tests/run tests/<file>.sh` runs one file.
 
 To change the Built-in skills, run `scripts/vendor-skills <commit>` with a `hepdevorg/skills` commit:
 it replaces the skills the previous pin vendored, refuses a skill named like one of the plugin's own,
-and rewrites `skills.lock`. `scripts/vendor-skills` alone re-vendors the pinned commit.
+and rewrites `src/skills.lock`. `scripts/vendor-skills` alone re-vendors the pinned commit; then run
+`scripts/generate`.
 
 MIT licensed.

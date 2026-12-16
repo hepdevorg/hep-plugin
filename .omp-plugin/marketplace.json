@@ -1,0 +1,36 @@
+{
+  "name": "hepos",
+  "description": "hepos for omp: models through the hepos Gateway, hepm's tools including Brain, the workspace's Registry agents, and built-in skills that teach the agent hepos.",
+  "owner": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "plugins": [
+    {
+      "name": "hep",
+      "version": "0.1.0",
+      "description": "Sets omp up for hepos (prod) through the hep command and keeps it current.",
+      "source": "./omp/hep",
+      "category": "development",
+      "tags": [
+        "hepos",
+        "gateway",
+        "mcp",
+        "brain"
+      ]
+    },
+    {
+      "name": "hep-qa",
+      "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
+      "source": "./omp/hep-qa",
+      "category": "development",
+      "tags": [
+        "hepos",
+        "gateway",
+        "mcp",
+        "brain",
+        "qa"
+      ]
+    }
+  ]
+}

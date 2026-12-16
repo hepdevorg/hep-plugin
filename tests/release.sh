@@ -17,14 +17,14 @@ second=$(git -C "$skills" rev-parse HEAD)
 
 release=$work/release
 cp -R "$tree" "$release"
-printf 'repository file://%s\ncommit %s\nskill hepos-brain\n' "$skills" "$first" > "$release/plugins/hep/skills.lock"
-"$release/scripts/generate-hep-qa"
+printf 'repository file://%s\ncommit %s\nskill hepos-brain\n' "$skills" "$first" > "$release/src/skills.lock"
+"$release/scripts/generate"
 git -C "$release" init -q -b main
 git -C "$release" add -A
 git -C "$release" commit -q -m start
 git -C "$release" config status.showUntrackedFiles no
 start=$(git -C "$release" rev-parse HEAD)
-start_version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/plugins/hep/.claude-plugin/plugin.json")
+start_version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/src/plugin.json")
 
 released() { "$release/scripts/release" "$@" > "$work/release.out" 2>&1; }
 snapshot() { # HEAD, the branch, the tags and the working tree's state
@@ -48,12 +48,12 @@ for bad in 1.2 v1.2.3 1.02.3 1.2.3-rc.1 '1.2.3 ' 1.2.3.4; do
 done
 refused 'refuses a version older than the current one' 0.0.9
 
-printf 'draft\n' > "$release/plugins/hep/notes.txt"
+printf 'draft\n' > "$release/src/notes.txt"
 refused 'refuses an untracked file, even with status.showUntrackedFiles=no' 9.0.0
-rm "$release/plugins/hep/notes.txt"
-printf '\n' >> "$release/plugins/hep/skills/setup/SKILL.md"
+rm "$release/src/notes.txt"
+printf '\n' >> "$release/src/skills/setup/SKILL.md"
 refused 'refuses a modified tracked file' 9.0.0
-git -C "$release" checkout -q -- plugins
+git -C "$release" checkout -q -- src
 
 git -C "$release" checkout -q -b topic
 refused 'refuses a branch other than main' 9.0.0
@@ -80,11 +80,14 @@ check 'release 9.1.0: one commit on main' eq "$(git -C "$release" rev-list --cou
 check 'release 9.1.0: tags the release commit' eq "$(git -C "$release" rev-parse 'hep--v9.1.0^{commit}')" "$head"
 check 'release 9.1.0: leaves the tree clean' eq "$(git -C "$release" status --porcelain)" ''
 check 'release 9.1.0: sets the version of hep' \
-  eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/plugins/hep/.claude-plugin/plugin.json")" 9.1.0
-check 'release 9.1.0: pins the skills commit' eq "$(sed -n 's/^commit //p' "$release/plugins/hep/skills.lock")" "$second"
-check 'release 9.1.0: hep-qa matches the released hep' "$release/scripts/generate-hep-qa" --check
+  eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/src/plugin.json")" 9.1.0
+check 'release 9.1.0: pins the skills commit' eq "$(sed -n 's/^commit //p' "$release/src/skills.lock")" "$second"
+check 'release 9.1.0: every plugin matches the released src' "$release/scripts/generate" --check
 check 'release 9.1.0: hep-qa has the newly vendored skills' [ -f "$release/plugins/hep-qa/skills/gamma/SKILL.md" ]
 check 'release 9.1.0: hep-qa still has no version' lacks "$(cat "$release/plugins/hep-qa/.claude-plugin/plugin.json")" '"version"'
+check 'release 9.1.0: omp gets the release in package.json and the catalog' \
+  eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/omp/hep/package.json") $(grep -c '"version": "9.1.0"' "$release/.omp-plugin/marketplace.json")" '9.1.0 1'
+check 'release 9.1.0: omp gets the newly vendored skills, prefixed' [ -f "$release/omp/hep/skills/hep-gamma/SKILL.md" ]
 check 'release 9.1.0: prints the push command' contains "$(cat "$work/release.out")" 'git push --atomic origin main hep--v9.1.0'
 
 git clone -q --bare "$release" "$work/released.git"

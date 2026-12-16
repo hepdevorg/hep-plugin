@@ -2,15 +2,15 @@
 # Usage: scripts/vendor-skills [<commit>]
 #
 # Vendors the Built-in skills: copies skills/* of the repository named in
-# plugins/hep/skills.lock, at the commit pinned there (or at <commit>, which
-# becomes the new pin), into plugins/hep/skills/. The skills the previous pin
+# src/skills.lock, at the commit pinned there (or at <commit>, which
+# becomes the new pin), into src/skills/. The skills the previous pin
 # vendored are replaced; the plugin's own skills are never touched, and a
 # Built-in skill named like one of them is refused.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-skills=$root/plugins/hep/skills
-lock=$root/plugins/hep/skills.lock
+skills=$root/src/skills
+lock=$root/src/skills.lock
 
 fail() {
   echo "vendor-skills: $*" >&2
@@ -35,7 +35,7 @@ for dir in "$work/src/skills"/*/; do
   [ -f "$dir/SKILL.md" ] || continue
   name=$(basename "$dir")
   if [ -e "$skills/$name" ] && ! printf '%s\n' "$previous" | grep -Fqx -- "$name"; then
-    fail "the Built-in skill $name has the name of one of the plugin's own skills (plugins/hep/skills/$name)"
+    fail "the Built-in skill $name has the name of one of the plugin's own skills (src/skills/$name)"
   fi
   vendored="$vendored $name"
 done
