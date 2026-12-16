@@ -49,7 +49,7 @@ This writes the Gateway settings (`apiKeyHelper`, `ANTHROPIC_BASE_URL`, the mode
 it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show the message and ask
 the user before re-running with `--force`. For any other non-zero exit, show the message and stop.
 {{else}}
-This adds hep's Gateway extension, which lists the workspace's models in {{harness_name}} and signs in
+This adds hep's Gateway {{gateway_module}}, which lists the workspace's models in {{harness_name}} and signs in
 to the Gateway itself, to {{gateway_target}}.
 
 Show the user what it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show
@@ -65,14 +65,14 @@ catalogue by running `hep install registry --harness {{harness}} --env {{env}}` 
 which also installs the ones they pick there). For the names they give you, run:
 
 ```sh
-{{#if claude-code}}
-hep install registry --harness claude-code --env {{env}} --skill <name>,… --agent <name>,… --yes
+{{#if claude-code,opencode}}
+hep install registry --harness {{harness}} --env {{env}} --skill <name>,… --agent <name>,… --yes
 {{else}}
 hep install registry --harness {{harness}} --env {{env}} {{registry_flag}} <name>,… --yes
 {{/if}}
 ```
 
-{{#if claude-code}}
+{{#if claude-code,opencode}}
 Leave out `--skill` or `--agent` when they named none of that kind. If they want none, skip this step.
 {{else}}
 hep's Registry installs only {{registry_kinds}} into {{harness_name}}. If they want none, skip this step.
@@ -99,7 +99,7 @@ the cached one from before Setup.
 Tell the user to restart Claude Code: the Gateway settings take effect from the next session. After the
 restart, they authenticate hepm in `/mcp` (step 5).
 {{else}}
-Tell the user to restart {{harness_name}}: hep's Gateway extension loads from the next session. After the
+Tell the user to restart {{harness_name}}: hep's Gateway {{gateway_module}} loads from the next session. After the
 restart, they sign in to the Gateway with what `sign_in.how` says on the `"harness": "{{harness}}"` entry
-of `gateway.installs` in `hep status --json --env {{env}}` (`/login <provider>`), and to hepm (step 5).
+of `gateway.installs` in `hep status --json --env {{env}}` ({{gateway_login}}), and to hepm (step 5).
 {{/if}}

@@ -30,7 +30,8 @@ if [ -n "$remote" ] && { [ -z "$parent" ] || git merge-base --is-ancestor "$pare
 fi
 if [ -n "$parent" ]; then
   source=$(git log -1 --format='%(trailers:key=Source,valueonly)' "$parent")
-  [ -n "$source" ] || fail "pi-qa's commit $(git rev-parse --short "$parent") has no Source trailer"
+  [ -n "$source" ] ||
+    fail "pi-qa's commit $(git rev-parse --short "$parent") has no Source trailer; if it is a local pi-qa made without one, delete it (git branch -D pi-qa) and run scripts/pi-qa again"
   git merge-base --is-ancestor "$source" "$head" 2> /dev/null ||
     fail "pi-qa comes from $(git rev-parse --short "$source"), which main at $(git rev-parse --short "$head") lacks; update main first"
   if [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then

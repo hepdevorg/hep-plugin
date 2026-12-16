@@ -1,0 +1,12 @@
+{
+  "name": "@hepos/hep-opencode",
+  "version": "0.1.0",
+  "description": "Sets OpenCode up for hepos through the hep command: Gateway models, hepm's tools including Brain, Registry skills and built-in skills, with update notices for the plugin and hep.",
+  "repository": "https://github.com/hepdevorg/hep-plugin",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./server.ts"
+  }
+}

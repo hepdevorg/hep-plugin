@@ -32,7 +32,7 @@ const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state
 const dataDir = join(stateHome, "hep-plugin", "omp-hep");
 
 export default function hepSessionStart(host: HostAPI): void {
-  const start = async (event: unknown, ctx: SessionContext): Promise<void> => {
+  const start = async (_event: unknown, ctx: SessionContext): Promise<void> => {
     if (ctx.agent?.kind === "sub") return;
     const result = await host.exec("sh", [script, "omp", dataDir], { timeout: 5000, cwd: ctx.cwd });
     const notes = result.stdout.trim();

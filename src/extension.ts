@@ -41,7 +41,11 @@ export default function hepSessionStart(host: HostAPI): void {
   // Pi reads no plugin .mcp.json; it signs in to a registered server itself (/mcp login).
   host.registerMcpServer("{{hepm}}", { url: "{{hepm_url}}" });
 {{/if}}
+{{#if pi}}
   const start = async (event: unknown, ctx: SessionContext): Promise<void> => {
+{{else}}
+  const start = async (_event: unknown, ctx: SessionContext): Promise<void> => {
+{{/if}}
 {{#if omp}}
     if (ctx.agent?.kind === "sub") return;
 {{/if}}
