@@ -13,6 +13,9 @@ check 'Pi extension: the hook'"'"'s line reaches the agent as a hidden next-turn
   "[('hep-session-start', False, 'nextTurn', 'hepos is not set up in Pi: the hep comma')]"
 check 'Pi extension: and the user as a notice' eq "$(field 'len(notices)')" 1
 check 'Pi extension: handles session_start only (Pi fires it again for /new, /resume and /fork)' eq "$(field events)" "[['session_start', 1]]"
+start pi none ui session_start reload
+check 'Pi extension: /reload, which fires session_start in the same conversation, sends nothing again' \
+  eq "$(field 'execs + sent + notices')" '[]'
 
 new_case pi-extension-qa pi/hep-qa
 status_json qa "$pi_install" > "$case_dir/fake/status-qa.json"

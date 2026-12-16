@@ -14,7 +14,9 @@ interface ExecResult {
 interface SessionContext {
   hasUI: boolean;
   cwd: string;
+{{#if omp}}
   agent?: { kind: string };
+{{/if}}
   ui: { notify(message: string, level: "info" | "warning" | "error"): void };
 }
 
@@ -39,8 +41,14 @@ export default function hepSessionStart(host: HostAPI): void {
   // Pi reads no plugin .mcp.json; it signs in to a registered server itself (/mcp login).
   host.registerMcpServer("{{hepm}}", { url: "{{hepm_url}}" });
 {{/if}}
-  const start = async (_event: unknown, ctx: SessionContext): Promise<void> => {
+  const start = async (event: unknown, ctx: SessionContext): Promise<void> => {
+{{#if omp}}
     if (ctx.agent?.kind === "sub") return;
+{{/if}}
+{{#if pi}}
+    // /reload fires session_start again in the same conversation, which already has the context.
+    if ((event as { reason?: string }).reason === "reload") return;
+{{/if}}
     const result = await host.exec("sh", [script, "{{harness}}", dataDir], { timeout: 5000, cwd: ctx.cwd });
     const notes = result.stdout.trim();
     if (result.code !== 0 || notes === "") return;

@@ -24,6 +24,8 @@ check 'generate: plugins/hep-qa keeps the reload-models skill' [ -f "$tree/plugi
 
 # --- Every plugin -----------------------------------------------------------------------
 
+built_in=$(sed -n 's/^skill hepos-\(.*\)$/hepos-\1 \1/p; s/^skill \(.*\)$/\1/p' "$tree/src/skills.lock" | tr '\n' ' ')
+
 for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa; do
   dir=$tree/$plugin_dir
   case $plugin_dir in
@@ -45,7 +47,8 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   check "$plugin_dir: each skill's frontmatter name is its folder name" eq "$misnamed" ''
   leftover=''
   for file in "$dir"/*.ts "$dir"/skills/*/SKILL.md; do
-    case $file in */hepos-brain/* | */hep-brain/* | */hep-qa-brain/*) continue ;; esac
+    folder=$(basename "$(dirname "$file")")
+    case " $built_in " in *" $folder "* | *" ${folder#hep-} "* | *" ${folder#hep-qa-} "*) continue ;; esac
     [ ! -f "$file" ] || ! grep -q '{{' "$file" || leftover="$leftover $file"
   done
   check "$plugin_dir: no template syntax is left in the own skills and the extension" eq "$leftover" ''

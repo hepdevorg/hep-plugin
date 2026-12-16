@@ -85,7 +85,7 @@ Pi (1.5.2 or later) installs the repository itself as a Pi package; its root `pa
 pi install git:github.com/hepdevorg/hep-plugin
 ```
 
-The install follows `main`: `pi update --extensions` (or `pi update`) moves it to the latest commit, which
+The install follows `main`: `pi update --extensions` moves it to the latest commit, which
 is what you run when the plugin tells you a release is out. At the next start the plugin offers
 `/skill:hep-setup`, which installs `hep` when it is missing, signs you in, runs
 `hep install gateway --harness pi`, installs the Registry skills you pick, offers Brain, and asks you to
@@ -122,7 +122,9 @@ pi install git:github.com/hepdevorg/hep-plugin@pi-qa
 
 Pi pins a ref, but `pi update --extensions` still moves a branch ref to its latest commit. `pi-qa` moves
 when hep is released (`scripts/release` runs `scripts/pi-qa`), or when someone runs `scripts/pi-qa` on an
-up-to-date `main` and pushes `pi-qa`. Pi knows a git package by its URL without the ref, so `hep` and
+up-to-date `main` and pushes `pi-qa`. `scripts/pi-qa` runs on `main` only, builds on the newer of `pi-qa`
+and `origin/pi-qa`, records the `main` commit in a `Source:` trailer, and refuses a `main` that lacks the
+previous `Source`, so `pi-qa` never goes back to older content. Pi knows a git package by its URL without the ref, so `hep` and
 `hep-qa` cannot be installed side by side in Pi: installing one replaces the other.
 
 **In Claude Code, enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
