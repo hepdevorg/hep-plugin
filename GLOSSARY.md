@@ -1,25 +1,34 @@
-# hepos for Claude Code
+# hepos plugins
 
-The `hepos` marketplace and its plugins, which leave Claude Code ready to work with hepos. The
-`hep` command's terms (Environment, Login mode, Key mode, Install target) are in the
+The `hepos` marketplace and its plugins, which leave a harness (Claude Code, omp) ready to work with
+hepos. The `hep` command's terms (Environment, Login mode, Key mode, Install target) are in the
 [hep-cli GLOSSARY](https://github.com/hepdevorg/hep-cli/blob/main/GLOSSARY.md).
 
 ## Language
 
+**Harness**:
+A coding agent the plugin serves, named by its hep harness ID: `claude-code` or `omp`.
+_Avoid_: client, IDE, host
+
 **Marketplace** (`hepos`):
-The catalogue in this repository that Claude Code adds with `/plugin marketplace add hepdevorg/hep-plugin`.
+The catalogue in this repository that a harness adds with `plugin marketplace add hepdevorg/hep-plugin`:
+`.claude-plugin/marketplace.json` for Claude Code, `.omp-plugin/marketplace.json` for omp.
 _Avoid_: store, registry (the Registry is the hepos skill product)
 
 **Plugin**:
-An installable unit of the marketplace: `hep` (prod) or `hep-qa` (QA).
+An installable unit of the marketplace: `hep` (prod) or `hep-qa` (QA), built once per harness.
 _Avoid_: extension, add-on
+
+**Plugin source**:
+`src/`, the one place the plugins are edited; `scripts/generate` writes every plugin from it.
+_Avoid_: template directory, master copy
 
 **Plugin environment**:
 The hepos environment a plugin is built for: `prod` for `hep`, `qa` for `hep-qa`.
 _Avoid_: mode, flavour
 
 **Setup**:
-Configuring Claude Code for hepos (gateway, hepm, Registry skills, plugin registration, Brain prompt), always done by `hep install`.
+Configuring a harness for hepos (gateway, Registry skills or agents, Brain prompt; in Claude Code also plugin registration), always done by `hep install`.
 _Avoid_: onboarding, bootstrap, configure
 
 **Gateway session**:
@@ -51,5 +60,5 @@ A skill the workspace governs in the hepos Registry, installed per user by Setup
 _Avoid_: workspace skill, marketplace skill
 
 **Update notice**:
-A line the session-start check gives the agent when a newer plugin release or `hep` release exists.
+A line the session start gives the agent when a newer plugin release or `hep` release exists.
 _Avoid_: update alert, upgrade prompt

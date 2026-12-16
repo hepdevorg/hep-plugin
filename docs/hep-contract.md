@@ -1,17 +1,18 @@
 # What the plugin needs from hep
 
-The plugin never writes Claude Code's configuration: `hep` does every write and the plugin only runs
+The plugin never writes a harness's configuration: `hep` does every write and the plugin only runs
 it ([hep-cli ADR 0006](https://github.com/hepdevorg/hep-cli/blob/main/docs/adr/0006-hep-cli-owns-harness-configuration.md)).
 This page lists every `hep` command, flag, exit code and JSON field the plugin uses, and whether
 hep-cli's `main` has it today or a ticket adds it:
 
-- **exists**: on hep-cli `main` (checked at `7d33182`).
+- **exists**: on hep-cli `main` (checked at `7d33182`; the omp rows at `ad0b13d`).
 - **#358**: added by [planning#358](https://github.com/hepdevorg/planning/issues/358), complete Claude
   Code setup with `hep install --harness claude-code`.
 - **#360**: added by [planning#360](https://github.com/hepdevorg/planning/issues/360), the update check.
 
-`<env>` is the Plugin environment from `plugins/hep/env` (`prod` for `hep`, `qa` for `hep-qa`), and
-`<other>` the other one. Every `hep` call passes `--env <env>` except `hep version`, which has no
+`<env>` is the Plugin environment (`prod` for `hep`, `qa` for `hep-qa`; the plugin's `env` file, and
+written into its skills), and `<other>` the other one. `<harness>` is the plugin's harness ID,
+`claude-code` or `omp`. Every `hep` call passes `--env <env>` except `hep version`, which has no
 environment. The session-start hook treats any failure, timeout or unknown flag as "nothing to report"
 and stays silent; the skills explain the failure to the user.
 
@@ -27,20 +28,22 @@ and stays silent; the skills explain the failure to the user.
 | Command | Used by | Status |
 |---|---|---|
 | `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists |
-| `hep status --json --env <other>` | hook (environment conflict), `doctor` | exists |
+| `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | `hep version --json` exists; `--check` is #360. Until then it exits 2 |
 | `hep login --env <env>` | `setup`, `brain-init` | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
-| `hep install gateway --harness claude-code --env <env> --yes` | `setup`; printed by `doctor` | exists |
+| `hep install gateway --harness <harness> --env <env> --yes` | `setup`; printed by `doctor` (Claude Code) | exists. For omp, with `--yes` and no `--omp-profile`, hep installs into the profile omp runs: `OMP_PROFILE`, else `PI_PROFILE`, else the default profile |
 | `hep install gateway --harness claude-code --env <env> --models-only` | hook (every 6 h), `reload-models`; printed by `doctor` | #358. Until then it exits 2 |
 | `hep install registry --harness claude-code --env <env> --skill <name>,… --agent <name>,… --yes` | `setup` | exists |
-| `hep install registry --harness claude-code --env <env>` (terminal picker) | printed by `setup` and `doctor` | exists |
+| `hep install registry --harness omp --env <env> --agent <name>,… --yes` | `setup` (omp) | exists. Skills do not go into omp (hep's skills tool has no omp), only agents |
+| `hep install registry --harness <harness> --env <env>` (terminal picker) | printed by `setup` and `doctor` | exists |
 | `hep uninstall gateway --harness claude-code --env <other>` | printed by `doctor` | exists |
+| `hep uninstall hepm --harness omp --omp-profile <profile> --env <env>` | printed by `doctor` (omp), to remove the stdio hepm an earlier `hep install hepm` added next to the plugin's | exists |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --env <env>` | `brain-init` | exists |
 
-The plugin never runs `hep install hepm`: it ships hepm itself as the MCP server `hepm` in
-`plugins/hep/.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hepinfra.dev/` for
-QA), which the user authenticates in `/mcp`.
+The plugin never runs `hep install hepm`: it ships hepm itself as the HTTP MCP server `hepm` in each
+plugin's `.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hepinfra.dev/` for QA),
+which the harness signs in to with OAuth (`/mcp` in Claude Code, `/mcp reauth <plugin>:hepm` in omp).
 
 ## Exit codes
 
@@ -65,7 +68,10 @@ fixed order, so the hook reads the `gateway` member by matching braces, not by p
 
 | Field | Used by | Meaning to the plugin | Status |
 |---|---|---|---|
-| `gateway.installs[].harness` | hook, `doctor` | an entry `"claude-code"` means Setup is done for that environment. In `<other>`'s status it means an environment conflict | exists |
+| `gateway.installs[].harness` | hook, `doctor` | an entry with the plugin's harness means Setup is done for that environment. In `<other>`'s status, `"claude-code"` means an environment conflict (Claude Code only) | exists |
+| `gateway.installs[].profile` | hook, `doctor` (omp) | the omp profile of an omp entry (`default` for the default profile); Setup in omp needs the entry of the profile omp runs (`OMP_PROFILE`, which omp sets for a named profile only, else `default`). The hook relies on Go printing an entry's `harness`, `name` and `profile` in that order | exists |
+| omp entry: `sign_in.signed_in`, `sign_in.how`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `doctor` (omp) | the Gateway extension's own sign-in (as it last reported it), what to run to sign in (`/login <provider> inside omp …`), and its `/v1/models` check | exists |
+| `hepm.installs[]`: `harness`, `profile` | `doctor` (omp) | an omp entry for the running profile is a stdio hepm hep added, which would show next to the plugin's | exists |
 | `gateway.session.signed_in`, `gateway.session.error` | `setup`, `doctor` | hep's sign-in | exists |
 | `gateway.session.models.ok`, `.error` | `doctor` | the Gateway answers `/v1/models` | exists |
 | `gateway.installs[].sign_in.models.ok` | `doctor` | the same, for the Claude Code entry | exists |
@@ -75,8 +81,8 @@ fixed order, so the hook reads the `gateway` member by matching braces, not by p
 | Claude Code entry: `mapped_models[]`: `alias` (`opus`, `sonnet`, `haiku`, `default`), `variable` (`ANTHROPIC_DEFAULT_OPUS_MODEL` …, `ANTHROPIC_DEFAULT_MODEL`), `model`, `served` | `doctor` | each Mapped model and whether the Gateway still serves it; `served` is absent when `/v1/models` could not be read | #358 |
 | Claude Code entry: `plugin`: `id` (`hep@hepos` or `hep-qa@hepos`), `marketplace`, `registered`, `enabled` | `doctor` | whether Setup registered the `hepos` marketplace and enabled this environment's plugin; absent for `--scope project` installs | #358 |
 
-The hook matches only `"harness":"claude-code"` inside the `gateway` member: a hepm or Registry entry
-for Claude Code does not count as Setup.
+The hook matches only the harness's entry inside the `gateway` member: a hepm or Registry entry for
+the harness does not count as Setup.
 
 ## `hep version --json --check` (#360)
 
@@ -92,6 +98,9 @@ hep caches the check for a day, bounds it at 3 s and answers `latest: null, upda
 with exit 0 when offline. The hook also runs it at most once a day.
 
 ## Gaps
+
+- **Registry skills in omp**: hep installs Registry skills with the skills CLI, which has no omp, so
+  `setup` in omp offers Registry agents only.
 
 - **Registry picks in Claude Code**: `hep install registry` lists the catalogue only in a terminal
   picker. `setup` therefore asks the user for names, or sends them to run the picker in their own
