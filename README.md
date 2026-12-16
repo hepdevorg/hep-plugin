@@ -70,7 +70,7 @@ pick, offers Brain, and asks you to restart omp. After the restart, sign in to t
 
 The plugin never writes omp's configuration: `hep` does. omp upgrades a marketplace plugin when the
 catalog's version changes: run `omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
-when the plugin tells you a release is out, or set `marketplace.autoUpdate: auto` in omp's settings to
+(`omp --profile <name> plugin …` for a named profile) when the plugin tells you a release is out, or set `marketplace.autoUpdate: auto` in omp's settings to
 upgrade at start (omp refreshes catalogs older than a day). Model refreshes are not the plugin's job in
 omp: hep's Gateway extension lists the workspace's models live.
 
@@ -127,7 +127,8 @@ The plugin ships hepm, the hepos MCP Gateway, as its HTTP MCP server `hepm` (`ht
 `hep-qa`'s is `https://gw.mcp.qa.hepinfra.dev/`), which the harness signs in to itself with OAuth: in
 Claude Code it is `plugin:hep:hepm`, authenticated once in `/mcp`; in omp it is `hep:hepm`, signed in
 with `/mcp reauth hep:hepm`. Brain's tools come through it. The plugin never runs `hep install hepm`,
-whose stdio server would show next to it; the doctor skill flags one.
+whose stdio server would show next to it; in omp the doctor skill flags one (hep never adds it to
+Claude Code).
 
 ### Session start
 

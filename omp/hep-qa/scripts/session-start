@@ -50,17 +50,21 @@ case $env in
 esac
 
 # The harness's own entry in the gateway member of `hep status --json`: Go
-# prints an omp entry's fields in the order harness, name, profile, and omp
-# exports OMP_PROFILE only for a named profile.
+# prints an omp entry's fields in the order harness, name, profile. omp exports
+# OMP_PROFILE and PI_PROFILE only for a named profile; hep reads them in that
+# order.
 case $harness in
   claude-code)
     install_entry='"harness":"claude-code"'
     update_command="/plugin update $plugin@hepos"
     ;;
   omp)
-    profile=$(printf '%s' "${OMP_PROFILE:-default}" | sed 's/[.]/\\./g')
-    install_entry='"harness":"omp","name":"([^"\\]|\\.)*","profile":"'"$profile"'"'
-    update_command="omp plugin marketplace update hepos && omp plugin upgrade $plugin@hepos, then restart omp"
+    profile=${OMP_PROFILE:-${PI_PROFILE:-default}}
+    profile_pattern=$(printf '%s' "$profile" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
+    install_entry='"harness":"omp","name":"([^"\\]|\\.)*","profile":"'"$profile_pattern"'"'
+    omp_command=omp
+    [ "$profile" = default ] || omp_command="omp --profile $profile"
+    update_command="$omp_command plugin marketplace update hepos && $omp_command plugin upgrade $plugin@hepos, then restart omp"
     ;;
 esac
 

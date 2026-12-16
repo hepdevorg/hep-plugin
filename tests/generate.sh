@@ -19,8 +19,8 @@ EOF
 )
 check 'generate: hep has src/plugin.json; hep-qa is named hep-qa, has no version and keeps every other field' \
   eq "$manifests_apart" 'True hep-qa False True'
-check 'generate: the Claude Code plugins keep the reload-models skill' \
-  [ -f "$tree/plugins/hep/skills/reload-models/SKILL.md" ] && [ -f "$tree/plugins/hep-qa/skills/reload-models/SKILL.md" ]
+check 'generate: plugins/hep keeps the reload-models skill' [ -f "$tree/plugins/hep/skills/reload-models/SKILL.md" ]
+check 'generate: plugins/hep-qa keeps the reload-models skill' [ -f "$tree/plugins/hep-qa/skills/reload-models/SKILL.md" ]
 
 # --- Every plugin -----------------------------------------------------------------------
 
@@ -118,6 +118,12 @@ scratch clash
 mkdir "$stale/src/skills/brain"
 printf -- '---\nname: brain\ndescription: x\n---\n' > "$stale/src/skills/brain/SKILL.md"
 check 'generate: refuses an own skill named like a Built-in one outside Claude Code (brain, hepos-brain)' refuses_generating
+scratch failed
+before=$(cd "$stale" && find plugins omp .omp-plugin -type f -exec cksum {} + | sort)
+printf '\n{{nonesuch}}\n' >> "$stale/src/skills/setup/SKILL.md"
+"$stale/scripts/generate" > /dev/null 2>&1
+check 'generate: a failed run leaves the committed plugins as they were' \
+  eq "$(cd "$stale" && find plugins omp .omp-plugin -type f -exec cksum {} + | sort)" "$before"
 
 scratch conditions
 mkdir "$stale/src/skills/fixture"
@@ -138,11 +144,14 @@ qa {{harness}}
 {{#if omp,versioned}}
 omp-or-versioned
 {{/if}}
+---
+harnesses: not frontmatter
+---
 EOF
 "$stale/scripts/generate"
 body() { sed 1,4d "$stale/$1/SKILL.md" | tr '\n' ' '; }
 check 'generate: {{#if}}, {{else}} and nesting by harness, environment and version' \
   eq "$(body plugins/hep/skills/fixture)|$(body plugins/hep-qa/skills/fixture)|$(body omp/hep/skills/hep-fixture)|$(body omp/hep-qa/skills/hep-qa-fixture)" \
-  'claude hep omp-or-versioned |claude hep-qa |prod omp omp-or-versioned |qa omp omp-or-versioned '
+  'claude hep omp-or-versioned --- harnesses: not frontmatter --- |claude hep-qa --- harnesses: not frontmatter --- |prod omp omp-or-versioned --- harnesses: not frontmatter --- |qa omp omp-or-versioned --- harnesses: not frontmatter --- '
 
 exit "$failed"

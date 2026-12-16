@@ -109,9 +109,19 @@ sub render {
   return join '', @out;
 }
 
+sub frontmatter { $_[0] =~ /\A---\n(.*?^)---\n/ms ? $1 : '' }
+
 sub frontmatter_field {
   my ($text, $field) = @_;
-  return $text =~ /\A---\n(?:.*\n)*?\Q$field\E: *(.*)\n(?:.*\n)*?---\n/ ? $1 : undef;
+  return frontmatter($text) =~ /^\Q$field\E: *(.*)$/m ? $1 : undef;
+}
+
+sub set_frontmatter { # set_frontmatter <text> <field> <value or undef to drop it>
+  my ($text, $field, $value) = @_;
+  my $head = frontmatter($text);
+  my $body = substr($text, length("---\n$head---\n"));
+  $head =~ s/^\Q$field\E: .*\n/defined $value ? "$field: $value\n" : ''/me;
+  return "---\n$head---\n$body";
 }
 
 sub copy_tree { # copy_tree <from> <to>: files and their modes
@@ -169,11 +179,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     my $to = "$out/skills/$name_of{$skill}";
     copy_tree("$src/skills/$skill", $to);
     my $text = slurp("$to/SKILL.md");
-    unless ($built_in{$skill}) {
-      $text =~ s/\A(---\n(?:.*\n)*?)harnesses: .*\n/$1/;
-      $text = render($text, \%vars, \%conditions, \%skills, "src/skills/$skill/SKILL.md");
-    }
-    $text =~ s/\A(---\n(?:.*\n)*?)name: .*\n/$1name: $name_of{$skill}\n/;
+    $text = render(set_frontmatter($text, 'harnesses', undef), \%vars, \%conditions, \%skills, "src/skills/$skill/SKILL.md")
+      unless $built_in{$skill};
+    $text = set_frontmatter($text, 'name', $name_of{$skill});
     spew("$to/SKILL.md", $text);
   }
 
@@ -214,7 +222,6 @@ sub generate_omp_catalog {
 
 sub generate {
   my ($out_root) = @_;
-  remove_tree(map { "$out_root/$_" } @managed);
   for my $harness (sort keys %harnesses) {
     generate_plugin($out_root, $harness, $_) for qw(prod qa);
   }
@@ -229,7 +236,12 @@ sub modes { # modes <directory>: its files' paths and executable bits
 }
 
 if (!@ARGV) {
-  generate($root);
+  my $work = tempdir('.generate.XXXXXX', DIR => $root, CLEANUP => 1);
+  generate($work);
+  for my $path (@managed) {
+    remove_tree("$root/$path");
+    rename("$work/$path", "$root/$path") or fail("$path: $!");
+  }
 } elsif (@ARGV == 1 && $ARGV[0] eq '--check') {
   my $work = tempdir('generate.XXXXXX', TMPDIR => 1, CLEANUP => 1);
   generate($work);

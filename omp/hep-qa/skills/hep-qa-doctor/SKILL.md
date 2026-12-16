@@ -16,13 +16,15 @@ Run these, independently:
   the fix "run the `/skill:hep-qa-setup` skill" and stop.
 - `hep status --json --env qa`.
 - `hep version --json --check` (it has no `--env`).
-- The omp profile this session runs: `${OMP_PROFILE:-default}` (omp sets `OMP_PROFILE` only for a
-  named profile). hep records one install per profile; below, "the omp entry" of a list is the item
-  with `"harness": "omp"` and that `profile`.
+- The omp profile this session runs, `<profile>` below: `${OMP_PROFILE:-${PI_PROFILE:-default}}` (omp
+  sets them only for a named profile). hep records one install per profile; below, "the omp entry" of
+  a list is the item with `"harness": "omp"` and that `profile`, and `omp …` in a fix is
+  `omp --profile <profile> …` for a named profile.
 
 ## Check
 
-Report each check as passed or failed. For each failure, print the fix exactly as written here.
+Report each check as passed or failed. For each failure, print the fix exactly as written here, with
+the placeholders filled in.
 
 | Check | Passes when | Fix |
 |---|---|---|
@@ -30,7 +32,7 @@ Report each check as passed or failed. For each failure, print the fix exactly a
 | Gateway set up | `gateway.installs` has the omp entry | Run the `/skill:hep-qa-setup` skill |
 | Gateway signed in | The omp entry's `sign_in.signed_in` is `true` | Its `sign_in.how` (`/login <provider>` inside omp) |
 | Gateway answers `/v1/models` | The omp entry's `sign_in.models.ok` is `true` | Show `sign_in.models.error` (or `sign_in.error`) and `hep status --env qa` |
-| hepm only once | `hepm.installs` has no omp entry: hep's own stdio hepm server would show next to this plugin's `hep-qa:hepm`, with the same tools | `hep uninstall hepm --harness omp --omp-profile <profile> --env qa`, then restart omp |
+| hepm only once | `hepm.installs` has no omp entry (hep's own stdio hepm server would show next to this plugin's `hep-qa:hepm`, with the same tools) | `hep uninstall hepm --harness omp --omp-profile <profile> --env qa`, then restart omp |
 | hepm connected | The user sees `hep-qa:hepm` connected in `/mcp` (ask them; this skill cannot open it) | run `/mcp reauth hep-qa:hepm` in omp |
 | Registry agents installed | `registry.packages` has a `"kind": "agent"` entry with `"harness": "omp"` and no `pending` | `hep install registry --harness omp --env qa` in a terminal, to pick them |
 | hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When the command exits 2 or prints no `update_available`, this hep has no release check (hepdevorg/planning#360): report the check as not run |

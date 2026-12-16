@@ -25,7 +25,8 @@ Run these, independently:
 
 ## Check
 
-Report each check as passed or failed. For each failure, print the fix exactly as written here.
+Report each check as passed or failed. For each failure, print the fix exactly as written here, with
+the placeholders filled in.
 
 | Check | Passes when | Fix |
 |---|---|---|
