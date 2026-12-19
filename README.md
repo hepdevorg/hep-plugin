@@ -274,6 +274,13 @@ tools), `hepos-registry`, `hepos-approvals` and `hepos-publish`. Claude Code sho
 Antigravity). Kiro and Antigravity start a plugin's skills by their bare names, so they get the
 `hep-` prefix too, which keeps `/hep-setup` apart from other plugins' `/setup`.
 
+Use the Brain skill to search current guidance and history, compare a draft, capture a reusable
+fix or a person's shareable decision, and report what worked. Shared captures start provisional:
+check them against the current task before relying on them. Mandatory changes still need human
+review in the console. Private memory stays personal. Ask for activity to inspect challenges
+and correct an entry; the plugin does not poll for changes or vote from a session hook.
+Use the matching environment throughout (`--env qa` for `hep-qa`, `--env prod` for `hep`).
+
 ### hepm
 
 The plugin ships hepm, the hepos MCP Gateway, as its HTTP MCP server `hepm` (`https://gw.mcp.hep.dev/`;

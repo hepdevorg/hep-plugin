@@ -48,6 +48,13 @@ and stays silent; the skills explain the failure to the user.
 | `hep uninstall hepm --harness codex --env <env>` | printed by `doctor` (Codex), to remove the stdio `[mcp_servers.hepm]` (`hepm-qa`) an earlier `hep install hepm` added to `$CODEX_HOME/config.toml`, which takes the plugin's place (same name) | exists |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --env <env>` | `brain-init` | exists |
+| `hep brain sync --check --env <env>` | `hepos-brain` | exit 4 means regenerate in the same environment and review the diff |
+| `hep brain context`, `recall`, `search`, `related` | `hepos-brain` | use `--env <env>` throughout; history and related claims are not instructions |
+| `hep brain compare --stdin --json`, `capture --stdin --json` | `hepos-brain` | same environment and draft; retain comparison proof, operation ID and unchanged classifications on reconsideration |
+| `hep brain scope show /projects/<slug> --json` | `hepos-brain` | obtain the authorized project UUID in the same environment before reporting a use |
+| `hep brain dream-history --scope <scope> --json` | `hepos-brain` | inspect suggestions separately from applied actions; pass `--before <uuid>` to continue |
+| `hep brain attest`, `challenge`, `findings`, `resolve-objection` | `hepos-brain` | `--env <env> --stdin --json`; evidence references only, machine findings are not votes |
+| `hep brain activity --since <time> --json`, `revert-preview` | `hepos-brain` | on demand in the selected environment; preview is not approval |
 
 The plugin never runs `hep install hepm`: it ships hepm itself as the HTTP MCP server `hepm` in each
 plugin's `.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hep.dev/` for QA),

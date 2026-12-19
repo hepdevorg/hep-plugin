@@ -65,6 +65,7 @@ Then render the instructions:
 hep brain sync --env prod
 ```
 
-Show the user which files changed, and remind them to commit `.brain.yaml`, the `.gitignore` change and
-the shared outputs (`AGENTS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or
-`CLAUDE.local.md`.
+Review the managed diff with the user. Treat entries under evaluation as claims to verify, not rules;
+stop affected work on a suspension. Use the built-in Brain skill to check or challenge a claim.
+Remind the user to commit `.brain.yaml`, the `.gitignore` change and shared outputs (`AGENTS.md`,
+`LEARNINGS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or `CLAUDE.local.md`.
