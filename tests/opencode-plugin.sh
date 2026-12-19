@@ -89,7 +89,7 @@ status_json qa "$opencode_install" > "$case_dir/fake/status-qa.json"
 opencode "$case_dir/project" '' none
 check 'OpenCode plugin (hep-qa): its id is hepos.plugin.hep-qa' eq "$(field 'id')" 'hepos.plugin.hep-qa'
 check 'OpenCode plugin (hep-qa): registers hepm-qa at the QA URL' \
-  eq "$(field 'servers')" "{'hepm-qa': {'type': 'remote', 'url': 'https://gw.mcp.qa.hepinfra.dev/'}}"
+  eq "$(field 'servers')" "{'hepm-qa': {'type': 'remote', 'url': 'https://gw.mcp.qa.hep.dev/'}}"
 check 'OpenCode plugin (hep-qa): set up, nothing to say' eq "$(field 'calls')" '[[], []]'
 check 'OpenCode plugin (hep-qa): keeps its data in $XDG_STATE_HOME/hep-plugin/opencode-hep-qa' \
   [ -s "$case_dir/state/hep-plugin/opencode-hep-qa/status-qa.json" ]

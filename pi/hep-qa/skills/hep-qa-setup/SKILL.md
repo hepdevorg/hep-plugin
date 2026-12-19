@@ -64,7 +64,7 @@ hep's Registry installs only skills into Pi. If they want none, skip this step.
 ## 5. hepm
 
 This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: Pi shows it as
-`hepm-qa` (https://gw.mcp.qa.hepinfra.dev/). Do not run `hep install hepm`. Tell the user that after the restart they
+`hepm-qa` (https://gw.mcp.qa.hep.dev/). Do not run `hep install hepm`. Tell the user that after the restart they
 sign in to it once: run `/mcp login hepm-qa` in Pi. Brain's tools come through hepm.
 
 ## 6. hepos Brain for this repository

@@ -20,7 +20,7 @@ check 'Pi extension: /reload, which fires session_start in the same conversation
 new_case pi-extension-qa pi/hep-qa
 status_json qa "$pi_install" > "$case_dir/fake/status-qa.json"
 start pi none no-ui
-check 'Pi extension (hep-qa): registers hepm-qa at the QA URL' eq "$(field 'servers')" "[{'name': 'hepm-qa', 'url': 'https://gw.mcp.qa.hepinfra.dev/'}]"
+check 'Pi extension (hep-qa): registers hepm-qa at the QA URL' eq "$(field 'servers')" "[{'name': 'hepm-qa', 'url': 'https://gw.mcp.qa.hep.dev/'}]"
 check 'Pi extension (hep-qa): set up, nothing to say' eq "$(field 'sent + notices')" '[]'
 check 'Pi extension (hep-qa): keeps its data in $XDG_STATE_HOME/hep-plugin/pi-hep-qa' [ -s "$case_dir/state/hep-plugin/pi-hep-qa/status-qa.json" ]
 

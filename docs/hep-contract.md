@@ -47,7 +47,7 @@ and stays silent; the skills explain the failure to the user.
 | `hep brain sync --env <env>` | `brain-init` | exists |
 
 The plugin never runs `hep install hepm`: it ships hepm itself as the HTTP MCP server `hepm` in each
-plugin's `.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hepinfra.dev/` for QA),
+plugin's `.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hep.dev/` for QA),
 which the harness signs in to with OAuth (`/mcp` in Claude Code, `/mcp reauth <plugin>:hepm` in omp). Pi
 reads no plugin `.mcp.json`: the Pi extension registers `hepm` (`hepm-qa` for QA, the names
 `hep install hepm` gives its stdio server) at the same URLs, signed in with `/mcp login`. Neither does

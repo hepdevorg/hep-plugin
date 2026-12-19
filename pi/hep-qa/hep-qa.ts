@@ -33,7 +33,7 @@ const dataDir = join(stateHome, "hep-plugin", "pi-hep-qa");
 
 export default function hepSessionStart(host: HostAPI): void {
   // Pi reads no plugin .mcp.json; it signs in to a registered server itself (/mcp login).
-  host.registerMcpServer("hepm-qa", { url: "https://gw.mcp.qa.hepinfra.dev/" });
+  host.registerMcpServer("hepm-qa", { url: "https://gw.mcp.qa.hep.dev/" });
   const start = async (event: unknown, ctx: SessionContext): Promise<void> => {
     // /reload fires session_start again in the same conversation, which already has the context.
     if ((event as { reason?: string }).reason === "reload") return;
