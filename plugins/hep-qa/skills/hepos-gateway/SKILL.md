@@ -36,6 +36,8 @@ Restart the harness afterwards. `hep uninstall gateway --harness <id>` restores 
 | OpenCode | `<provider>/<model>`, listed live; sign in with `/connect` | Nothing |
 | Codex | `codex --profile <provider>`, or plain `codex` after an install with `--make-default` | Nothing: Codex reads the Gateway's catalog |
 
+Kiro and Antigravity keep their own models: hep cannot point them at the Gateway.
+
 The provider is `hep`, in QA `hep-qa-infra`. A model the workspace has not enabled does not exist for
 the person: an owner or admin enables it in the Gateway console, `https://app.llm.hep.dev` (QA:
 `app.llm.qa.hep.dev`).

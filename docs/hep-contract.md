@@ -137,9 +137,10 @@ with exit 0 when offline. The hook also runs it at most once a day.
   `customModelsConfig` only in Gemini API key mode, as `gemini-api://<base_url>/models/<model>`
   (the Gemini API's protocol), and Kiro documents no custom model endpoint, so a Gateway install for
   either would need the Gateway to speak the Gemini API and hep-cli to write Antigravity's settings.
-- **Registry picks in Claude Code**: `hep install registry` lists the catalogue only in a terminal
-  picker. `setup` therefore asks the user for names, or sends them to run the picker in their own
-  terminal. A non-interactive listing would let `setup` offer the picks itself.
+- **Registry picks**: `hep install registry` lists the catalogue only in a terminal picker. `setup`
+  offers the picks from hepm's `registry_skill_search` and `registry_agent_search` when the session
+  already has hepm; on a first setup, before hepm is signed in, it asks the user for names or sends them
+  to the picker in their own terminal (hepdevorg/planning#420).
 - **Brain scopes**: Brain scopes are `/company`, `/divisions/<slug>`, `/teams/<slug>`,
   `/projects/<slug>`, `/people/<slug>` and `/me`; there is no repository scope since a checkout binds
   to one project (hep-cli #118). `hep brain init` writes the project and `/company` to `.brain.yaml`;

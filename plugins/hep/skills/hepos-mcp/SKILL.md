@@ -5,10 +5,15 @@ description: The workspace's MCP tools through hepm, the hepos MCP Gateway. Use 
 
 # hepos MCP Gateway (hepm)
 
-hepm serves the workspace's approved MCP servers, and hepos products such as Brain, as one MCP server:
-`plugin:hep:hepm` in Claude Code, `hep:hepm` in omp, `hepm` in Pi, OpenCode and Codex (with the
-`hep-qa` plugin: `plugin:hep-qa:hepm`, `hep-qa:hepm`, `hepm-qa`). Its tools are named
+hepm serves the workspace's approved MCP servers as one MCP server:
+`plugin:hep:hepm` in Claude Code, `hep:hepm` in omp, `hepm` in Pi, OpenCode and Codex,
+`power-hep-hepm` in Kiro, `hep_hepm` in Antigravity (with the `hep-qa` plugin: `plugin:hep-qa:hepm`,
+`hep-qa:hepm`, `hepm-qa`, `power-hep-qa-hepm`, `hep-qa_hepm`). Its tools are named
 `<server>__<tool>`, for example `github__create_issue`; call the exact listed name.
+
+hepos's own products come through it too, as `brain_*`, `todo_*`, `publish_*`, `approvals_*` and
+`registry_*` tools (only the products the workspace has on). The workspace's Brain, Publish, Approvals
+and Registry skills say when to use them.
 
 ## Not connected
 
@@ -22,6 +27,8 @@ the QA names above for `hep-qa`):
 | Pi | `/mcp login hepm` |
 | OpenCode | `/mcps`, or `opencode mcp auth hepm` |
 | Codex | `codex mcp login hepm`, in a terminal |
+| Kiro | Kiro opens the browser sign-in when the power first connects hepm; `/mcp` shows its state |
+| Antigravity | `/plugin`, expand the hep plugin under Installed, Sign in…; open the address, sign in and paste the code the page shows |
 
 Access denied after signing in: the workspace lacks hepm or the person's role is too low (check
 `products` in `hep workspaces list --json`); the hepos workspace skill covers both.

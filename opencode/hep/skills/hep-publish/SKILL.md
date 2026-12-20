@@ -23,7 +23,15 @@ Before a `public` push, check the content for secrets, credentials and internal 
 
 ## Publish
 
-Content is one `.md` or `.html` file, or a folder with `index.html` or `index.md`.
+With hepm connected, use its tools: `publish_document` (`slug`, `title`, `files`; `access` and, for
+`restricted`, `viewers` only when creating; `expected_revision` when updating), `publish_list_documents`,
+`publish_search`, `publish_get_document`, `publish_list_revisions`, `publish_read_source` (a revision's
+files in the shape `publish_document` takes, to edit and republish), `publish_restore`,
+`publish_unpublish`, `publish_get_document_access` and `publish_set_document_access`. Their refusals
+use the codes below. A bundle too large for MCP (`source_too_large`) goes through the CLI.
+
+Without hepm, use `hep publish`. Content is one `.md` or `.html` file, or a folder with `index.html` or
+`index.md`.
 
 ```sh
 hep publish ls --json                       # is the slug taken? (current revision, Access, address)
