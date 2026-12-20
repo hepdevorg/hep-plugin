@@ -289,8 +289,10 @@ power's `mcp.json` server `hepm` is `power-hep-hepm` (`power-hep-qa-hepm`), and 
 sign-in itself when the power first connects it (`/mcp` in Kiro CLI shows it); Antigravity names a
 plugin's server `<plugin>_<server>`, so its `mcp_config.json` server `hepm` is `hep_hepm`
 (`hep-qa_hepm`), signed in with `/plugin` in the CLI (expand the plugin under Installed, **Sign in**) or
-on the plugin's page in the App. Antigravity registers its OAuth client dynamically with the redirect
-URI `https://antigravity.google/oauth-callback`, which hepm's authorization server has to accept.
+on the plugin's page in the App. Antigravity's OAuth client is a client ID metadata document
+(`https://antigravity.google/oauth/client-metadata.json`, redirect
+`https://antigravity.google/oauth-callback`): the CLI prints the sign-in address and asks for the
+authorization code the callback page shows.
 Brain's tools come through it. The plugin never runs
 `hep install hepm`, whose stdio server would show next to it in omp, in Pi and Codex, where it has the
 same name, take its place, and in OpenCode, where it has the same name too, be replaced by it while the
