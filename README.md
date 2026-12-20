@@ -101,9 +101,10 @@ opencode plugin add 'github:hepdevorg/hep-plugin#main::path:opencode/hep'
 ```
 
 It installs `opencode/hep`, whose server part (`server.ts`) adds the skills `hep-setup` and so on
-(mention one as `@hep-setup`), hepm and the session start. OpenCode flags it as outdated at start
-(checked at most daily) when `main` has moved. Update it with `opencode plugin update`, or with ctrl+u
-in the plugins dialog.
+(mention one as `@hep-setup`), hepm and the session start. Because the target names the branch
+`main`, OpenCode updates it on its own: it checks at server start and every 24 hours, installs the new
+commit and reloads the plugin, keeping the previous one if the new one fails to load.
+`opencode plugin update` does it now.
 At the next session the plugin offers `@hep-setup`, which installs `hep` when it is missing, signs you
 in, runs `hep install gateway --harness opencode`, installs the Registry skills and agents you pick,
 offers Brain, and asks you to restart OpenCode. After the restart, sign in to the Gateway with
@@ -338,8 +339,8 @@ equals the frontmatter `name`.
 `codex/hep/.codex-plugin/plugin.json`); with auto-update on, Claude
 Code installs it at the next start, omp upgrades it with `omp plugin upgrade hep@hepos` (or at start,
 with `marketplace.autoUpdate: auto`), Pi, which follows `main`, with `pi update --extensions`,
-OpenCode, which follows `main` too and flags it as outdated at start (checked at most daily), with
-`opencode plugin update` or ctrl+u in the plugins dialog, and Codex, which follows `main` as well, at
+OpenCode, which follows `main` too and updates itself at server start and every 24 hours (or now with
+`opencode plugin update`), and Codex, which follows `main` as well, at
 a start after it refreshed the marketplace in the background, or with `codex plugin marketplace upgrade
 hepos`. The
 tag `hep--vX.Y.Z` is
