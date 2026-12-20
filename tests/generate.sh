@@ -30,7 +30,7 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   dir=$tree/$plugin_dir
   case $plugin_dir in
     */hep) env=prod mcp=https://gw.mcp.hep.dev/ ;;
-    */hep-qa) env=qa mcp=https://gw.mcp.qa.hepinfra.dev/ ;;
+    */hep-qa) env=qa mcp=https://gw.mcp.qa.hep.dev/ ;;
   esac
   check "$plugin_dir: env is $env" eq "$(cat "$dir/env")" "$env"
   case $plugin_dir in

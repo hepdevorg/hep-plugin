@@ -2,7 +2,7 @@
   "mcpServers": {
     "hepm": {
       "type": "http",
-      "url": "https://gw.mcp.qa.hepinfra.dev/"
+      "url": "https://gw.mcp.qa.hep.dev/"
     }
   }
 }

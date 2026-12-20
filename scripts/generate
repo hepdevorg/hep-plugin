@@ -27,7 +27,7 @@ my $src = "$root/src";
 my @managed = ('plugins', 'omp', '.omp-plugin', 'pi', 'opencode', 'package.json');
 
 my %plugin_of = (prod => 'hep', qa => 'hep-qa');
-my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hepinfra.dev/');
+my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hep.dev/');
 my %harnesses = (
   'claude-code' => {
     name => 'Claude Code',

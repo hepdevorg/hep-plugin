@@ -62,7 +62,7 @@ Leave out `--skill` or `--agent` when they named none of that kind. If they want
 ## 5. hepm
 
 This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: Claude Code shows it as
-`plugin:hep-qa:hepm` (https://gw.mcp.qa.hepinfra.dev/). Do not run `hep install hepm`. Tell the user that after the restart they
+`plugin:hep-qa:hepm` (https://gw.mcp.qa.hep.dev/). Do not run `hep install hepm`. Tell the user that after the restart they
 sign in to it once: run `/mcp`, select `plugin:hep-qa:hepm` and choose Authenticate. Brain's tools come through hepm.
 
 ## 6. hepos Brain for this repository

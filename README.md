@@ -124,7 +124,7 @@ built for the QA environment and following `main`. In Claude Code:
 ```
 
 Its skills are `/hep-qa:setup`, `/hep-qa:doctor` and so on, it sets up hep's `qa` environment, and its
-MCP server is `plugin:hep-qa:hepm` (`https://gw.mcp.qa.hepinfra.dev/`). With auto-update on, every
+MCP server is `plugin:hep-qa:hepm` (`https://gw.mcp.qa.hep.dev/`). With auto-update on, every
 commit to `main` reaches it within Claude Code's update window; `/plugin update hep-qa@hepos` fetches
 it now. On the CLI-first path, use `hep install gateway --harness claude-code --env qa --yes` and
 `claude plugin install hep-qa@hepos`.
@@ -185,7 +185,7 @@ Built-in skills come from [hepdevorg/skills](https://github.com/hepdevorg/skills
 ### hepm
 
 The plugin ships hepm, the hepos MCP Gateway, as its HTTP MCP server `hepm` (`https://gw.mcp.hep.dev/`;
-`hep-qa`'s is `https://gw.mcp.qa.hepinfra.dev/`), which the harness signs in to itself with OAuth: in
+`hep-qa`'s is `https://gw.mcp.qa.hep.dev/`), which the harness signs in to itself with OAuth: in
 Claude Code it is `plugin:hep:hepm`, authenticated once in `/mcp`; in omp it is `hep:hepm`, signed in
 with `/mcp reauth hep:hepm`; Pi reads no plugin `.mcp.json`, so the Pi extension registers it
 (`pi.registerMcpServer`) as `hepm` (`hepm-qa` for `hep-qa`), signed in with `/mcp login hepm`; the

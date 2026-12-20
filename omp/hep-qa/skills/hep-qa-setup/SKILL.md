@@ -64,7 +64,7 @@ hep's Registry installs only agents into omp. If they want none, skip this step.
 ## 5. hepm
 
 This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: omp shows it as
-`hep-qa:hepm` (https://gw.mcp.qa.hepinfra.dev/). Do not run `hep install hepm`. Tell the user that after the restart they
+`hep-qa:hepm` (https://gw.mcp.qa.hep.dev/). Do not run `hep install hepm`. Tell the user that after the restart they
 sign in to it once: run `/mcp reauth hep-qa:hepm` in omp. Brain's tools come through hepm.
 
 ## 6. hepos Brain for this repository

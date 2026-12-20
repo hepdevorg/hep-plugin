@@ -78,7 +78,7 @@ export default {
     const found = skills();
     await ctx.skill.transform((editor) => found.forEach((skill) => editor.add(skill)));
     // OpenCode signs in to a remote server itself (/mcps, `opencode mcp auth hepm-qa`).
-    await ctx.mcp.transform((editor) => editor.set("hepm-qa", { type: "remote", url: "https://gw.mcp.qa.hepinfra.dev/" }));
+    await ctx.mcp.transform((editor) => editor.set("hepm-qa", { type: "remote", url: "https://gw.mcp.qa.hep.dev/" }));
 
     // Look up the current directory for each task: sessions can move. Never reject a host hook
     // (that would fail the request), and skip subagent sessions for both notices and recall.

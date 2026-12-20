@@ -45,7 +45,7 @@ const dataDir = join(stateHome, "hep-plugin", "pi-hep-qa");
 
 export default function hepSessionStart(host: HostAPI): void {
   // Pi versions with native MCP sign in to the registered server themselves (/mcp login).
-  host.registerMcpServer?.("hepm-qa", { url: "https://gw.mcp.qa.hepinfra.dev/" });
+  host.registerMcpServer?.("hepm-qa", { url: "https://gw.mcp.qa.hep.dev/" });
   // Only input distinguishes Pi's sendUserMessage from a real user prompt.
   let userInput = false;
   host.on("input", ({ source }) => { userInput = source !== "extension"; });
