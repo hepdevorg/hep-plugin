@@ -78,7 +78,8 @@ hep registry publish --file snapshot.json --json
 - `repository`: 1-63 lowercase letters, digits or hyphens. `version`: a tag such as `v1.0.0` (not
   `main` or `HEAD`). At most 250 files and 1 MiB of JSON; no symlinks or submodules.
 - A published version is recorded, not approved: it installs once the workspace's review approves it
-  in the Registry console.
+  in the Registry console, `https://app.registry.hep.dev` (QA: `app.registry.qa.hep.dev`), which also
+  lists what the workspace approved.
 - Exit 4: that version exists, and versions never change; pick the next one. Exit 2: an invalid
   snapshot. Exit 5: not signed in, or not an owner or admin.
 - hep never retries a publish. After a failure without a clear answer, check the Registry for the
