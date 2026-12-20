@@ -55,7 +55,7 @@ Skip this step: hep has no Gateway install for Kiro, so Kiro keeps its own model
 
 ## 5. Registry skills and agents
 
-Skip this step: hep has no Registry install for Kiro yet, so the workspace's Registry skills
+Skip this step: hep has no Registry install for Kiro, so the workspace's Registry skills
 and agents do not reach Kiro.
 
 ## 6. hepm

@@ -63,7 +63,7 @@ Skip this step: hep has no Gateway install for {{harness_name}}, so {{harness_na
 
 ## 5. Registry skills and agents
 
-Skip this step: hep has no Registry install for {{harness_name}} yet, so the workspace's Registry skills
+Skip this step: hep has no Registry install for {{harness_name}}, so the workspace's Registry skills
 and agents do not reach {{harness_name}}.
 {{else}}
 - No `gateway`: hepos models cannot work in this workspace. Tell the user that a workspace owner or

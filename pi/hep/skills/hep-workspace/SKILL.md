@@ -29,8 +29,10 @@ idle. Use `hep login --replace` only to change accounts, or when a product asks 
 
 The switch does not move harnesses that sign in to the Gateway themselves (omp, Pi, OpenCode, Codex
 0.166 and later): sign in there again, choosing the new workspace (`/login <provider>` in omp and Pi,
-`/connect` in OpenCode; the provider is `hep`, in QA `hep-qa-infra`). Commands still running on the
-old workspace stop rather than retry in the new one; run them again.
+`/connect` in OpenCode; the provider is `hep`, in QA `hep-qa-infra`). hepm's sign-in is bound to one
+workspace too: sign in to hepm again in the harness (the hepos-mcp skill says how), choosing the new
+workspace. Commands still running on the old workspace stop rather than retry in the new one; run them
+again.
 
 ## A product is denied
 
@@ -61,7 +63,9 @@ arguments, chat and files in the repository:
 
 - Todo, Approvals, Publish, Brain: `hep key store <product> --key-stdin < key-file`, or the
   `HEP_<PRODUCT>_API_KEY` environment variable (for example `HEP_PUBLISH_API_KEY`, a CI secret).
-- Gateway, hepm, Registry: `hep install <product> --auth key --harness <id> --yes --key-stdin < key-file`.
+- Gateway, hepm: `hep install <product> --auth key --harness <id> --yes --key-stdin < key-file`.
+- Registry names what it installs, since hep never installs the whole catalogue:
+  `hep install registry --auth key --harness <id> --skill <name> --agent <name> --yes --key-stdin < key-file`.
 
 The environment variable wins over a stored key, which wins over the sign-in, and a refused key never
 falls back to the sign-in. `hep-v1-` keys are retired: hep refuses them. `hep key remove <product>`

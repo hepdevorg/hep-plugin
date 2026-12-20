@@ -55,7 +55,7 @@ Skip this step: hep has no Gateway install for Antigravity, so Antigravity keeps
 
 ## 5. Registry skills and agents
 
-Skip this step: hep has no Registry install for Antigravity yet, so the workspace's Registry skills
+Skip this step: hep has no Registry install for Antigravity, so the workspace's Registry skills
 and agents do not reach Antigravity.
 
 ## 6. hepm

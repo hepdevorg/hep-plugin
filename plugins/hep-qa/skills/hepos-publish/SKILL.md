@@ -34,7 +34,7 @@ Without hepm, use `hep publish`. Content is one `.md` or `.html` file, or a fold
 `index.md`.
 
 ```sh
-hep publish ls --json                       # is the slug taken? (current revision, Access, address)
+hep publish ls --state all --json           # is the slug taken? (current revision, Access, address)
 hep publish push <slug> <path> --access workspace --title "<title>" --tag <tag>          # new
 hep publish push <slug> <path> --access restricted --viewer ann@example.com              # new, restricted
 hep publish push <slug> <path> --expected-revision <n>                                   # update

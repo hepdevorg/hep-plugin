@@ -155,8 +155,8 @@ Kiro CLI installs a power only by catalog name or from a local directory, so the
 and run `kiro-cli powers install <clone>/kiro/hep` (or `/powers install <clone>/kiro/hep` in a chat).
 The power brings the skills `/hep-setup` and so on, hepm as `power-hep-hepm` and a SessionStart hook,
 and Kiro activates it when you mention hepos, hep or hepm. Kiro runs a power's hooks only in Kiro CLI
-3.9.0 or later (V3 sessions), and not in a workspace an ACP client opens as untrusted; there the
-session start offers `/hep-setup`, and in Kiro IDE you start `/hep-setup` yourself. It installs `hep`
+3.9.0 or later (V3 sessions), and not in a workspace an ACP client opens as untrusted. Where they run,
+the session start offers `/hep-setup`; elsewhere, Kiro IDE included, you start `/hep-setup` yourself. It installs `hep`
 when it is missing, signs you in, confirms the workspace, tells you how to sign in to hepm (Kiro opens
 the browser sign-in when the power first connects it) and offers Brain.
 
@@ -309,7 +309,7 @@ always exits successfully) and tells the agent:
 |---|---|
 | Setup is missing for this harness (in omp: for the profile omp runs; in Kiro and Antigravity, which hep installs nothing into: `hep status` reports hep signed out), or `hep` is not installed | to offer the setup skill |
 | Claude Code only: `hep status` shows Claude Code set up for both prod and QA (`hep@hepos` and `hep-qa@hepos`) | that the last `hep install` wins, and that `/hep:doctor` explains how to disable one |
-| Claude Code only: `hep status` reports hep signed out, which fails every Gateway request (`apiKeyHelper` is `hep gateway token`) | to offer `hep login` |
+| Claude Code in login mode only: `hep status` reports hep signed out, which fails every Gateway request (`apiKeyHelper` is `hep gateway token`) | to offer `hep login` |
 | Claude Code only: a Model refresh is due (every 6 h) | nothing: it runs `hep install gateway --models-only` in the background |
 | This git repository has no `.brain.yaml` and was never offered Brain | to offer the brain-init skill, once |
 | A newer `hep@hepos` release or `hep` release exists (checked once a day) | to suggest the harness's plugin update command or hep's upgrade command |

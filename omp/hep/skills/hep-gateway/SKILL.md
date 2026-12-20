@@ -7,7 +7,8 @@ description: hepos Gateway models in coding harnesses through the hep command. U
 
 The Gateway serves the models the workspace enabled. `hep` writes every harness setting: run its
 commands and leave the harness's configuration files to it. Production is hep's default; in QA (the
-`hep-qa` plugin, or the person says so) pass `--env qa` to every `hep` command.
+`hep-qa` plugin, or the person says so) pass `--env qa` to every `hep` command except `hep claude`,
+which passes its arguments to `claude` and has no environment.
 
 ## Check
 
@@ -75,5 +76,5 @@ settings as `--parameter NAME=VALUE`.
 
 Install with a scoped workspace key that has `gateway.read` and `gateway.execute`:
 `hep install gateway --auth key --harness <id> --yes --key-stdin < key-file` (OpenCode also needs
-`--opencode-key-file <mode-0600 file>`). Keep `hep` in a directory only its user can write, such as
+`--opencode-key-file`, which lets hep write a mode-0600 key file OpenCode reads). Keep `hep` in a directory only its user can write, such as
 `~/.local/bin`, and re-run the install after moving or upgrading it (a Homebrew upgrade moves it).
