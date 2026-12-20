@@ -4,7 +4,8 @@
 # Writes every plugin of the repository from src/ (README "One source"): for each
 # harness and Plugin environment, the plugin directory (plugins/<plugin> for Claude
 # Code, omp/<plugin> for omp, pi/<plugin> for Pi, opencode/<plugin> for OpenCode,
-# codex/<plugin> for Codex); the omp catalog, .omp-plugin/marketplace.json, from
+# codex/<plugin> for Codex, kiro/<plugin> for Kiro, antigravity/<plugin> for
+# Antigravity); the omp catalog, .omp-plugin/marketplace.json, from
 # src/omp-marketplace.json with each plugin's source and the released plugin's version;
 # the Codex catalog, .agents/plugins/marketplace.json; and package.json, the Pi package
 # of the repository root, which loads pi/hep.
@@ -26,7 +27,7 @@ use JSON::PP;
 
 my $root = abs_path(dirname(__FILE__) . '/..');
 my $src = "$root/src";
-my @managed = ('plugins', 'omp', '.omp-plugin', 'pi', 'opencode', 'codex', '.agents/plugins', 'package.json');
+my @managed = ('plugins', 'omp', '.omp-plugin', 'pi', 'opencode', 'codex', '.agents/plugins', 'kiro', 'antigravity', 'package.json');
 
 my %plugin_of = (prod => 'hep', qa => 'hep-qa');
 my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hep.dev/');
@@ -64,7 +65,19 @@ my %harnesses = (
     config => q{Codex's `config.toml`, its profiles or its MCP servers},
     registry_kinds => 'skills and agents',
   },
+  # hep has no Gateway or Registry install for Kiro and Antigravity: they get hepm, the skills and the session start.
+  kiro => {
+    name => 'Kiro',
+    dir => 'kiro',
+    config => q{Kiro's `~/.kiro/settings`, its powers or its MCP servers},
+  },
+  antigravity => {
+    name => 'Antigravity',
+    dir => 'antigravity',
+    config => q{Antigravity's `~/.gemini/config` (its `mcp_config.json`, plugins and settings)},
+  },
 );
+my $repository_tree = 'https://github.com/hepdevorg/hep-plugin/tree/main';
 
 sub fail { print STDERR "generate: $_[0]\n"; exit 1 }
 
@@ -84,7 +97,7 @@ sub spew {
   chmod $mode, $path if defined $mode;
 }
 
-my @key_order = qw(name version description owner type url source category tags metadata plugins);
+my @key_order = ('$schema', qw(name version description owner type url source category tags metadata plugins));
 my %key_rank = map { $key_order[$_] => $_ } 0 .. $#key_order;
 my $json = JSON::PP->new->utf8->indent->indent_length(2)->space_after->sort_by(sub {
   ($key_rank{$JSON::PP::a} // 99) <=> ($key_rank{$JSON::PP::b} // 99) or $JSON::PP::a cmp $JSON::PP::b
@@ -173,6 +186,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   my $out = "$out_root/$h->{dir}/$plugin";
   my $claude = $harness eq 'claude-code';
   my $codex = $harness eq 'codex';
+  my $kiro = $harness eq 'kiro';
+  my $antigravity = $harness eq 'antigravity';
   # Claude Code and Codex prefix a plugin's skills with the plugin's name themselves.
   my $namespaced = $claude || $codex;
   my %vars = (
@@ -183,7 +198,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     harness => $harness,
     harness_name => $h->{name},
     harness_config => $h->{config},
-    registry_kinds => $h->{registry_kinds},
+    $h->{registry_kinds} ? (registry_kinds => $h->{registry_kinds}) : (),
     hepm_url => $hepm_url{$env},
     accounts_console => $accounts_console{$env},
     provider => $provider{$env},
@@ -194,17 +209,27 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   );
   # hepm is named like the stdio server `hep install hepm` adds to Pi, OpenCode and Codex, so a
   # leftover one never shows next to it there: in Pi and Codex it shadows the plugin's, in OpenCode
-  # the plugin's replaces it.
+  # the plugin's replaces it. Kiro names a power's server power-<power>-<server>, Antigravity a
+  # plugin's <plugin>_<server>.
   my $hepm_name = $env eq 'prod' ? 'hepm' : 'hepm-qa';
-  $vars{hepm} = { 'claude-code' => "plugin:$plugin:hepm", omp => "$plugin:hepm", pi => $hepm_name, opencode => $hepm_name, codex => $hepm_name }->{$harness};
+  $vars{hepm} = {
+    'claude-code' => "plugin:$plugin:hepm", omp => "$plugin:hepm", pi => $hepm_name, opencode => $hepm_name, codex => $hepm_name,
+    kiro => "power-$plugin-hepm", antigravity => "${plugin}_hepm",
+  }->{$harness};
   $vars{hepm_sign_in} = {
     'claude-code' => "run `/mcp`, select `$vars{hepm}` and choose Authenticate",
     omp => "run `/mcp reauth $vars{hepm}` in omp",
     pi => "run `/mcp login $vars{hepm}` in Pi",
     opencode => "run `/mcps` in OpenCode, select `$vars{hepm}` and sign in (or `opencode mcp auth $vars{hepm}` in a terminal)",
     codex => "run `codex mcp login $vars{hepm}` in a terminal (`/mcp` in Codex shows whether it is signed in)",
+    kiro => "Kiro opens the browser sign-in itself when the power first connects `$vars{hepm}`; `/mcp` in Kiro CLI (the MCP Servers view of the Kiro panel in Kiro IDE) shows whether it is connected",
+    antigravity => "run `/plugin` in Antigravity CLI, expand `$plugin` under Installed and choose Sign in (`/mcp` shows hepm under Plugins, `[Authed]` once it is); in the Antigravity App, open `$plugin` under Plugins > Installed, which says Sign in required, and sign in",
   }->{$harness};
-  if ($codex) {
+  if ($kiro || $antigravity) {
+    $vars{install_command} = $kiro
+      ? "Import power from a repository URL with `$repository_tree/kiro/$plugin`"
+      : "`agy plugin install $repository_tree/antigravity/$plugin`";
+  } elsif ($codex) {
     $vars{registry_entry} = 'a `"kind": "skill"` or `"agent"` entry';
     $vars{Entry} = 'The Codex entry';
     $vars{entry} = 'the Codex entry';
@@ -231,6 +256,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     pi => '`pi update --extensions`, then restart Pi',
     opencode => '`opencode plugin update`',
     codex => '`codex plugin marketplace upgrade hepos`, then restart Codex',
+    kiro => "Check for updates on the `$plugin` power in Kiro IDE's Powers panel, then Install updates (for a power installed from a clone: `git pull` in the clone, then `kiro-cli powers uninstall $plugin && kiro-cli powers install <clone>/kiro/$plugin`)",
+    antigravity => "`agy plugin install $repository_tree/antigravity/$plugin`, which replaces the installed copy, then start a new conversation",
   }->{$harness};
   $vars{version} = $version if $env eq 'prod';
   my %conditions = ($harness => 1, $env => 1, versioned => $env eq 'prod');
@@ -245,7 +272,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $name =~ /^[a-z0-9]+(?:-[a-z0-9]+)*$/ && length $name <= 64 or fail("skill name $name is not lowercase-hyphen within 64 characters");
     grep { $_ eq $name } values %name_of and fail("two skills of $plugin in $h->{name} are named $name");
     $name_of{$skill} = $name;
-    $skills{$skill} = $claude ? "/$plugin:$name" : $codex ? "\$$plugin:$name" : $harness eq 'opencode' ? "\@$name" : "/skill:$name";
+    $skills{$skill} = $claude ? "/$plugin:$name" : $codex ? "\$$plugin:$name" : $harness eq 'opencode' ? "\@$name"
+      : $kiro || $antigravity ? "/$name" : "/skill:$name";
   }
 
   remove_tree($out);
@@ -261,11 +289,43 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
 
   spew("$out/env", "$env\n");
   # Pi and OpenCode read no plugin .mcp.json: the extension (plugin) registers hepm. Codex does not
-  # prefix a plugin's MCP servers, so there hepm has hep's names.
+  # prefix a plugin's MCP servers, so there hepm has hep's names. Kiro and Antigravity have their own files.
   spew("$out/.mcp.json", json_text({ mcpServers => { ($codex ? $hepm_name : 'hepm') => { type => 'http', url => $hepm_url{$env} } } }))
-    unless $harness eq 'pi' || $harness eq 'opencode';
+    unless $harness eq 'pi' || $harness eq 'opencode' || $kiro || $antigravity;
   copy_executable("$src/scripts/session-start", "$out/scripts/session-start");
-  if ($codex) {
+  if ($kiro) {
+    # An Agent Plugins 1.1 power: Kiro loads hooks.json only next to a 1.1 plugin.json and mcp.json.
+    my $spec = 'https://agent-plugins.org/schemas/1.1.0';
+    spew("$out/plugin.json", json_text({
+      '$schema' => "$spec/plugin.schema.json",
+      portable_manifest($harness, $env),
+      keywords => ['hepos', 'hep', 'hepm', 'hepos brain', 'hepos gateway', 'hepos registry'],
+    }));
+    spew("$out/mcp.json", json_text({
+      '$schema' => "$spec/mcp.schema.json",
+      mcpServers => { hepm => { type => 'streamable-http', url => $hepm_url{$env} } },
+    }));
+    spew("$out/hooks.json", json_text({
+      '$schema' => "$spec/hooks.schema.json",
+      hooks => { SessionStart => [{ command => 'sh', args => ['${PLUGIN_ROOT}/scripts/session-start', 'kiro'] }] },
+    }));
+    spew("$out/dev.kiro/INSTRUCTIONS.md", render(slurp("$src/kiro-instructions.md"), \%vars, \%conditions, \%skills, 'src/kiro-instructions.md'));
+  } elsif ($antigravity) {
+    # A native Antigravity plugin, whose hooks.json runs in the App, the CLI and the IDE alike
+    # (Agent Plugins 1.1 hooks run only in the App, 2.39.0 and later).
+    spew("$out/plugin.json", json_text({
+      '$schema' => 'https://antigravity.google/schemas/v1/plugin.json',
+      portable_manifest($harness, $env),
+      keywords => $manifest->{keywords},
+      suggestedPrompts => ["Set hepos up in Antigravity with $skills{setup}", "Check my hepos setup with $skills{doctor}"],
+    }));
+    spew("$out/mcp_config.json", json_text({ mcpServers => { hepm => { url => $hepm_url{$env} } } }));
+    spew("$out/hooks.json", json_text({ "$plugin-session-start" => { SessionStart => [{
+      type => 'command',
+      command => 'sh ./scripts/session-start antigravity',
+      timeout => 5,
+    }] } }));
+  } elsif ($codex) {
     # The compatibility manifest, .codex-plugin/plugin.json: Codex 0.164 ignores the hooks of a
     # portable root plugin.json.
     spew("$out/.codex-plugin/plugin.json", json_text({
@@ -324,6 +384,22 @@ sub package_fields { # package_fields <harness> <env> <plugin directory from the
     ['type', '"module"'],
     $harness eq 'pi' ? ['keywords', '["pi-package"]'] : (),
     [$harness eq 'opencode' ? 'exports' : $harness, $resources],
+  );
+}
+
+sub portable_manifest { # portable_manifest <harness> <env>: the manifest fields Kiro's and Antigravity's plugin.json share
+  my ($harness, $env) = @_;
+  my $plugin = $plugin_of{$env};
+  my $name = $harnesses{$harness}{name};
+  # Kiro requires a version and Antigravity warns without one, so hep-qa carries the release's too.
+  return (
+    name => $plugin,
+    displayName => $env eq 'prod' ? 'hepos' : 'hepos QA',
+    version => $version,
+    description => $env eq 'prod'
+      ? "hepos in $name: hepm's tools including Brain and built-in skills that teach the agent hepos, set up through the hep command."
+      : $omp_description{$plugin} // fail("src/omp-marketplace.json does not describe $plugin"),
+    (map { $_ => $manifest->{$_} } qw(author homepage repository license)),
   );
 }
 

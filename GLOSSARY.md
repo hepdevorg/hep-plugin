@@ -1,13 +1,14 @@
 # hepos plugins
 
-The `hepos` marketplace and its plugins, which leave a harness (Claude Code, omp, Pi, OpenCode, Codex) ready to work with
+The `hepos` marketplace and its plugins, which leave a harness (Claude Code, omp, Pi, OpenCode, Codex, Kiro, Antigravity) ready to work with
 hepos. The `hep` command's terms (Environment, Login mode, Key mode, Install target) are in the
 [hep-cli GLOSSARY](https://github.com/hepdevorg/hep-cli/blob/main/GLOSSARY.md).
 
 ## Language
 
 **Harness**:
-A coding agent the plugin serves, named by its hep harness ID: `claude-code`, `omp`, `pi`, `opencode` or `codex`.
+A coding agent the plugin serves, named by its hep harness ID: `claude-code`, `omp`, `pi`, `opencode` or `codex`, or by
+the plugin's own ID for the harnesses hep does not know: `kiro` (Kiro) and `antigravity` (Antigravity).
 _Avoid_: client, IDE, host
 
 **Marketplace** (`hepos`):
@@ -20,7 +21,9 @@ _Avoid_: store, registry (the Registry is the hepos skill product)
 An installable unit of the marketplace: `hep` (prod) or `hep-qa` (QA), built once per harness. In Pi
 it is a Pi package: the repository root for `hep`, the branch `pi-qa` for `hep-qa`. In OpenCode it is
 the plugin package `opencode/hep` or `opencode/hep-qa`, installed from the repository's `main`. In Codex
-it is `codex/hep` or `codex/hep-qa`, installed from the marketplace as `hep@hepos` or `hep-qa@hepos`.
+it is `codex/hep` or `codex/hep-qa`, installed from the marketplace as `hep@hepos` or `hep-qa@hepos`. In
+Kiro it is the power `kiro/hep` or `kiro/hep-qa`, and in Antigravity the plugin `antigravity/hep` or
+`antigravity/hep-qa`, both installed from the directory's URL on `main`.
 _Avoid_: extension, add-on
 
 **Plugin source**:
@@ -32,7 +35,7 @@ The hepos environment a plugin is built for: `prod` for `hep`, `qa` for `hep-qa`
 _Avoid_: mode, flavour
 
 **Setup**:
-Configuring a harness for hepos (gateway, Registry skills or agents, Brain prompt; in Claude Code also plugin registration), always done by `hep install`.
+Configuring a harness for hepos (gateway, Registry skills or agents, Brain prompt; in Claude Code also plugin registration), always done by `hep install`. In Kiro and Antigravity, which hep installs nothing into, Setup is `hep` installed and signed in.
 _Avoid_: onboarding, bootstrap, configure
 
 **Gateway session**:

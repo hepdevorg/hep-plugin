@@ -1,6 +1,10 @@
 ---
 name: setup
+{{#if kiro,antigravity}}
+description: Sets {{harness_name}} up for hepos with the hep command - installs hep when it is missing, signs in, confirms the workspace, explains the sign-in to hepm, the hepos MCP Gateway this plugin brings, and offers hepos Brain for this repository. Use when hepos is not set up, or the user asks to set up or repair hepos in {{harness_name}}.
+{{else}}
 description: Sets {{harness_name}} up for hepos with the hep command - installs hep when it is missing, signs in, confirms the workspace, installs the hepos Gateway and the workspace's Registry {{registry_kinds}}, offers hepos Brain for this repository, then asks for a restart. Use when hepos is not set up, or the user asks to set up or repair hepos in {{harness_name}}.
+{{/if}}
 {{#if claude-code}}
 allowed-tools: Bash(hep status *) Bash(hep login *) Bash(hep workspaces *) Bash(hep install *) Bash(hep brain *) Bash(~/.local/bin/hep *)
 {{/if}}
@@ -47,6 +51,21 @@ To switch, run `hep workspaces use <name-or-id> --env {{env}}`, which applies to
 
 Then read the chosen workspace's `products`:
 
+{{#if kiro,antigravity}}
+- No `hepm`: hepm's tools (Brain's included) cannot work in this workspace. Tell the user that a
+  workspace owner or admin turns on hepos MCP Gateway at `{{accounts_console}}/workspaces/<id>/products`
+  (or that they can pick another workspace).
+- No `brain`: skip step 7.
+
+## 4. The hepos Gateway
+
+Skip this step: hep has no Gateway install for {{harness_name}}, so {{harness_name}} keeps its own models.
+
+## 5. Registry skills and agents
+
+Skip this step: hep has no Registry install for {{harness_name}} yet, so the workspace's Registry skills
+and agents do not reach {{harness_name}}.
+{{else}}
 - No `gateway`: hepos models cannot work in this workspace. Tell the user that a workspace owner or
   admin turns on the hepos Gateway at `{{accounts_console}}/workspaces/<id>/products` (or that they can
   pick another workspace), and stop.
@@ -106,12 +125,19 @@ Leave out `--skill` or `--agent` when they named none of that kind. If they want
 {{else}}
 hep's Registry installs only {{registry_kinds}} into {{harness_name}}. If they want none, skip this step.
 {{/if}}
+{{/if}}
 
 ## 6. hepm
 
+{{#if kiro,antigravity}}
+This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: {{harness_name}} shows it as
+`{{hepm}}` ({{hepm_url}}). Do not run `hep install hepm`. Tell the user they sign in to it once:
+{{hepm_sign_in}}. Brain's tools come through hepm.
+{{else}}
 This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: {{harness_name}} shows it as
 `{{hepm}}` ({{hepm_url}}). Do not run `hep install hepm`. Tell the user that after the restart they
 sign in to it once: {{hepm_sign_in}}. Brain's tools come through hepm.
+{{/if}}
 
 ## 7. hepos Brain for this repository
 
@@ -124,6 +150,10 @@ skill records it so the session start does not offer Brain again.
 Run `rm -f "{{data}}"/status-*.json` so the next session start reads hep's status afresh instead of
 the cached one from before Setup.
 
+{{#if kiro,antigravity}}
+Tell the user hepos is set up in {{harness_name}}: nothing needs a restart, and they sign in to hepm as
+step 6 says if they have not yet.
+{{else}}
 {{#if claude-code}}
 Tell the user to restart Claude Code: the Gateway settings take effect from the next session. After the
 restart, they authenticate hepm in `/mcp` (step 6).
@@ -140,5 +170,6 @@ Tell the user to restart {{harness_name}}: hep's Gateway {{gateway_module}} load
 restart, they sign in to the Gateway with what `sign_in.how` says on the `"harness": "{{harness}}"` entry
 of `gateway.installs` in `hep status --json --env {{env}}` ({{gateway_login}}), choosing the workspace
 from step 3, and to hepm (step 6).
+{{/if}}
 {{/if}}
 {{/if}}

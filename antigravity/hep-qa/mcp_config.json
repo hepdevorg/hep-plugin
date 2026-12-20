@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "hepm": {
+      "url": "https://gw.mcp.qa.hep.dev/"
+    }
+  }
+}

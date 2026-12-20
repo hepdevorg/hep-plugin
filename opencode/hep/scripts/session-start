@@ -1,23 +1,33 @@
 #!/bin/sh
-# Usage: session-start [claude-code | codex | omp <data directory> | pi <data directory> | opencode <data directory>]
+# Usage: session-start [claude-code | codex | kiro | antigravity | omp <data directory> | pi <data directory> | opencode <data directory>]
 #
 # Session start of the hep plugin (README "Session start"), for the harness
-# named by the argument: claude-code (the default) and codex run it as a
-# SessionStart hook; in omp and Pi the plugin's extension runs it, in OpenCode
-# the plugin.
+# named by the argument: claude-code (the default), codex, kiro and antigravity
+# run it as a SessionStart hook; in omp and Pi the plugin's extension runs it,
+# in OpenCode the plugin.
 #
 # Tells the agent when Setup is missing, when to offer Brain for this
 # repository and when a newer plugin or hep release exists; in Claude Code also
 # when the other Plugin environment is set up too, and it starts a Model
-# refresh when one is due. hep and git run in the background, writing caches in
-# the data directory (CLAUDE_PLUGIN_DATA in Claude Code, PLUGIN_DATA in Codex);
+# refresh when one is due. In Kiro and Antigravity, which hep installs nothing
+# into, Setup means hep is installed and signed in. hep and git run in the
+# background, writing caches in the data directory (CLAUDE_PLUGIN_DATA in Claude
+# Code, PLUGIN_DATA in Codex, $XDG_STATE_HOME/hep-plugin/<harness>-<plugin> in
+# Kiro and Antigravity, whose hooks read the session's directory from stdin);
 # it waits about 2 s for them and otherwise reads what an earlier session
-# cached. Claude Code and Codex get a SessionStart JSON object, other harnesses
-# the plain lines. It never writes the harness's settings and always exits 0;
-# the timeout in hooks.json (or the extension) is only a backstop.
+# cached. Claude Code, Codex, Kiro and Antigravity get the JSON object their
+# SessionStart hooks take, other harnesses the plain lines. It never writes the
+# harness's settings and always exits 0; the timeout in hooks.json (or the
+# extension) is only a backstop.
 
 plugin_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 harness=${1:-claude-code}
+env=$(head -n 1 "$plugin_root/env" 2>/dev/null)
+case $env in
+  prod) plugin=hep other_env=qa other_plugin=hep-qa ;;
+  qa) plugin=hep-qa other_env=prod other_plugin=hep ;;
+  *) exit 0 ;;
+esac
 case $harness in
   claude-code)
     harness_name='Claude Code'
@@ -30,6 +40,17 @@ case $harness in
     data=${PLUGIN_DATA:-}
     project=.
     manifest=$plugin_root/.codex-plugin/plugin.json
+    ;;
+  kiro | antigravity)
+    case $harness in
+      kiro) harness_name=Kiro ;;
+      antigravity) harness_name=Antigravity ;;
+    esac
+    # Both give hooks PLUGIN_DATA, but neither says where it is, and the skills record Brain declines here.
+    state=${XDG_STATE_HOME:-${HOME:+$HOME/.local/state}}
+    data=${state:+$state/hep-plugin/$harness-$plugin}
+    project=''
+    manifest=$plugin_root/plugin.json
     ;;
   omp | pi | opencode)
     case $harness in
@@ -53,12 +74,6 @@ day_seconds=86400     # update check and Update notice: at most once a day
 manifest_field() { sed -n "s/^ *\"$1\": *\"\([^\"]*\)\".*/\1/p" "$manifest" 2>/dev/null | head -n 1; }
 version=$(manifest_field version)
 repository=$(manifest_field repository)
-env=$(head -n 1 "$plugin_root/env" 2>/dev/null)
-case $env in
-  prod) plugin=hep other_env=qa other_plugin=hep-qa ;;
-  qa) plugin=hep-qa other_env=prod other_plugin=hep ;;
-  *) exit 0 ;;
-esac
 
 # The harness's own entry in the gateway member of `hep status --json`: Go
 # prints an omp entry's fields in the order harness, name, profile. omp exports
@@ -91,6 +106,12 @@ case $harness in
     install_entry='"harness":"codex"'
     update_command='codex plugin marketplace upgrade hepos, then restart Codex'
     ;;
+  kiro)
+    update_command="Check for updates on the $plugin power in Kiro IDE's Powers panel (for a power installed from a clone: git pull in the clone, then kiro-cli powers uninstall $plugin && kiro-cli powers install <clone>/kiro/$plugin)"
+    ;;
+  antigravity)
+    update_command="agy plugin install https://github.com/hepdevorg/hep-plugin/tree/main/antigravity/$plugin, then start a new conversation"
+    ;;
 esac
 
 skill() { # skill <name>: how the user starts one of the plugin's skills
@@ -98,6 +119,7 @@ skill() { # skill <name>: how the user starts one of the plugin's skills
     claude-code) printf '/%s:%s' "$plugin" "$1" ;;
     codex) printf '$%s:%s' "$plugin" "$1" ;;
     opencode) printf '@%s-%s' "$plugin" "$1" ;;
+    kiro | antigravity) printf '/%s-%s' "$plugin" "$1" ;;
     *) printf '/skill:%s-%s' "$plugin" "$1" ;;
   esac
 }
@@ -111,9 +133,10 @@ say() {
 }
 
 emit() {
-  [ -n "$context" ] || return 0
+  # Antigravity's hooks answer a JSON object even when they have nothing to say.
+  [ -n "$context" ] || { [ "$harness" != antigravity ] || echo '{}'; return 0; }
   case $harness in
-    claude-code | codex) ;;
+    claude-code | codex | kiro | antigravity) ;;
     *)
       printf '%s' "$context" | tr -d '\000-\011\013-\037'
       return 0
@@ -122,7 +145,11 @@ emit() {
   text=$(printf '%s' "$context" | tr -d '\000-\011\013-\037' |
     sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
     awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')
-  printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$text"
+  case $harness in
+    kiro) printf '{"additional_context":"%s"}\n' "$text" ;;
+    antigravity) printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s"}}]}\n' "$text" ;;
+    *) printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$text" ;;
+  esac
 }
 
 due() { # due <stamp file> <seconds>
@@ -186,14 +213,18 @@ json_member() {
 
 # json_string <key>: a string field of the flat JSON object on stdin.
 json_string() {
-  sed -nE 's/.*"'"$1"'":"(([^"\\]|\\.)*)".*/\1/p' | sed -e 's/\\"/"/g' -e 's/\\\\/\\/g'
+  sed -nE 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' | sed -e 's/\\"/"/g' -e 's/\\\\/\\/g'
 }
 
 # set_up <status file>: 0 when `hep status --json` recorded a hepos Gateway
-# install for this harness, 1 when it did not, 2 when unknown.
+# install for this harness (in Kiro and Antigravity: that hep is signed in), 1
+# when it did not, 2 when unknown.
 set_up() {
   [ -s "$1" ] || return 2
-  json_member gateway < "$1" | grep -Eq "$install_entry"
+  case $harness in
+    kiro | antigravity) json_member gateway < "$1" | json_member session | grep -q '"signed_in":true' ;;
+    *) json_member gateway < "$1" | grep -Eq "$install_entry" ;;
+  esac
 }
 
 newest_release() { # the newest X.Y.Z tagged <plugin>--vX.Y.Z in `git ls-remote` output on stdin
@@ -225,6 +256,17 @@ mkdir -p "$run" 2>/dev/null || exit 0
 trap 'rm -rf "$run"' EXIT
 pending=''
 
+# Kiro's and Antigravity's hooks run in the plugin root and get the session's
+# directory as cwd in the JSON object on stdin, read in the background like hep.
+case $harness in
+  kiro | antigravity)
+    { exec 3<&0; } 2>/dev/null
+    (cat <&3 > "$run/input"; : > "$run/input.done") > /dev/null 2>&1 &
+    exec 3<&-
+    pending="$pending input"
+    ;;
+esac
+
 job() { # job <name> <cache file> <command...>: runs in the background, replacing the cache on success
   name=$1 cache=$2
   shift 2
@@ -243,7 +285,8 @@ job status "$data/status-$env.json" "$hep" status --json --env "$env"
 if due update-checked "$day_seconds"; then
   stamp update-checked
   job hep-version "$data/hep-version.json" "$hep" version --json --check
-  if [ -n "$version" ] && [ -n "$repository" ]; then
+  # hep-qa is never released, even where its manifest carries hep's version (Kiro, Antigravity).
+  if [ "$env" = prod ] && [ -n "$version" ] && [ -n "$repository" ]; then
     # The hook shares the harness's terminal: neither git nor ssh may prompt in it.
     job plugin-tags "$data/plugin-tags" \
       env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' SSH_ASKPASS_REQUIRE=never \
@@ -270,9 +313,17 @@ if [ "$harness" = claude-code ]; then
   there=$?
 fi
 
-if [ "$here" = 1 ]; then
-  say "hepos is not set up in $harness_name for the $env environment. The $(skill setup) skill sets it up; offer it to the user."
-fi
+case $harness in
+  kiro | antigravity)
+    [ -s "$run/input" ] && project=$(json_string cwd < "$run/input" | head -n 1)
+    [ "$here" != 1 ] ||
+      say "hepos is not set up in $harness_name for the $env environment: hep is not signed in. The $(skill setup) skill signs in and sets it up; offer it to the user."
+    ;;
+  *)
+    [ "$here" != 1 ] ||
+      say "hepos is not set up in $harness_name for the $env environment. The $(skill setup) skill sets it up; offer it to the user."
+    ;;
+esac
 if [ "$there" = 0 ]; then
   say "hep status reports a Claude Code setup for the $other_env environment as well as for $env: the $other_plugin@hepos plugin is set up too, and the last hep install decides which environment Claude Code uses. The $(skill doctor) skill explains how to disable one of the two plugins."
 fi
@@ -287,7 +338,7 @@ if [ "$harness" = claude-code ] && [ "$here" = 0 ] && [ "$there" = 1 ] && due mo
   (bounded "$hep" install gateway --harness claude-code --env "$env" --models-only) < /dev/null > /dev/null 2>&1 &
 fi
 
-if [ "$here" = 0 ]; then
+if [ "$here" = 0 ] && [ -n "$project" ]; then
   repo=$(git -C "$project" rev-parse --show-toplevel 2>/dev/null)
   if [ -n "$repo" ] && [ ! -e "$repo/.brain.yaml" ] && ! listed "$repo" brain-offered && ! listed "$repo" brain-declined; then
     say "The git repository $repo has no .brain.yaml, so hepos Brain does not manage its shared instructions. The $(skill brain-init) skill sets that up; offer it to the user once."

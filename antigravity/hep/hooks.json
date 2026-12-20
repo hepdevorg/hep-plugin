@@ -1,0 +1,11 @@
+{
+  "hep-session-start": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh ./scripts/session-start antigravity",
+        "timeout": 5
+      }
+    ]
+  }
+}

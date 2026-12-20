@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "hepm": {
+      "type": "streamable-http",
+      "url": "https://gw.mcp.qa.hep.dev/"
+    }
+  }
+}

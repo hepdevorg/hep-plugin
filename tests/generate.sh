@@ -26,7 +26,8 @@ check 'generate: plugins/hep-qa keeps the reload-models skill' [ -f "$tree/plugi
 
 built_in=$(sed -n 's/^skill hepos-\(.*\)$/hepos-\1 \1/p; s/^skill \(.*\)$/\1/p' "$tree/src/skills.lock" | tr '\n' ' ')
 
-for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa opencode/hep opencode/hep-qa codex/hep codex/hep-qa; do
+for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa opencode/hep opencode/hep-qa codex/hep codex/hep-qa \
+  kiro/hep kiro/hep-qa antigravity/hep antigravity/hep-qa; do
   dir=$tree/$plugin_dir
   case $plugin_dir in
     */hep) env=prod mcp=https://gw.mcp.hep.dev/ ;;
@@ -35,6 +36,12 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   check "$plugin_dir: env is $env" eq "$(cat "$dir/env")" "$env"
   case $plugin_dir in
     pi/* | opencode/*) check "$plugin_dir: no .mcp.json (the harness reads none; the extension or plugin registers hepm)" [ ! -e "$dir/.mcp.json" ] ;;
+    kiro/*) check "$plugin_dir: hepm is the only server of the 1.1 mcp.json, streamable HTTP at the $env URL, and no .mcp.json" \
+      eq "$(json_field "$dir/mcp.json" '(j["$schema"], [(k, v) for k, v in j["mcpServers"].items()])'):$([ -e "$dir/.mcp.json" ] && echo has)" \
+      "('https://agent-plugins.org/schemas/1.1.0/mcp.schema.json', [('hepm', {'type': 'streamable-http', 'url': '$mcp'})]):" ;;
+    antigravity/*) check "$plugin_dir: hepm is the only server of mcp_config.json, at the $env URL, and no .mcp.json or mcp.json" \
+      eq "$(json_field "$dir/mcp_config.json" '[(k, v) for k, v in j["mcpServers"].items()]'):$([ -e "$dir/.mcp.json" ] || [ -e "$dir/mcp.json" ] && echo has)" \
+      "[('hepm', {'url': '$mcp'})]:" ;;
     codex/hep) check "$plugin_dir: hepm is the only server, named hepm, at the $env URL" \
       eq "$(json_field "$dir/.mcp.json" '[(k, v["type"], v["url"]) for k, v in j["mcpServers"].items()]')" "[('hepm', 'http', '$mcp')]" ;;
     codex/hep-qa) check "$plugin_dir: hepm is the only server, named hepm-qa as hep names QA's, at the $env URL" \
@@ -129,6 +136,50 @@ check 'Codex catalog: each plugin from codex/, named like the Claude Code catalo
   eq "$(json_field "$tree/.agents/plugins/marketplace.json" '(j["name"], [(p["name"], p["source"]["path"], p["policy"]["installation"]) for p in j["plugins"]])')" \
   "('$(json_field "$tree/.claude-plugin/marketplace.json" 'j["name"]')', [('hep', './codex/hep', 'AVAILABLE'), ('hep-qa', './codex/hep-qa', 'AVAILABLE')])"
 
+# --- Kiro and Antigravity -------------------------------------------------------------
+
+release=$(json_field "$tree/src/plugin.json" 'j["version"]')
+for target in kiro antigravity; do
+  check "$target/hep: skills are named hep-<name>, the Built-in hepos-brain hep-brain, without reload-models" \
+    eq "$(skills_of "$target/hep")" "$(skill_names hep-)"
+  check "$target/hep-qa: skills are named hep-qa-<name>" eq "$(skills_of "$target/hep-qa")" "$(skill_names hep-qa-)"
+  for plugin in hep hep-qa; do
+    setup=$(cat "$tree/$target/$plugin/skills/$plugin-setup/SKILL.md")
+    check "$target/$plugin: setup runs no hep install gateway, as hep has no Gateway install for it" lacks "$setup" 'hep install gateway'
+    check "$target/$plugin: setup runs no hep install registry, as hep has no Registry install for it" lacks "$setup" 'hep install registry'
+    check "$target/$plugin: setup says why it skips the Gateway" contains "$setup" 'hep has no Gateway install for'
+    check "$target/$plugin: setup says why it skips the Registry" contains "$setup" 'hep has no Registry install for'
+    check "$target/$plugin: doctor checks no Gateway or Registry install" \
+      lacks "$(cat "$tree/$target/$plugin/skills/$plugin-doctor/SKILL.md")" 'gateway.installs'
+    check "$target/$plugin: a Brain decline goes to the state directory the session start reads" \
+      contains "$(cat "$tree/$target/$plugin/skills/$plugin-brain-init/SKILL.md")" "data=\"\${XDG_STATE_HOME:-\$HOME/.local/state}/hep-plugin/$target-$plugin\""
+  done
+done
+check 'kiro/hep-qa: setup names hepm as Kiro namespaces a power'"'"'s server' \
+  contains "$(cat "$tree/kiro/hep-qa/skills/hep-qa-setup/SKILL.md")" '`power-hep-qa-hepm` (https://gw.mcp.qa.hep.dev/)'
+check 'antigravity/hep-qa: setup names hepm as Antigravity namespaces a plugin'"'"'s server' \
+  contains "$(cat "$tree/antigravity/hep-qa/skills/hep-qa-setup/SKILL.md")" '`hep-qa_hepm` (https://gw.mcp.qa.hep.dev/)'
+check 'antigravity/hep-qa: a skill names the other skills as Antigravity starts them' \
+  contains "$(cat "$tree/antigravity/hep-qa/skills/hep-qa-setup/SKILL.md")" '`/hep-qa-brain-init` skill'
+
+# Agent Plugins 1.1's closed manifest: a field outside it, or an author field outside name, email and url, keeps Kiro from loading the power.
+for plugin in hep hep-qa; do
+  check "kiro/$plugin: an Agent Plugins 1.1 manifest named $plugin with the release version and only the spec's fields" \
+    eq "$(json_field "$tree/kiro/$plugin/plugin.json" '(j["$schema"], j["name"], j["version"], set(j) <= {"$schema", "name", "displayName", "version", "description", "author", "homepage", "repository", "license", "privacyPolicyUrl", "termsOfServiceUrl", "keywords", "extensions"}, set(j["author"]) <= {"name", "email", "url"}, bool(j["keywords"]))')" \
+    "('https://agent-plugins.org/schemas/1.1.0/plugin.schema.json', '$plugin', '$release', True, True, True)"
+  check "kiro/$plugin: the 1.1 hooks.json runs the session start for Kiro with sh, from the installed power" \
+    eq "$(json_field "$tree/kiro/$plugin/hooks.json" '(j["$schema"], j["hooks"])')" \
+    "('https://agent-plugins.org/schemas/1.1.0/hooks.schema.json', {'SessionStart': [{'args': ['\${PLUGIN_ROOT}/scripts/session-start', 'kiro'], 'command': 'sh'}]})"
+  check "kiro/$plugin: dev.kiro/INSTRUCTIONS.md introduces the power's skills" \
+    contains "$(cat "$tree/kiro/$plugin/dev.kiro/INSTRUCTIONS.md")" "\`/$plugin-setup\`"
+  check "antigravity/$plugin: a native manifest named $plugin with the release version and only the schema's fields" \
+    eq "$(json_field "$tree/antigravity/$plugin/plugin.json" '(j["$schema"], j["name"], j["version"], set(j) <= {"$schema", "name", "displayName", "description", "version", "disabled", "logo", "suggestedPrompts", "skills", "author", "homepage", "repository", "license", "keywords", "extensions"}, len(j["suggestedPrompts"]) <= 3)')" \
+    "('https://antigravity.google/schemas/v1/plugin.json', '$plugin', '$release', True, True)"
+  check "antigravity/$plugin: the native hooks.json runs the session start for Antigravity from the plugin root" \
+    eq "$(json_field "$tree/antigravity/$plugin/hooks.json" 'j')" \
+    "{'$plugin-session-start': {'SessionStart': [{'type': 'command', 'command': 'sh ./scripts/session-start antigravity', 'timeout': 5}]}}"
+done
+
 # --- generate --check -----------------------------------------------------------------
 
 check 'generate --check: passes on fresh outputs' "$tree/scripts/generate" --check
@@ -164,6 +215,12 @@ check 'generate --check: fails when the root package.json was edited' refuses_st
 scratch codex-catalog
 rm "$stale/.agents/plugins/marketplace.json"
 check 'generate --check: fails when the Codex catalog is missing' refuses_stale
+scratch kiro
+rm "$stale/kiro/hep/hooks.json"
+check 'generate --check: fails when a Kiro output is missing' refuses_stale
+scratch antigravity
+printf '\n' >> "$stale/antigravity/hep-qa/plugin.json"
+check 'generate --check: fails when an Antigravity output was edited' refuses_stale
 
 # --- Templates ------------------------------------------------------------------------
 
@@ -187,11 +244,11 @@ mkdir "$stale/src/skills/brain"
 printf -- '---\nname: brain\ndescription: x\n---\n' > "$stale/src/skills/brain/SKILL.md"
 check 'generate: refuses an own skill named like a Built-in one outside Claude Code (brain, hepos-brain)' refuses_generating
 scratch failed
-before=$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents package.json -type f -exec cksum {} + | sort)
+before=$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents kiro antigravity package.json -type f -exec cksum {} + | sort)
 printf '\n{{nonesuch}}\n' >> "$stale/src/skills/setup/SKILL.md"
 "$stale/scripts/generate" > /dev/null 2>&1
 check 'generate: a failed run leaves the committed plugins as they were' \
-  eq "$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents package.json -type f -exec cksum {} + | sort)" "$before"
+  eq "$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents kiro antigravity package.json -type f -exec cksum {} + | sort)" "$before"
 
 scratch conditions
 mkdir "$stale/src/skills/fixture"

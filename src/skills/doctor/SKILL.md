@@ -4,7 +4,11 @@ name: doctor
 description: Checks the hepos setup of Claude Code - hep, the apiKeyHelper path, the sign-in, the workspace's products, the Gateway's model list, the mapped models, hepm, Registry skills, the Plugin environment and the plugin and hep versions - and prints the exact command that fixes each failure. Use when hepos models, tools or skills do not work, or the user asks to check or diagnose hepos.
 allowed-tools: Bash(hep status *) Bash(hep version *) Bash(hep workspaces list *) Bash(~/.local/bin/hep status *) Bash(~/.local/bin/hep version *) Bash(~/.local/bin/hep workspaces list *) Bash(claude mcp list) Bash(git ls-remote *)
 {{else}}
+{{#if kiro,antigravity}}
+description: Checks the hepos setup of {{harness_name}} - hep, its sign-in, the workspace's products, hepm and the plugin and hep versions - and prints the exact command that fixes each failure. Use when hepos tools or skills do not work, or the user asks to check or diagnose hepos.
+{{else}}
 description: Checks the hepos setup of {{harness_name}} - hep, its sign-in and the workspace's products, the Gateway install and its sign-in, the Gateway's model list, hepm, Registry {{registry_kinds}} and the plugin and hep versions - and prints the exact command that fixes each failure. Use when hepos models, tools or skills do not work, or the user asks to check or diagnose hepos.
+{{/if}}
 {{/if}}
 ---
 
@@ -35,6 +39,9 @@ Run these, independently:
 {{/if}}
 {{#if codex}}
 - `codex mcp list`.
+{{/if}}
+{{#if antigravity}}
+- `agy plugin list --json`.
 {{/if}}
 {{#if versioned}}
 - `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/{{plugin}}--v*'`.
@@ -84,6 +91,23 @@ the placeholders filled in.
 {{/if}}
 | hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When `hep version --check` exits 2, this hep predates the release check: upgrade it with `brew upgrade hepdevorg/hep/hep` (Homebrew) or the `{{skill:setup}}` skill's installer |
 {{else}}
+{{#if kiro,antigravity}}
+hep has no Gateway or Registry install for {{harness_name}}, so there are no Gateway or Registry checks.
+
+| Check | Passes when | Fix |
+|---|---|---|
+| hep on PATH | `command -v hep` finds it | Add `~/.local/bin` to `PATH` in the shell profile |
+| hep signed in (Brain and the other `hep` commands use it) | `gateway.session.signed_in` is `true` | `hep login --env {{env}}` |
+| Workspace has the products | The workspace's `products` has `hepm` (report whether it also has `brain`) | A workspace owner or admin turns the missing product on at `{{accounts_console}}/workspaces/<id>/products`, or `hep workspaces use <name> --env {{env}}` for a workspace that has it. No current workspace: `hep workspaces use <name> --env {{env}}` |
+{{#if antigravity}}
+| Plugin enabled | `agy plugin list --json` has an item named `{{plugin}}` with `"enabled": true` and `hepm` among its `mcpServers` | Disabled: `agy plugin enable {{plugin}}`. Missing: {{install_command}} |
+{{/if}}
+| hepm connected | The user sees `{{hepm}}` connected (ask them; this skill cannot check it) | {{hepm_sign_in}}. Missing: install the plugin again: {{install_command}} |
+{{#if versioned}}
+| Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | {{plugin_update}} |
+{{/if}}
+| hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When `hep version --check` exits 2, this hep predates the release check: upgrade it with `brew upgrade hepdevorg/hep/hep` (Homebrew) or the `{{skill:setup}}` skill's installer |
+{{else}}
 | Check | Passes when | Fix |
 |---|---|---|
 | hep on PATH | `command -v hep` finds it | Add `~/.local/bin` to `PATH` in the shell profile |
@@ -119,6 +143,7 @@ the placeholders filled in.
 | Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | {{plugin_update}} |
 {{/if}}
 | hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When `hep version --check` exits 2, this hep predates the release check: upgrade it with `brew upgrade hepdevorg/hep/hep` (Homebrew) or the `{{skill:setup}}` skill's installer |
+{{/if}}
 {{/if}}
 
 Close with how many checks passed, failed and were not run.

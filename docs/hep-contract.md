@@ -9,7 +9,8 @@ at `6581aed`).
 
 `<env>` is the Plugin environment (`prod` for `hep`, `qa` for `hep-qa`; the plugin's `env` file, and
 written into its skills), and `<other>` the other one. `<harness>` is the plugin's harness ID,
-`claude-code`, `omp`, `pi`, `opencode` or `codex`. `<provider>` is the Gateway's model provider, `hep`
+`claude-code`, `omp`, `pi`, `opencode` or `codex`; Kiro and Antigravity have none in hep, so their
+plugins run no `hep install` and no command takes `--harness` for them. `<provider>` is the Gateway's model provider, `hep`
 for prod and `hep-qa-infra` for QA. Every `hep` call passes `--env <env>` except `hep version`, which has no
 environment. The session-start hook treats any failure, timeout or unknown flag as "nothing to report"
 and stays silent; the skills explain the failure to the user.
@@ -25,10 +26,10 @@ and stays silent; the skills explain the failure to the user.
 
 | Command | Used by | Status |
 |---|---|---|
-| `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists |
+| `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists. Kiro and Antigravity read only `gateway.session.signed_in` from it |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | exists |
-| `hep login --env <env>` | `setup`, `brain-init` | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
+| `hep login --env <env>` | `setup`, `brain-init` (every harness, Kiro and Antigravity included) | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
 | `hep workspaces list --json --env <env>` | `setup`, `doctor` | exists. `workspaces[]`: `id`, `name`, `role`, `personal`, `products` (hep's product IDs: `gateway`, `hepm`, `registry`, `brain`, `approvals`, `publish`, `todo`, `flows`, `chat`), `current` (the workspace hep's sign-in uses) |
 | `hep workspaces use <name-or-id> --env <env>` | `setup` | exists. Selects the workspace for every terminal of the environment |
 | `hep install gateway --harness <harness> --env <env> --yes` | `setup`; printed by `doctor` (Claude Code) | exists. For omp, with `--yes` and no `--omp-profile`, hep installs into the profile omp runs: `OMP_PROFILE` when set (even empty), else `PI_PROFILE`, trimmed, else the default profile. For Pi, into `$PI_CODING_AGENT_DIR` or `~/.pi/agent`. For OpenCode (2.1.0 or later, login mode), hep's Gateway plugin into `${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/opencode}/plugins/hepos-gateway-<provider>/`, signed in with `/connect`. For Codex (0.164 or later), the provider `[model_providers.<provider>]` in `$CODEX_HOME/config.toml` with `model_catalog_url` `<gateway>/v1/codex/models`, selected in `$CODEX_HOME/<provider>.config.toml`, which `codex --profile <provider>` runs; Codex 0.166 and later sign in themselves (`gateway_oauth`, in the browser), 0.164 and 0.165 through `hep gateway token` on hep's sign-in |
@@ -56,7 +57,13 @@ reads no plugin `.mcp.json`: the Pi extension registers `hepm` (`hepm-qa` for QA
 OpenCode: its plugin adds the remote server `hepm` (`hepm-qa`) at the same URLs, signed in in `/mcps` or
 with `opencode mcp auth`, and replaces a same-name server from OpenCode's configuration. Codex reads the
 plugin's `.mcp.json` without prefixing its servers, so there it is named `hepm` (`hepm-qa`), signed in
-with `codex mcp login`; a same-name server in Codex's `config.toml` takes its place.
+with `codex mcp login`; a same-name server in Codex's `config.toml` takes its place. Kiro reads the
+power's Agent Plugins `mcp.json` (`hepm`, `streamable-http`) as `power-<plugin>-hepm`, and Antigravity
+the plugin's `mcp_config.json` (`hepm`) as `<plugin>_hepm`; both sign in with OAuth themselves.
+
+Kiro and Antigravity use only `hep status`, `hep version`, `hep login`, `hep workspaces` and
+`hep brain`: hep has no harness ID for them, so `setup` skips the Gateway and the Registry, `doctor`
+has no rows for either, and the session start counts Setup as `gateway.session.signed_in`.
 
 ## Exit codes
 
@@ -86,7 +93,7 @@ fixed order, so the hook reads the `gateway` member by matching braces, not by p
 | omp, Pi and OpenCode entry: `sign_in.signed_in`, `sign_in.how`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `doctor` (omp, Pi, OpenCode) | the Gateway extension's own sign-in (as it last reported it), what to run to sign in (`/login <provider> inside omp …`), and its `/v1/models` check | exists |
 | Codex entry: `sign_in.by`, `sign_in.how`, `sign_in.signed_in`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `setup`, `doctor` (Codex) | `by` is `codex` for Codex 0.166 and later, which keep their own sign-in: then `how` is "Codex signs in itself in the browser when it starts" and hep reports neither `signed_in: true` nor a model check. `by` is `hep` for Codex 0.164 and 0.165: hep's sign-in and its `/v1/models` check, with `how` `hep login --env <env>` when signed out | exists |
 | `hepm.installs[]`: `harness`, `profile` | `doctor` (omp, Pi, OpenCode, Codex) | an omp entry for the running profile, or a Pi, OpenCode or Codex entry, is a stdio hepm hep added | exists |
-| `gateway.session.signed_in`, `gateway.session.error` | hook (Claude Code: sign-in ended), `setup`, `doctor` | hep's sign-in, which Claude Code's `apiKeyHelper` (`hep gateway token`) and every `hep` command use | exists |
+| `gateway.session.signed_in`, `gateway.session.error` | hook (Claude Code: sign-in ended; Kiro and Antigravity: Setup), `setup`, `doctor` | hep's sign-in, which Claude Code's `apiKeyHelper` (`hep gateway token`) and every `hep` command use; present without any Gateway install | exists |
 | `gateway.session.models.ok`, `.error` | `doctor` | the Gateway answers `/v1/models` | exists |
 | `gateway.installs[].sign_in.models.ok` | `doctor` | the same, for the Claude Code entry | exists |
 | `registry.packages[]`: `kind`, `name`, `harness`, `pending` | `doctor` | Registry skills and agents installed for Claude Code | exists |
@@ -123,6 +130,13 @@ with exit 0 when offline. The hook also runs it at most once a day.
 - **Codex's own Gateway sign-in**: Codex 0.166 and later keep their Gateway sign-in themselves, and
   `hep status` cannot see it or check `/v1/models` with it, so the doctor reports both checks as not
   run and asks the user.
+- **Kiro and Antigravity**: hep-cli's harness IDs are `claude-code`, `omp`, `pi`, `opencode` and
+  `codex`, so `hep install gateway`, `hep install registry`, `hep install hepm` and `hep status` know
+  nothing of Kiro or Antigravity. Their plugins bring hepm, the built-in skills and the session start,
+  but no hepos models and no Registry skills or agents. Antigravity's CLI can add models through
+  `customModelsConfig` only in Gemini API key mode, as `gemini-api://<base_url>/models/<model>`
+  (the Gemini API's protocol), and Kiro documents no custom model endpoint, so a Gateway install for
+  either would need the Gateway to speak the Gemini API and hep-cli to write Antigravity's settings.
 - **Registry picks in Claude Code**: `hep install registry` lists the catalogue only in a terminal
   picker. `setup` therefore asks the user for names, or sends them to run the picker in their own
   terminal. A non-interactive listing would let `setup` offer the picks itself.
