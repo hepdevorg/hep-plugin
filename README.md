@@ -197,6 +197,42 @@ installed; the doctor skill flags one in all three (hep never adds it to Claude 
 plugin's `hepm` replaces any same-name entry of OpenCode's configuration whole, so that entry's
 `disabled`, `timeout`, `headers` and `oauth` are dropped.
 
+### Automatic task recall
+
+Opt in once per trusted Git repository. Check the workspace in `hep` first. In this example
+the plugin is `hep-qa` and the project slug from `.brain.yaml` is `brain`. Use `prod` for `hep`.
+The setting applies to all linked worktrees, not other clones.
+
+```sh
+env=qa
+project=brain
+company=$(hep --env "$env" brain scope show /company --json | jq -er .id) &&
+  git config --local hep.brainRecall "$env:$project:$company"
+```
+
+The plugin asks Brain for effective guidance by project only. It matches the prompt locally,
+not through an embedding provider. Up to five short excerpts from clean, accepted company
+and project decisions and learnings go to your agent's model as reference data. Your harness
+may retain them in session history. The hook never sends prompt text or keywords to Brain,
+stores a copy of the response on disk, or records a vote. It needs Git, `hep` and Node.js
+on `PATH` for Claude Code. `jq` is only used in the setup example.
+
+Claude Code uses `UserPromptSubmit`. In omp and Pi, references live in model context
+for the current task. In OpenCode, the prompt hook starts the lookup and the context
+hook adds the result only to the corresponding user message. Subagents identified by
+the host are skipped. A separately launched Pi process may look like a top-level
+session. Pi builds without native MCP registration can still use `hep` for search.
+
+Automatic matches are partial. For missing evidence or competing rules, deliberately use
+`brain_search` with a specific, non-sensitive query and check the source revision.
+An environment mismatch, missing company identity in the result, changed workspace,
+denial, timeout or response over 2 MiB skips recall. The agent can still use the normal
+Brain tools. To disable in this repository:
+
+```sh
+git config --local --unset hep.brainRecall
+```
+
 ### Session start
 
 At each session start `scripts/session-start` spends at most about 2 s (it never blocks the session and

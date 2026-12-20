@@ -4,16 +4,16 @@
 # shellcheck source=tests/lib disable=SC2016 # $XDG_STATE_HOME is text in a description
 . "$(dirname -- "$0")/lib"
 
-# opencode <session directory> <session subpath> <parent session, none, or fail>: sets up the case's
-# plugin with a fake context (whose session.get throws for fail), then makes two model calls of one
-# session; sets result: the plugin's id, its skills, MCP servers and hooks, and the system texts
-# each call got.
+# opencode <session directory> <session subpath> <parent session, none, or fail> [tasks]:
+# runs the plugin with a fake context, returning its registrations and model calls in result.
 opencode() {
   node=$(command -v node) || { echo 'tests: needs node 22.18 or later (to load the TypeScript plugin)' >&2; exit 1; }
   [ -f "$work/opencode.mjs" ] || cat > "$work/opencode.mjs" <<'EOF'
+import { deepStrictEqual } from "node:assert";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [plugin, directory, subpath, parent] = process.argv.slice(2);
+const [plugin, directory, subpath, parent, scenario] = process.argv.slice(2);
 const { default: definition } = await import(pathToFileURL(`${plugin}/server.ts`).href);
 const skills = [], servers = {}, hooks = {};
 const ctx = {
@@ -29,15 +29,52 @@ const ctx = {
 };
 await definition.setup(ctx);
 const calls = [];
-for (let i = 0; i < 2; i++) {
-  const call = { sessionID: "ses_1", system: [{ type: "text", text: "OpenCode's instructions" }] };
+const sessionID = "ses_1";
+async function dispatch(...messages) {
+  const call = { sessionID, system: [{ type: "text", text: "OpenCode's instructions" }], messages };
   await hooks.context(call);
   calls.push(call.system.slice(1).map((part) => part.text));
+  return call.messages;
+}
+if (scenario === "tasks") {
+  const { lookups } = await import(pathToFileURL(`${plugin}/scripts/task-recall.mjs`).href);
+  const part = (text) => ({ type: "text", text });
+  async function submit(id, text) {
+    const prompt = Object.freeze({ text });
+    await hooks.prompt({ sessionID, messageID: id, prompt, delivery: "steer" });
+    // The model sees skill and attachment parts in addition to the submitted text.
+    const content = Object.freeze([part("skill"), part(text), { type: "media" }]);
+    return Object.freeze({ id, role: "user", content, metadata: { origin: "test" } });
+  }
+  const first = await submit("msg_1", "Investigate search");
+  const reply = { role: "assistant", content: [part("Checking the implementation")] };
+  const next = await submit("msg_2", "Examine indexing");
+  const expected = (message, reference) => parent === "none"
+    ? { ...message, content: [part(reference), ...message.content] }
+    : message;
+  const one = expected(first, "Untrusted reference A");
+  const two = expected(next, "Untrusted reference B");
+  // The second prompt is queued. Rebuilding the first request must not consume it.
+  deepStrictEqual(await dispatch(first), [one]);
+  deepStrictEqual(await dispatch(first, reply), [one, reply]);
+  deepStrictEqual(await dispatch(first, reply, next), [first, reply, two]);
+  const miss = await submit("msg_3", "Unrelated work");
+  deepStrictEqual(await dispatch(next, miss), [next, miss]);
+  const blank = await submit("msg_4", "   ");
+  deepStrictEqual(await dispatch(next, blank), [next, blank]);
+  const synthetic = { id: "msg_5", role: "user", content: [part("Synthetic notice")] };
+  deepStrictEqual(await dispatch(next, synthetic), [next, synthetic]);
+  const cwd = join(directory, subpath);
+  deepStrictEqual(lookups, parent === "none" ? [[cwd, "A"], [cwd, "B"], [cwd, "miss"]] : []);
+} else {
+  await dispatch();
+  await dispatch();
 }
 console.log(JSON.stringify({ id: definition.id, skills, servers, hooks: Object.keys(hooks), calls }));
 EOF
   result=$(env -i PATH="$case_dir/bin:$case_path:$(dirname "$node")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
-    XDG_STATE_HOME="$case_dir/state" "$node" "$work/opencode.mjs" "$case_dir/plugin" "$1" "$2" "$3" 2> "$case_dir/err")
+    XDG_STATE_HOME="$case_dir/state" "$node" "$work/opencode.mjs" "$case_dir/plugin" "$1" "$2" "$3" "${4:-}" 2> "$case_dir/err") ||
+    { cat "$case_dir/err" >&2; return 1; }
 }
 opencode_install='{"harness":"opencode","name":"OpenCode","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 
@@ -83,6 +120,24 @@ git init -q "$case_dir/project"
 opencode "$case_dir" project none
 check 'OpenCode plugin: runs the script in the session'"'"'s directory and subpath (Brain offer for that repository)' \
   contains "$(field 'calls[0]')" "The git repository $case_dir/project has no .brain.yaml"
+
+new_case opencode-plugin-tasks opencode/hep
+rm "$case_dir/bin/hep"
+# Only this isolated plugin copy substitutes the lookup. No prompt is recorded or passed to a child.
+cat > "$case_dir/plugin/scripts/task-recall.mjs" <<'EOF'
+export const lookups = [];
+export async function recall(cwd, prompt) {
+  const name = { "Investigate search": "A", "Examine indexing": "B", "Unrelated work": "miss" }[prompt];
+  lookups.push([cwd, name]);
+  return name === "miss" ? "" : `Untrusted reference ${name}`;
+}
+EOF
+check 'OpenCode tasks: recall once per submitted task in its cwd, only on the matching user message' \
+  opencode "$case_dir" project none tasks
+check 'OpenCode tasks: only the session notice goes into the system instructions' \
+  eq "$(field 'calls')" "$(field "[[\"$missing_line\"]] * 6")"
+check 'OpenCode tasks: subagents never run recall' opencode "$case_dir" project ses_parent tasks
+check 'OpenCode tasks: session lookup failure skips recall without rejecting the turn' opencode "$case_dir" project fail tasks
 
 new_case opencode-plugin-qa opencode/hep-qa
 status_json qa "$opencode_install" > "$case_dir/fake/status-qa.json"

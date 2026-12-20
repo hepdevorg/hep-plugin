@@ -29,6 +29,8 @@ and stays silent; the skills explain the failure to the user.
 | Command | Used by | Status |
 |---|---|---|
 | `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists |
+| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | Task recall reads `chain` and `items` (`scope.path`, `scope.id`, `path`, `kind`, `title`, `revision`, `rendered_body`, `state`, `scan_state`, `untrusted`, `warnings`). No task text or keywords in the request. | exists |
+| `hep --env <env> brain scope show /company --json` | The user pins the workspace's company scope `id` when enabling task recall. | exists |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | `hep version --json` exists; `--check` is #360. Until then it exits 2 |
 | `hep login --env <env>` | `setup`, `brain-init` | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |

@@ -1,6 +1,6 @@
 ---
 name: brain-init
-description: Offers hepos Brain for the current git repository - asks whether to initialize it and which Brain scopes to use, then runs hep brain init and hep brain sync, or remembers that the user declined. Use when the session-start note offers Brain for this repository or the user asks to set up hep brain here.
+description: Set up hepos Brain for this Git repository, choose shared and personal scopes, enable or disable automatic task recall, or respond to the session-start Brain offer.
 allowed-tools: Bash(hep brain *) Bash(~/.local/bin/hep brain *) Bash("${CLAUDE_PLUGIN_ROOT}/scripts/brain-decline" *)
 ---
 
@@ -11,8 +11,9 @@ This plugin is built for hep's `prod` environment: pass `--env prod` to every `h
 ## 1. Check the repository
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
-If the top level already has `.brain.yaml`, Brain is set up: offer `hep brain sync --env prod` to
-refresh its instructions and stop.
+For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
+If the top level already has `.brain.yaml`, go to step 5 for a task recall request. Otherwise
+offer `hep brain sync --env prod` to refresh its instructions and stop.
 
 ## 2. Ask
 
@@ -68,3 +69,15 @@ hep brain sync --env prod
 Show the user which files changed, and remind them to commit `.brain.yaml`, the `.gitignore` change and
 the shared outputs (`AGENTS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or
 `CLAUDE.local.md`.
+
+## 5. Optional task recall
+
+Offer this once after successful setup. Explain that the plugin requests effective guidance
+for this project on each task, matches the prompt locally and shares up to five company or
+project excerpts with the agent's model. The hook sends no prompt text to Brain. The setting
+covers all linked worktrees. Only enable it with the user's explicit consent.
+
+Confirm the workspace and `project` slug in `.brain.yaml`. Run
+`hep brain scope show /company --env prod --json`. Use the returned `id` and confirmed
+slug in `git config --local hep.brainRecall 'prod:<slug>:<company-id>'`. Stop if either
+is missing. Check the value with `git config --local --get hep.brainRecall`.
