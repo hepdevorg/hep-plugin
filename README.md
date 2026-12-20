@@ -37,15 +37,13 @@ curl -q --proto '=https' --proto-redir '=https' -fsSL \
   https://github.com/hepdevorg/hep-cli/releases/latest/download/install.sh -o install.sh
 sh install.sh
 hep login
-hep install gateway --harness claude-code --yes
-claude plugin marketplace add hepdevorg/hep-plugin
-claude plugin install hep@hepos
+hep install --harness claude-code
 ```
 
-`install.sh` verifies `hep` against the release's `SHA256SUMS` and puts it in `~/.local/bin`. A
-coming `hep install --harness claude-code`
-([planning#358](https://github.com/hepdevorg/planning/issues/358)) also registers the marketplace and
-enables the plugin, so the last two lines become unnecessary.
+`install.sh` verifies `hep` against the release's `SHA256SUMS` and puts it in `~/.local/bin`.
+`hep install --harness claude-code` sets up the Gateway and its models, the Registry skills and agents
+you pick, registers the `hepos` marketplace with auto-update and installs `hep@hepos` (through
+`claude plugin`), then offers Brain for the repository you run it in.
 
 The plugin never writes Claude Code settings: `hep` does every write, when you run Setup and every 6 h
 when the session-start hook refreshes the models (`hep install gateway --models-only`). Third-party
@@ -153,8 +151,7 @@ built for the QA environment and following `main`. In Claude Code:
 Its skills are `/hep-qa:setup`, `/hep-qa:doctor` and so on, it sets up hep's `qa` environment, and its
 MCP server is `plugin:hep-qa:hepm` (`https://gw.mcp.qa.hep.dev/`). With auto-update on, every
 commit to `main` reaches it within Claude Code's update window; `/plugin update hep-qa@hepos` fetches
-it now. On the CLI-first path, use `hep install gateway --harness claude-code --env qa --yes` and
-`claude plugin install hep-qa@hepos`.
+it now. On the CLI-first path, `hep install --harness claude-code --env qa` installs `hep-qa@hepos`.
 
 In omp, `omp plugin install hep-qa@hepos` installs `omp/hep-qa`: its skills are `/skill:hep-qa-setup` and
 so on, and its MCP server is `hep-qa:hepm`. It has no version, so it follows `main` by re-install:
@@ -204,15 +201,17 @@ The plugin's own skills, as Claude Code, omp or Pi, OpenCode and Codex name them
 
 | Claude Code | omp, Pi | OpenCode | Codex | What it does |
 |---|---|---|---|---|
-| `/hep:setup` | `/skill:hep-setup` | `@hep-setup` | `$hep:setup` | Installs `hep` with `install.sh` when it is missing, signs in (`hep login`, a device code you confirm in the browser), runs `hep install gateway` and `hep install registry` for the harness, offers Brain for this repository, then asks for a restart |
-| `/hep:doctor` | `/skill:hep-doctor` | `@hep-doctor` | `$hep:doctor` | Reads `hep status --json` and `hep version --json --check` and checks hep, the Gateway install and its sign-in, the Gateway's model list, hepm, the Registry installs and the versions (in Claude Code also the apiKeyHelper path, the Mapped models and the Plugin environment; in omp, Pi, OpenCode and Codex that hep did not also add its own stdio hepm); prints the command that fixes each failure |
+| `/hep:setup` | `/skill:hep-setup` | `@hep-setup` | `$hep:setup` | Installs `hep` with `install.sh` when it is missing, signs in (`hep login`, a device code you confirm in the browser), confirms the workspace and that it has the Gateway (`hep workspaces list`, `hep workspaces use`), runs `hep install gateway` and `hep install registry` for the harness, offers Brain for this repository, then asks for a restart |
+| `/hep:doctor` | `/skill:hep-doctor` | `@hep-doctor` | `$hep:doctor` | Reads `hep status --json`, `hep workspaces list --json` and `hep version --json --check` and checks hep and its sign-in, the workspace's products, the Gateway install and its sign-in, the Gateway's model list, hepm, the Registry installs and the versions (in Claude Code also the apiKeyHelper path, the Mapped models and the Plugin environment; in omp, Pi, OpenCode and Codex that hep did not also add its own stdio hepm); prints the command that fixes each failure |
 | `/hep:reload-models` | | | | Runs a Model refresh now (`hep install gateway --models-only`) |
 | `/hep:brain-init` | `/skill:hep-brain-init` | `@hep-brain-init` | `$hep:brain-init` | Asks whether to use Brain in this git repository and which scopes, then runs `hep brain init` and `hep brain sync`, or remembers that you declined |
 
 Built-in skills come from [hepdevorg/skills](https://github.com/hepdevorg/skills) at the commit pinned in
-[`src/skills.lock`](src/skills.lock), which lists them. Today that is `/hep:hepos-brain`
-(`$hep:hepos-brain` in Codex, `/skill:hep-brain` in omp and Pi, `@hep-brain` in OpenCode: outside Claude
-Code and Codex a Built-in `hepos-<name>` becomes `hep-<name>`).
+[`src/skills.lock`](src/skills.lock), which lists them: `hepos-brain`, `hepos-workspace` (sign-in,
+workspaces, product access, keys), `hepos-gateway` (models, direct sessions, BYOK), `hepos-mcp` (hepm's
+tools), `hepos-registry`, `hepos-approvals` and `hepos-publish`. Claude Code shows them as
+`/hep:hepos-<name>` and Codex as `$hep:hepos-<name>`; elsewhere a Built-in `hepos-<name>` becomes
+`hep-<name>` (`/skill:hep-gateway` in omp and Pi, `@hep-gateway` in OpenCode).
 
 ### hepm
 
@@ -240,6 +239,7 @@ always exits successfully) and tells the agent:
 |---|---|
 | Setup is missing for this harness (in omp: for the profile omp runs), or `hep` is not installed | to offer the setup skill |
 | Claude Code only: `hep status` shows Claude Code set up for both prod and QA (`hep@hepos` and `hep-qa@hepos`) | that the last `hep install` wins, and that `/hep:doctor` explains how to disable one |
+| Claude Code only: `hep status` reports hep signed out, which fails every Gateway request (`apiKeyHelper` is `hep gateway token`) | to offer `hep login` |
 | Claude Code only: a Model refresh is due (every 6 h) | nothing: it runs `hep install gateway --models-only` in the background |
 | This git repository has no `.brain.yaml` and was never offered Brain | to offer the brain-init skill, once |
 | A newer `hep@hepos` release or `hep` release exists (checked once a day) | to suggest the harness's plugin update command or hep's upgrade command |
@@ -314,7 +314,8 @@ listing the plugins of the omp one) and the root `package.json`, the prod Pi pac
 
 Own skills are templates. `{{name}}` is replaced by a value of the plugin being written: `plugin`,
 `other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (hep only),
-`hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `provider` (the Gateway's
+`hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `accounts_console` (hepos
+Accounts' console origin), `provider` (the Gateway's
 model provider, `hep` or `hep-qa-infra`), `data` (the session start's
 data directory), `harness_config`, `registry_kinds` and `plugin_update`, outside Claude Code
 `registry_entry`, `entry` and `Entry`, and in omp, Pi and OpenCode `gateway_target`, `gateway_module`,

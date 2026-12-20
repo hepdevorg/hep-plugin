@@ -30,6 +30,7 @@ my @managed = ('plugins', 'omp', '.omp-plugin', 'pi', 'opencode', 'codex', '.age
 
 my %plugin_of = (prod => 'hep', qa => 'hep-qa');
 my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hep.dev/');
+my %accounts_console = (prod => 'https://app.accounts.hep.dev', qa => 'https://app.accounts.qa.hep.dev');
 # The Gateway's model provider as hep names it (`codex --profile <provider>`).
 my %provider = (prod => 'hep', qa => 'hep-qa-infra');
 my %harnesses = (
@@ -184,6 +185,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     harness_config => $h->{config},
     registry_kinds => $h->{registry_kinds},
     hepm_url => $hepm_url{$env},
+    accounts_console => $accounts_console{$env},
     provider => $provider{$env},
     # Codex gives the hook PLUGIN_DATA, $CODEX_HOME/plugins/data/<plugin>-<marketplace>, but not the agent's shell.
     data => $claude ? '${CLAUDE_PLUGIN_DATA}'

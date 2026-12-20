@@ -276,6 +276,11 @@ fi
 if [ "$there" = 0 ]; then
   say "hep status reports a Claude Code setup for the $other_env environment as well as for $env: the $other_plugin@hepos plugin is set up too, and the last hep install decides which environment Claude Code uses. The $(skill doctor) skill explains how to disable one of the two plugins."
 fi
+# Claude Code's apiKeyHelper is `hep gateway token`: without hep's sign-in every Gateway request fails.
+if [ "$harness" = claude-code ] && [ "$here" = 0 ] &&
+  json_member gateway < "$data/status-$env.json" | json_member session | grep -q '"signed_in":false'; then
+  say "hep is no longer signed in to hepos ($env), so every Claude Code request through the hepos Gateway fails. Offer to sign in again: run hep login --env $env in the background and show the user the address and code it prints."
+fi
 
 if [ "$harness" = claude-code ] && [ "$here" = 0 ] && [ "$there" = 1 ] && due models-refreshed "$refresh_seconds"; then
   stamp models-refreshed

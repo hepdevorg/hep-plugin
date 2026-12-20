@@ -1,8 +1,8 @@
 ---
 name: setup
-description: Sets {{harness_name}} up for hepos with the hep command - installs hep when it is missing, signs in, installs the hepos Gateway and the workspace's Registry {{registry_kinds}}, offers hepos Brain for this repository, then asks for a restart. Use when hepos is not set up, or the user asks to set up or repair hepos in {{harness_name}}.
+description: Sets {{harness_name}} up for hepos with the hep command - installs hep when it is missing, signs in, confirms the workspace, installs the hepos Gateway and the workspace's Registry {{registry_kinds}}, offers hepos Brain for this repository, then asks for a restart. Use when hepos is not set up, or the user asks to set up or repair hepos in {{harness_name}}.
 {{#if claude-code}}
-allowed-tools: Bash(hep status *) Bash(hep login *) Bash(hep install *) Bash(hep brain *) Bash(~/.local/bin/hep *)
+allowed-tools: Bash(hep status *) Bash(hep login *) Bash(hep workspaces *) Bash(hep install *) Bash(hep brain *) Bash(~/.local/bin/hep *)
 {{/if}}
 ---
 
@@ -38,7 +38,22 @@ and code it prints, and show both to the user exactly as printed:
 Wait for the command to finish. It prints `Signed in to …` on success. On any other result, show its
 output and stop.
 
-## 3. Install the hepos Gateway
+## 3. Choose the workspace
+
+Run `hep workspaces list --json --env {{env}}`. Tell the user which workspace hep uses: the item of
+`workspaces` with `"current": true`. When there are others, ask whether to keep it or switch, offering
+them by `name` (use an `id` only to tell apart two with the same name; never ask the user to type one).
+To switch, run `hep workspaces use <name-or-id> --env {{env}}`, which applies to every terminal.
+
+Then read the chosen workspace's `products`:
+
+- No `gateway`: hepos models cannot work in this workspace. Tell the user that a workspace owner or
+  admin turns on the hepos Gateway at `{{accounts_console}}/workspaces/<id>/products` (or that they can
+  pick another workspace), and stop.
+- No `hepm`: tell the user hepm's tools (and Brain's) need hepos MCP Gateway turned on there too.
+- No `registry`: skip step 5. No `brain`: skip step 7.
+
+## 4. Install the hepos Gateway
 
 {{#if codex}}
 First ask the user whether hepos should become Codex's default model provider, or be used only when
@@ -71,7 +86,7 @@ the message and ask the user before re-running with `--force`. For any other non
 message and stop.
 {{/if}}
 
-## 4. Install Registry {{registry_kinds}}
+## 5. Install Registry {{registry_kinds}}
 
 The Registry installs only the {{registry_kinds}} the user picks, and its picker needs a terminal.
 Ask the user which of the workspace's approved {{registry_kinds}} they want, by name (they can see the
@@ -92,37 +107,38 @@ Leave out `--skill` or `--agent` when they named none of that kind. If they want
 hep's Registry installs only {{registry_kinds}} into {{harness_name}}. If they want none, skip this step.
 {{/if}}
 
-## 5. hepm
+## 6. hepm
 
 This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: {{harness_name}} shows it as
 `{{hepm}}` ({{hepm_url}}). Do not run `hep install hepm`. Tell the user that after the restart they
 sign in to it once: {{hepm_sign_in}}. Brain's tools come through hepm.
 
-## 6. hepos Brain for this repository
+## 7. hepos Brain for this repository
 
 If the working directory is in a git repository (`git rev-parse --show-toplevel`) whose top level has
 no `.brain.yaml`, follow the `{{skill:brain-init}}` skill from its step 1. If the user declines there, that
 skill records it so the session start does not offer Brain again.
 
-## 7. Finish
+## 8. Finish
 
 Run `rm -f "{{data}}"/status-*.json` so the next session start reads hep's status afresh instead of
 the cached one from before Setup.
 
 {{#if claude-code}}
 Tell the user to restart Claude Code: the Gateway settings take effect from the next session. After the
-restart, they authenticate hepm in `/mcp` (step 5).
+restart, they authenticate hepm in `/mcp` (step 6).
 {{else}}
 {{#if codex}}
 Tell the user to restart Codex (as `codex --profile {{provider}}` unless they made hepos the default): the
 Gateway provider takes effect from the next session. After the restart, they sign in to the Gateway as
 `sign_in.how` says on the `"harness": "codex"` entry of `gateway.installs` in
-`hep status --json --env {{env}}`, and to hepm (step 5). When Codex says hooks need review, they open
-`/hooks` and trust this plugin's SessionStart hook, which Codex skips until then (and again after each
-plugin update).
+`hep status --json --env {{env}}`, choosing the workspace from step 3, and to hepm (step 6). When Codex
+says hooks need review, they open `/hooks` and trust this plugin's SessionStart hook, which Codex skips
+until then (and again after each plugin update).
 {{else}}
 Tell the user to restart {{harness_name}}: hep's Gateway {{gateway_module}} loads from the next session. After the
 restart, they sign in to the Gateway with what `sign_in.how` says on the `"harness": "{{harness}}"` entry
-of `gateway.installs` in `hep status --json --env {{env}}` ({{gateway_login}}), and to hepm (step 5).
+of `gateway.installs` in `hep status --json --env {{env}}` ({{gateway_login}}), choosing the workspace
+from step 3, and to hepm (step 6).
 {{/if}}
 {{/if}}

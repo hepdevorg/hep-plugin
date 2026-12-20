@@ -59,10 +59,17 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
 done
 
 skills_of() { for skill in "$tree/$1"/skills/*/; do basename "$skill"; done | LC_ALL=C sort | tr '\n' ' '; }
+# skill_names <prefix> [keep]: the names of the own skills (but reload-models) and the Built-in ones,
+# sorted: <prefix><name>, a Built-in hepos-<name> <prefix><name>; with keep, the names themselves.
+skill_names() {
+  for skill in brain-init doctor setup $(sed -n "s/^skill //p" "$tree/src/skills.lock"); do
+    if [ -n "${2:-}" ]; then echo "$skill"; else echo "$1${skill#hepos-}"; fi
+  done | LC_ALL=C sort | tr "\n" " "
+}
 check 'omp/hep: skills are named hep-<name>, the Built-in hepos-brain hep-brain, without reload-models' \
-  eq "$(skills_of omp/hep)" 'hep-brain hep-brain-init hep-doctor hep-setup '
-check 'omp/hep-qa: skills are named hep-qa-<name>' eq "$(skills_of omp/hep-qa)" 'hep-qa-brain hep-qa-brain-init hep-qa-doctor hep-qa-setup '
-check 'pi/hep: skills are named hep-<name>, without reload-models' eq "$(skills_of pi/hep)" 'hep-brain hep-brain-init hep-doctor hep-setup '
+  eq "$(skills_of omp/hep)" "$(skill_names hep-)"
+check 'omp/hep-qa: skills are named hep-qa-<name>' eq "$(skills_of omp/hep-qa)" "$(skill_names hep-qa-)"
+check 'pi/hep: skills are named hep-<name>, without reload-models' eq "$(skills_of pi/hep)" "$(skill_names hep-)"
 check 'pi/hep-qa: the skills pass hep the qa environment and the pi harness, and install Registry skills' \
   contains "$(cat "$tree/pi/hep-qa/skills/hep-qa-setup/SKILL.md")" 'hep install registry --harness pi --env qa --skill <name>,… --yes'
 check 'package.json: the repository root is the prod Pi package, loading pi/hep with the release version' \
@@ -70,7 +77,7 @@ check 'package.json: the repository root is the prod Pi package, loading pi/hep 
   "({'extensions': ['./pi/hep/hep.ts'], 'skills': ['./pi/hep/skills']}, '$(json_field "$tree/src/plugin.json" 'j["version"]')')"
 check 'pi/hep-qa: its package.json is a Pi package root of its own (the pi-qa branch), without a version' \
   eq "$(json_field "$tree/pi/hep-qa/package.json" '(j["pi"], "version" in j)')" "({'extensions': ['./hep-qa.ts'], 'skills': ['./skills']}, False)"
-check 'opencode/hep: skills are named hep-<name>, without reload-models' eq "$(skills_of opencode/hep)" 'hep-brain hep-brain-init hep-doctor hep-setup '
+check 'opencode/hep: skills are named hep-<name>, without reload-models' eq "$(skills_of opencode/hep)" "$(skill_names hep-)"
 check 'opencode/hep-qa: the skills pass hep the qa environment and the opencode harness, and install Registry skills and agents' \
   contains "$(cat "$tree/opencode/hep-qa/skills/hep-qa-setup/SKILL.md")" 'hep install registry --harness opencode --env qa --skill <name>,… --agent <name>,… --yes'
 check 'opencode/hep-qa: a skill names the other skills as OpenCode starts them' \
@@ -101,7 +108,7 @@ check 'omp catalog: named like the Claude Code one, so the install commands are 
 # --- Codex ----------------------------------------------------------------------------
 
 check 'codex/hep: skills keep their names, as Codex prefixes them with the plugin (hep:setup), without reload-models' \
-  eq "$(skills_of codex/hep)" 'brain-init doctor hepos-brain setup '
+  eq "$(skills_of codex/hep)" "$(skill_names '' keep)"
 check 'codex/hep-qa: a skill names the other skills as Codex mentions them' \
   contains "$(cat "$tree/codex/hep-qa/skills/setup/SKILL.md")" '`$hep-qa:brain-init` skill'
 check 'codex/hep-qa: the skills pass hep the qa environment and the codex harness, and install Registry skills and agents' \

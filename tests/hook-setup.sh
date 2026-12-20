@@ -50,6 +50,15 @@ echo $(($(date +%s) - 21601)) > "$case_dir/data/models-refreshed"
 run_hook
 check 'Model refresh: again once 6 h passed' wait_for_calls 2 'models-only'
 
+# --- Set up: hep's sign-in ended ----------------------------------------------------
+
+new_case signed-out
+status_json prod "$claude_code_install" | sed 's/"signed_in":true},"env"/"signed_in":false},"env"/' > "$case_dir/fake/status-prod.json"
+not_set_up qa
+run_hook
+check 'hep signed out: the hook says Gateway requests fail and offers hep login' \
+  contains "$context" 'hep is no longer signed in to hepos (prod), so every Claude Code request through the hepos Gateway fails. Offer to sign in again: run hep login --env prod'
+
 new_case refresh-other-unknown
 set_up prod
 run_hook

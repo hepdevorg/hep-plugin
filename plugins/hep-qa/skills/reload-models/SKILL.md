@@ -20,8 +20,9 @@ result by its exit code:
 |---|---|---|
 | 0 | Models rewritten, or nothing changed (one line on stdout) | Show that line. Changed models apply from the next session: restart Claude Code |
 | 0, with a line on stderr | The Gateway did not answer within 3 s; nothing changed | Show the line; try again later, and run the `/hep-qa:doctor` skill if it persists |
-| 2 | This hep has no `--models-only` | hep is too old for a Model refresh: upgrade it (`hep version --json --check` prints the command), then run this again |
+| 2 | This hep predates `--models-only` | Upgrade hep (`hep version --json --check` prints the command), then run this again |
 | 3 | The Gateway is not set up for Claude Code in this environment | Offer the `/hep-qa:setup` skill |
+| 4 | A model setting hep wrote was changed by hand; nothing changed | Show the message and ask the user before running the command again with `--force`, which overwrites their change |
 | 5 | Not signed in, or the sign-in was refused | Run `hep login --env qa`, then this again |
 | other | Failure | Show hep's message |
 

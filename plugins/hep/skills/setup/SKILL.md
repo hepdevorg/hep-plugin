@@ -1,7 +1,7 @@
 ---
 name: setup
-description: Sets Claude Code up for hepos with the hep command - installs hep when it is missing, signs in, installs the hepos Gateway and the workspace's Registry skills and agents, offers hepos Brain for this repository, then asks for a restart. Use when hepos is not set up, or the user asks to set up or repair hepos in Claude Code.
-allowed-tools: Bash(hep status *) Bash(hep login *) Bash(hep install *) Bash(hep brain *) Bash(~/.local/bin/hep *)
+description: Sets Claude Code up for hepos with the hep command - installs hep when it is missing, signs in, confirms the workspace, installs the hepos Gateway and the workspace's Registry skills and agents, offers hepos Brain for this repository, then asks for a restart. Use when hepos is not set up, or the user asks to set up or repair hepos in Claude Code.
+allowed-tools: Bash(hep status *) Bash(hep login *) Bash(hep workspaces *) Bash(hep install *) Bash(hep brain *) Bash(~/.local/bin/hep *)
 ---
 
 # Set up hepos in Claude Code
@@ -36,7 +36,22 @@ and code it prints, and show both to the user exactly as printed:
 Wait for the command to finish. It prints `Signed in to …` on success. On any other result, show its
 output and stop.
 
-## 3. Install the hepos Gateway
+## 3. Choose the workspace
+
+Run `hep workspaces list --json --env prod`. Tell the user which workspace hep uses: the item of
+`workspaces` with `"current": true`. When there are others, ask whether to keep it or switch, offering
+them by `name` (use an `id` only to tell apart two with the same name; never ask the user to type one).
+To switch, run `hep workspaces use <name-or-id> --env prod`, which applies to every terminal.
+
+Then read the chosen workspace's `products`:
+
+- No `gateway`: hepos models cannot work in this workspace. Tell the user that a workspace owner or
+  admin turns on the hepos Gateway at `https://app.accounts.hep.dev/workspaces/<id>/products` (or that they can
+  pick another workspace), and stop.
+- No `hepm`: tell the user hepm's tools (and Brain's) need hepos MCP Gateway turned on there too.
+- No `registry`: skip step 5. No `brain`: skip step 7.
+
+## 4. Install the hepos Gateway
 
 ```sh
 hep install gateway --harness claude-code --env prod --yes
@@ -46,7 +61,7 @@ This writes the Gateway settings (`apiKeyHelper`, `ANTHROPIC_BASE_URL`, the mode
 it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show the message and ask
 the user before re-running with `--force`. For any other non-zero exit, show the message and stop.
 
-## 4. Install Registry skills and agents
+## 5. Install Registry skills and agents
 
 The Registry installs only the skills and agents the user picks, and its picker needs a terminal.
 Ask the user which of the workspace's approved skills and agents they want, by name (they can see the
@@ -59,22 +74,22 @@ hep install registry --harness claude-code --env prod --skill <name>,… --agent
 
 Leave out `--skill` or `--agent` when they named none of that kind. If they want none, skip this step.
 
-## 5. hepm
+## 6. hepm
 
 This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: Claude Code shows it as
 `plugin:hep:hepm` (https://gw.mcp.hep.dev/). Do not run `hep install hepm`. Tell the user that after the restart they
 sign in to it once: run `/mcp`, select `plugin:hep:hepm` and choose Authenticate. Brain's tools come through hepm.
 
-## 6. hepos Brain for this repository
+## 7. hepos Brain for this repository
 
 If the working directory is in a git repository (`git rev-parse --show-toplevel`) whose top level has
 no `.brain.yaml`, follow the `/hep:brain-init` skill from its step 1. If the user declines there, that
 skill records it so the session start does not offer Brain again.
 
-## 7. Finish
+## 8. Finish
 
 Run `rm -f "${CLAUDE_PLUGIN_DATA}"/status-*.json` so the next session start reads hep's status afresh instead of
 the cached one from before Setup.
 
 Tell the user to restart Claude Code: the Gateway settings take effect from the next session. After the
-restart, they authenticate hepm in `/mcp` (step 5).
+restart, they authenticate hepm in `/mcp` (step 6).

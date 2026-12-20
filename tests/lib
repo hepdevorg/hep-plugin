@@ -56,8 +56,7 @@ wait_for_calls() { # wait_for_calls <count> <pattern>: up to 3 s for the fake he
 status_json() {
   printf '{"registry":{"env":"%s","api":"https://api.registry.hep.dev","key":"unavailable","packages":[],"config":[],"drift":[]},' "$1"
   printf '"hepm":{"env":"%s","server":"hepm","endpoint":"https://gw.mcp.hep.dev/","key":"unavailable","installs":[{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","installed_at":"2026-12-14T18:10:21Z","files":["/home/u/.claude.json"],"drift":[],"found":true,"outdated":false}]},' "$1"
-  printf '"gateway":{"session":{"subject":"01a1","email":"a@example.com","workspace_name":"Founders \\"core\\" {team}","signed_in":true},"env":"%s","provider":"hep","key":"unavailable","installs":[%s],"models":0,"opencode_key_stale":false},' "$1" "$2"
-  printf '"suite":{"env":"%s","server":"suite","endpoint":"https://mcp.os.hep.dev/","installs":[]}}\n' "$1"
+  printf '"gateway":{"session":{"subject":"01a1","email":"a@example.com","workspace_name":"Founders \\"core\\" {team}","signed_in":true},"env":"%s","provider":"hep","key":"unavailable","installs":[%s],"models":0,"opencode_key_stale":false}}\n' "$1" "$2"
 }
 claude_code_install='{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","harness_version":"2.1.309","files":["/home/u/.claude/settings.json"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"session","signed_in":true,"models":{"count":12,"ok":true,"live":true}}}'
 omp_install='{"harness":"omp","name":"omp","profile":"default","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'

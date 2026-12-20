@@ -2,14 +2,10 @@
 
 The plugin never writes a harness's configuration: `hep` does every write and the plugin only runs
 it ([hep-cli ADR 0006](https://github.com/hepdevorg/hep-cli/blob/main/docs/adr/0006-hep-cli-owns-harness-configuration.md)).
-This page lists every `hep` command, flag, exit code and JSON field the plugin uses, and whether
-hep-cli's `main` has it today or a ticket adds it:
-
-- **exists**: on hep-cli `main` (checked at `7d33182`; the omp and Pi rows at `ad0b13d`, the OpenCode
-  rows at `51d31df`, the Codex rows at `6581aed`).
-- **#358**: added by [planning#358](https://github.com/hepdevorg/planning/issues/358), complete Claude
-  Code setup with `hep install --harness claude-code`.
-- **#360**: added by [planning#360](https://github.com/hepdevorg/planning/issues/360), the update check.
+This page lists every `hep` command, flag, exit code and JSON field the plugin uses. Each row's status
+is **exists**: on hep-cli `main` (checked at `7d33182`; the omp and Pi rows at `ad0b13d`, the OpenCode
+rows at `51d31df`; the Codex, `hep workspaces`, `--check`, `--models-only` and Claude Code entry rows
+at `6581aed`).
 
 `<env>` is the Plugin environment (`prod` for `hep`, `qa` for `hep-qa`; the plugin's `env` file, and
 written into its skills), and `<other>` the other one. `<harness>` is the plugin's harness ID,
@@ -31,11 +27,13 @@ and stays silent; the skills explain the failure to the user.
 |---|---|---|
 | `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
-| `hep version --json --check` | hook (Update notice), `doctor` | `hep version --json` exists; `--check` is #360. Until then it exits 2 |
+| `hep version --json --check` | hook (Update notice), `doctor` | exists |
 | `hep login --env <env>` | `setup`, `brain-init` | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
+| `hep workspaces list --json --env <env>` | `setup`, `doctor` | exists. `workspaces[]`: `id`, `name`, `role`, `personal`, `products` (hep's product IDs: `gateway`, `hepm`, `registry`, `brain`, `approvals`, `publish`, `todo`, `flows`, `chat`), `current` (the workspace hep's sign-in uses) |
+| `hep workspaces use <name-or-id> --env <env>` | `setup` | exists. Selects the workspace for every terminal of the environment |
 | `hep install gateway --harness <harness> --env <env> --yes` | `setup`; printed by `doctor` (Claude Code) | exists. For omp, with `--yes` and no `--omp-profile`, hep installs into the profile omp runs: `OMP_PROFILE` when set (even empty), else `PI_PROFILE`, trimmed, else the default profile. For Pi, into `$PI_CODING_AGENT_DIR` or `~/.pi/agent`. For OpenCode (2.1.0 or later, login mode), hep's Gateway plugin into `${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/opencode}/plugins/hepos-gateway-<provider>/`, signed in with `/connect`. For Codex (0.164 or later), the provider `[model_providers.<provider>]` in `$CODEX_HOME/config.toml` with `model_catalog_url` `<gateway>/v1/codex/models`, selected in `$CODEX_HOME/<provider>.config.toml`, which `codex --profile <provider>` runs; Codex 0.166 and later sign in themselves (`gateway_oauth`, in the browser), 0.164 and 0.165 through `hep gateway token` on hep's sign-in |
 | `hep install gateway --harness codex --env <env> --make-default --yes` | `setup` (Codex), when the user makes hepos Codex's default provider | exists. Writes the selection (`model_provider`) into `config.toml` itself instead of the profile |
-| `hep install gateway --harness claude-code --env <env> --models-only` | hook (every 6 h), `reload-models`; printed by `doctor` | #358. Until then it exits 2 |
+| `hep install gateway --harness claude-code --env <env> --models-only` | hook (every 6 h), `reload-models`; printed by `doctor` | exists |
 | `hep install registry --harness claude-code --env <env> --skill <name>,… --agent <name>,… --yes` | `setup` | exists |
 | `hep install registry --harness omp --env <env> --agent <name>,… --yes` | `setup` (omp) | exists. Skills do not go into omp (hep's skills tool has no omp), only agents |
 | `hep install registry --harness pi --env <env> --skill <name>,… --yes` | `setup` (Pi) | exists. Agents do not go into Pi (agnthub has no Pi), only skills |
@@ -67,18 +65,18 @@ From hep-cli `docs/commands.md`, "Exit codes" (exists):
 | Code | The plugin reads it as |
 |---|---|
 | 0 | done |
-| 2 | usage, including a flag this hep does not have yet (`--check`, `--models-only`) |
-| 3 | `--models-only`: no Claude Code Gateway install for the environment (#358) |
-| 4 | conflict: a value hep manages was changed by hand (`setup` asks before `--force`); `brain init` when `.brain.yaml` exists |
+| 2 | usage, including a hep older than a flag the plugin passes (`--check`, `--models-only`) |
+| 3 | `--models-only`: no Claude Code Gateway install for the environment |
+| 4 | conflict: a value hep manages was changed by hand (`setup` and `reload-models` ask before `--force`); `brain init` when `.brain.yaml` exists |
 | 5 | not signed in or refused: run `hep login --env <env>` |
 
-`hep install gateway --harness claude-code --env <env> --models-only` (#358) prints one line on stdout
+`hep install gateway --harness claude-code --env <env> --models-only` prints one line on stdout
 and exits 0 whether or not the models changed. When the Gateway does not answer within 3 s it changes
 nothing, prints one line on stderr and still exits 0.
 
 ## `hep status --json --env <env>`
 
-One compact JSON object keyed by product (`gateway`, `hepm`, `registry`, `suite`). The keys come in no
+One compact JSON object keyed by product (`gateway`, `hepm`, `registry`). The keys come in no
 fixed order, so the hook reads the `gateway` member by matching braces, not by position.
 
 | Field | Used by | Meaning to the plugin | Status |
@@ -88,21 +86,21 @@ fixed order, so the hook reads the `gateway` member by matching braces, not by p
 | omp, Pi and OpenCode entry: `sign_in.signed_in`, `sign_in.how`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `doctor` (omp, Pi, OpenCode) | the Gateway extension's own sign-in (as it last reported it), what to run to sign in (`/login <provider> inside omp …`), and its `/v1/models` check | exists |
 | Codex entry: `sign_in.by`, `sign_in.how`, `sign_in.signed_in`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `setup`, `doctor` (Codex) | `by` is `codex` for Codex 0.166 and later, which keep their own sign-in: then `how` is "Codex signs in itself in the browser when it starts" and hep reports neither `signed_in: true` nor a model check. `by` is `hep` for Codex 0.164 and 0.165: hep's sign-in and its `/v1/models` check, with `how` `hep login --env <env>` when signed out | exists |
 | `hepm.installs[]`: `harness`, `profile` | `doctor` (omp, Pi, OpenCode, Codex) | an omp entry for the running profile, or a Pi, OpenCode or Codex entry, is a stdio hepm hep added | exists |
-| `gateway.session.signed_in`, `gateway.session.error` | `setup`, `doctor` | hep's sign-in | exists |
+| `gateway.session.signed_in`, `gateway.session.error` | hook (Claude Code: sign-in ended), `setup`, `doctor` | hep's sign-in, which Claude Code's `apiKeyHelper` (`hep gateway token`) and every `hep` command use | exists |
 | `gateway.session.models.ok`, `.error` | `doctor` | the Gateway answers `/v1/models` | exists |
 | `gateway.installs[].sign_in.models.ok` | `doctor` | the same, for the Claude Code entry | exists |
 | `registry.packages[]`: `kind`, `name`, `harness`, `pending` | `doctor` | Registry skills and agents installed for Claude Code | exists |
-| Claude Code entry: `scope` (`user` or `project`) | `doctor` | where the settings were written | #358 |
-| Claude Code entry: `api_key_helper` | `doctor` | absolute path of the executable in `apiKeyHelper`, as Claude Code's settings have it now; `""` when missing. The doctor checks it exists and has no `/Cellar/` | #358 |
-| Claude Code entry: `mapped_models[]`: `alias` (`opus`, `sonnet`, `haiku`, `default`), `variable` (`ANTHROPIC_DEFAULT_OPUS_MODEL` …, `ANTHROPIC_DEFAULT_MODEL`), `model`, `served` | `doctor` | each Mapped model and whether the Gateway still serves it; `served` is absent when `/v1/models` could not be read | #358 |
-| Claude Code entry: `plugin`: `id` (`hep@hepos` or `hep-qa@hepos`), `marketplace`, `registered`, `enabled` | `doctor` | whether Setup registered the `hepos` marketplace and enabled this environment's plugin; absent for `--scope project` installs | #358 |
+| Claude Code entry: `scope` (`user` or `project`) | `doctor` | where the settings were written | exists |
+| Claude Code entry: `api_key_helper` | `doctor` | absolute path of the executable in `apiKeyHelper`, as Claude Code's settings have it now; `""` when missing. The doctor checks it exists and has no `/Cellar/` | exists |
+| Claude Code entry: `mapped_models[]`: `alias` (`opus`, `sonnet`, `haiku`, `default`), `variable` (`ANTHROPIC_DEFAULT_OPUS_MODEL` …, `ANTHROPIC_DEFAULT_MODEL`), `model`, `served` | `doctor` | each Mapped model and whether the Gateway still serves it; `served` is absent when `/v1/models` could not be read | exists |
+| Claude Code entry: `plugin`: `id` (`hep@hepos` or `hep-qa@hepos`), `marketplace`, `registered`, `enabled` | `doctor` | whether Setup registered the `hepos` marketplace and enabled this environment's plugin; absent for `--scope project` installs | exists |
 
 The hook matches only the harness's entry inside the `gateway` member: a hepm or Registry entry for
 the harness does not count as Setup.
 
-## `hep version --json --check` (#360)
+## `hep version --json --check`
 
-The existing `hep version --json` object (`version`, `commit`, `go`, `platform`) gains:
+It adds to the `hep version --json` object (`version`, `commit`, `go`, `platform`):
 
 | Field | Used by | Meaning |
 |---|---|---|

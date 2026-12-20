@@ -1,10 +1,10 @@
 ---
 name: doctor
 {{#if claude-code}}
-description: Checks the hepos setup of Claude Code - hep, the apiKeyHelper path, the sign-in, the Gateway's model list, the mapped models, hepm, Registry skills, the Plugin environment and the plugin and hep versions - and prints the exact command that fixes each failure. Use when hepos models, tools or skills do not work, or the user asks to check or diagnose hepos.
-allowed-tools: Bash(hep status *) Bash(hep version *) Bash(~/.local/bin/hep status *) Bash(~/.local/bin/hep version *) Bash(claude mcp list) Bash(git ls-remote *)
+description: Checks the hepos setup of Claude Code - hep, the apiKeyHelper path, the sign-in, the workspace's products, the Gateway's model list, the mapped models, hepm, Registry skills, the Plugin environment and the plugin and hep versions - and prints the exact command that fixes each failure. Use when hepos models, tools or skills do not work, or the user asks to check or diagnose hepos.
+allowed-tools: Bash(hep status *) Bash(hep version *) Bash(hep workspaces list *) Bash(~/.local/bin/hep status *) Bash(~/.local/bin/hep version *) Bash(~/.local/bin/hep workspaces list *) Bash(claude mcp list) Bash(git ls-remote *)
 {{else}}
-description: Checks the hepos setup of {{harness_name}} - hep, the Gateway install and its sign-in, the Gateway's model list, hepm, Registry {{registry_kinds}} and the plugin and hep versions - and prints the exact command that fixes each failure. Use when hepos models, tools or skills do not work, or the user asks to check or diagnose hepos.
+description: Checks the hepos setup of {{harness_name}} - hep, its sign-in and the workspace's products, the Gateway install and its sign-in, the Gateway's model list, hepm, Registry {{registry_kinds}} and the plugin and hep versions - and prints the exact command that fixes each failure. Use when hepos models, tools or skills do not work, or the user asks to check or diagnose hepos.
 {{/if}}
 ---
 
@@ -25,6 +25,8 @@ Run these, independently:
 - `hep status --json --env {{env}}`.
 {{/if}}
 - `hep version --json --check` (it has no `--env`).
+- `hep workspaces list --json --env {{env}}`. Below, "the workspace" is its item of `workspaces` with
+  `"current": true`.
 {{#if claude-code}}
 - `claude mcp list`.
 {{/if}}
@@ -39,9 +41,7 @@ Run these, independently:
 {{/if}}
 {{#if claude-code}}
 - The apiKeyHelper path: `api_key_helper` on the `"harness": "claude-code"` entry of
-  `gateway.installs` in `{{env}}`'s status. A hep from before hepdevorg/planning#358 has no such field:
-  then read the first word of `apiKeyHelper` in `~/.claude/settings.json`
-  (`$CLAUDE_CONFIG_DIR/settings.json` when that is set).
+  `gateway.installs` in `{{env}}`'s status.
 {{/if}}
 {{#if pi}}
 - Below, "the Pi entry" of a list is the item with `"harness": "pi"`.
@@ -73,19 +73,22 @@ the placeholders filled in.
 | apiKeyHelper not in a Homebrew Cellar | That path has no `/Cellar/` (a `brew upgrade` deletes it, hepdevorg/hep-cli#24) | Warning: re-run `hep install gateway --harness claude-code --env {{env}} --yes` after every `brew upgrade hepdevorg/hep/hep`, or install hep with the `{{skill:setup}}` skill (which uses `~/.local/bin`) and re-run that command |
 | Gateway set up | `gateway.installs` in `{{env}}`'s status has an entry with `"harness": "claude-code"` | Run the `{{skill:setup}}` skill |
 | Sign-in valid | `gateway.session.signed_in` is `true` and `gateway.session.error` is absent | `hep login --env {{env}}` |
+| Workspace has the products | The workspace's `products` has `gateway` and `hepm` (report whether it also has `registry` and `brain`) | A workspace owner or admin turns the missing product on at `{{accounts_console}}/workspaces/<id>/products`, or `hep workspaces use <name> --env {{env}}` for a workspace that has it. No current workspace: `hep workspaces use <name> --env {{env}}` |
 | Gateway answers `/v1/models` | `gateway.session.models.ok` is `true` (or the Claude Code entry's `sign_in.models.ok`) | Sign-in failures: `hep login --env {{env}}`; otherwise show `models.error` and `hep status --env {{env}}` |
-| Mapped models still served | Every `mapped_models` item (`alias`, `variable`, `model`) of the Claude Code entry has `served: true` | `hep install gateway --harness claude-code --env {{env}} --models-only`, then restart Claude Code. An item without `served` means hep could not read `/v1/models`: report it as not checked. When the entry has no `mapped_models`, this hep cannot report them yet (hepdevorg/planning#358): report the check as not run and give hep's upgrade command |
+| Mapped models still served | Every `mapped_models` item (`alias`, `variable`, `model`) of the Claude Code entry has `served: true` | `hep install gateway --harness claude-code --env {{env}} --models-only`, then restart Claude Code. An item without `served` means hep could not read `/v1/models`: report it as not checked. No `mapped_models` means the workspace has no Claude model, so Claude Code's Opus, Sonnet and Haiku rows fail: a workspace owner or admin enables one in the Gateway console, then run the `--models-only` command |
 | hepm connected | `claude mcp list` shows `{{hepm}}` as connected | Needs authentication: run `/mcp`, select `{{hepm}}`, choose Authenticate. Failed to connect: show the error. Missing: enable the plugin's MCP server in `/plugin`. If `claude mcp list` is unavailable, tell the user to open `/mcp` and check `{{hepm}}` there |
 | Registry skills installed | `registry.packages` in `{{env}}`'s status has a `"kind": "skill"` or `"agent"` entry with `"harness": "claude-code"` and no `pending` | `hep install registry --harness claude-code --env {{env}}` in a terminal, to pick them |
 | Plugin environment matches | `gateway.installs` in `{{other_env}}`'s status has no `"harness": "claude-code"` entry (its `plugin.enabled`, where present, says whether `{{other_plugin}}@hepos` is also enabled) | Both `{{plugin}}@hepos` and `{{other_plugin}}@hepos` are set up, and the last `hep install` decides which environment Claude Code uses. Keep one: `claude plugin disable {{other_plugin}}@hepos` and `hep uninstall gateway --harness claude-code --env {{other_env}}`, then `hep install gateway --harness claude-code --env {{env}} --yes` and restart Claude Code |
 {{#if versioned}}
 | Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | {{plugin_update}} |
 {{/if}}
-| hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When the command exits 2 or prints no `update_available`, this hep has no release check (hepdevorg/planning#360): report the check as not run |
+| hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When `hep version --check` exits 2, this hep predates the release check: upgrade it with `brew upgrade hepdevorg/hep/hep` (Homebrew) or the `{{skill:setup}}` skill's installer |
 {{else}}
 | Check | Passes when | Fix |
 |---|---|---|
 | hep on PATH | `command -v hep` finds it | Add `~/.local/bin` to `PATH` in the shell profile |
+| hep signed in (Registry, Brain and the other `hep` commands use it) | `gateway.session.signed_in` is `true` | `hep login --env {{env}}` |
+| Workspace has the products | The workspace's `products` has `gateway` and `hepm` (report whether it also has `registry` and `brain`) | A workspace owner or admin turns the missing product on at `{{accounts_console}}/workspaces/<id>/products`, or `hep workspaces use <name> --env {{env}}` for a workspace that has it, then sign in to the Gateway in {{harness_name}} again |
 | Gateway set up | `gateway.installs` has {{entry}} | Run the `{{skill:setup}}` skill |
 {{#if codex}}
 | Gateway signed in | {{Entry}}'s `sign_in.signed_in` is `true`. When its `sign_in.by` is `codex` (Codex 0.166 and later), Codex keeps the sign-in itself and hep cannot see it: report the check as not run, and tell the user that Codex opens the browser sign-in when it starts with the Gateway provider (`codex --profile {{provider}}`, unless hepos is the default) | `hep login --env {{env}}` |
@@ -115,7 +118,7 @@ the placeholders filled in.
 {{#if versioned}}
 | Plugin at its latest version | No `{{plugin}}--vX.Y.Z` tag is newer than {{version}} | {{plugin_update}} |
 {{/if}}
-| hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When the command exits 2 or prints no `update_available`, this hep has no release check (hepdevorg/planning#360): report the check as not run |
+| hep at its latest version | `update_available` is `false` | The `upgrade_command` it printed. When `hep version --check` exits 2, this hep predates the release check: upgrade it with `brew upgrade hepdevorg/hep/hep` (Homebrew) or the `{{skill:setup}}` skill's installer |
 {{/if}}
 
 Close with how many checks passed, failed and were not run.
