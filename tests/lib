@@ -56,13 +56,13 @@ wait_for_calls() { # wait_for_calls <count> <pattern>: up to 3 s for the fake he
 status_json() {
   printf '{"registry":{"env":"%s","api":"https://api.registry.hep.dev","key":"unavailable","packages":[],"config":[],"drift":[]},' "$1"
   printf '"hepm":{"env":"%s","server":"hepm","endpoint":"https://gw.mcp.hep.dev/","key":"unavailable","installs":[{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","installed_at":"2026-12-14T18:10:21Z","files":["/home/u/.claude.json"],"drift":[],"found":true,"outdated":false}]},' "$1"
-  printf '"gateway":{"session":{"subject":"01a1","email":"a@example.com","workspace_name":"Founders \\"core\\" {team}","signed_in":true},"env":"%s","provider":"hep","key":"unavailable","installs":[%s],"models":0,"opencode_key_stale":false},' "$1" "$2"
-  printf '"suite":{"env":"%s","server":"suite","endpoint":"https://mcp.os.hep.dev/","installs":[]}}\n' "$1"
+  printf '"gateway":{"session":{"subject":"01a1","email":"a@example.com","workspace_name":"Founders \\"core\\" {team}","signed_in":true},"env":"%s","provider":"hep","key":"unavailable","installs":[%s],"models":0,"opencode_key_stale":false}}\n' "$1" "$2"
 }
 claude_code_install='{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","harness_version":"2.1.309","files":["/home/u/.claude/settings.json"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"session","signed_in":true,"models":{"count":12,"ok":true,"live":true}}}'
 omp_install='{"harness":"omp","name":"omp","profile":"default","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 pi_install='{"harness":"pi","name":"Pi","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 omp_work_install='{"harness":"omp","name":"omp (work)","profile":"work","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
+codex_install='{"harness":"codex","name":"Codex","auth":"login","hep_version":"v0.1.4","harness_version":"0.166.0","files":["/home/u/.codex/config.toml","/home/u/.codex/hep.config.toml"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"codex","how":"Codex signs in itself in the browser when it starts","signed_in":false}}'
 
 
 # generated_tree: $work/tree, the repository's marketplace, src and scripts,
@@ -110,8 +110,10 @@ EOF
 }
 set_up() { status_json "$1" "$claude_code_install" > "$case_dir/fake/status-$1.json"; }
 not_set_up() { status_json "$1" "$omp_install" > "$case_dir/fake/status-$1.json"; }
-set_manifest() { # set_manifest <field> <value>: in plugin.json, or in package.json outside Claude Code
+set_manifest() { # set_manifest <field> <value>: in Claude Code's, Codex's or the root plugin.json (Kiro, Antigravity), else in package.json
   manifest=$case_dir/plugin/.claude-plugin/plugin.json
+  [ -f "$manifest" ] || manifest=$case_dir/plugin/.codex-plugin/plugin.json
+  [ -f "$manifest" ] || manifest=$case_dir/plugin/plugin.json
   [ -f "$manifest" ] || manifest=$case_dir/plugin/package.json
   sed "s#^\\(  \"$1\": \"\\)[^\"]*\"#\\1$2\"#" "$manifest" > "$case_dir/manifest" && mv "$case_dir/manifest" "$manifest"
 }
@@ -122,6 +124,19 @@ run_hook() { # runs the hook; sets status, elapsed_ms and context (the additiona
     sh "$case_dir/plugin/scripts/session-start" < /dev/null > "$case_dir/out" 2> "$case_dir/err"
   status=$?
   elapsed_ms=$(($(now_ms) - started))
+  read_context
+}
+run_codex_hook() { # runs the hook as Codex's hooks.json does, in the project, with Codex's plugin variables; sets status and context
+  # shellcheck disable=SC2016 # the single-quoted script is for sh -c, which expands it
+  env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+    PLUGIN_ROOT="$case_dir/plugin" PLUGIN_DATA="$case_dir/data" \
+    CLAUDE_PLUGIN_ROOT="$case_dir/plugin" CLAUDE_PLUGIN_DATA="$case_dir/data" \
+    sh -c 'cd "$1" && exec sh "$PLUGIN_ROOT/scripts/session-start" codex' sh "$case_dir/project" \
+    < /dev/null > "$case_dir/out" 2> "$case_dir/err"
+  status=$?
+  read_context
+}
+read_context() { # context: the additionalContext of the SessionStart JSON object in $case_dir/out, or INVALID
   context=$("$python" - "$case_dir/out" <<'EOF'
 import json, sys
 text = open(sys.argv[1]).read()
@@ -136,6 +151,49 @@ except Exception:
     print("#   not a SessionStart JSON object: " + text, file=sys.stderr)
 EOF
 )
+}
+# run_plugin_hook <kiro|antigravity> [<stdin>]: runs the hook as Kiro's or Antigravity's hooks.json
+# does, from the plugin root with the session's JSON object on stdin (by default a SessionStart
+# object whose cwd is the case's project) and XDG_STATE_HOME=$case_dir/state; sets status and
+# context (the text the hook injects, or INVALID when its output is not the harness's object).
+run_plugin_hook() {
+  if [ "$#" -ge 2 ]; then
+    printf '%s\n' "$2" > "$case_dir/in"
+  else
+    printf '{"hook_event_name":"SessionStart","session_id":"s-1","cwd":"%s"}\n' "$case_dir/project" > "$case_dir/in"
+  fi
+  # shellcheck disable=SC2016 # the single-quoted script is for sh -c, which expands it
+  env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" XDG_STATE_HOME="$case_dir/state" \
+    PLUGIN_ROOT="$case_dir/plugin" PLUGIN_DATA="$case_dir/data" \
+    sh -c 'cd "$1" && exec sh ./scripts/session-start "$2"' sh "$case_dir/plugin" "$1" \
+    < "$case_dir/in" > "$case_dir/out" 2> "$case_dir/err"
+  status=$?
+  context=$("$python" - "$1" "$case_dir/out" <<'EOF'
+import json, sys
+harness, path = sys.argv[1:]
+text = open(path).read()
+try:
+    if harness == "kiro":
+        # Agent Plugins: nothing for no opinion, else an object with only additional_context.
+        if text.strip():
+            out = json.loads(text)
+            assert list(out) == ["additional_context"] and out["additional_context"]
+            print(out["additional_context"])
+    else:
+        # Antigravity: always an object; injectSteps with one systemMessage step when it has something to say.
+        out = json.loads(text)
+        if out != {}:
+            assert list(out) == ["injectSteps"] and len(out["injectSteps"]) == 1
+            print(out["injectSteps"][0]["systemMessage"]["systemMessage"])
+except Exception:
+    print("INVALID")
+    print("#   not the SessionStart object " + harness + " takes: " + text, file=sys.stderr)
+EOF
+)
+}
+signed_in() { status_json "$1" '' > "$case_dir/fake/status-$1.json"; } # signed_in <env>: hep signed in, no Gateway install
+signed_out() { # signed_out <env> [<gateway installs>]: hep's session signed out
+  status_json "$1" "${2:-}" | sed 's/"signed_in":true/"signed_in":false/' > "$case_dir/fake/status-$1.json"
 }
 run_omp_hook() { # run_omp_hook [<env assignment>...]: runs the hook as omp's extension does; sets status and context (its stdout)
   run_harness_hook omp "$@"

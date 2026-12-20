@@ -49,7 +49,9 @@ opencode "$case_dir/project" '' none
 check 'OpenCode plugin: its id is hepos.plugin.hep' eq "$(field 'id')" 'hepos.plugin.hep'
 check 'OpenCode plugin: adds the plugin'"'"'s skills under their folder names' \
   eq "$(field 'sorted((s["id"], s["name"]) for s in skills)')" \
-  "[('hep-brain', 'hep-brain'), ('hep-brain-init', 'hep-brain-init'), ('hep-doctor', 'hep-doctor'), ('hep-setup', 'hep-setup')]"
+  "$(for skill in brain-init doctor setup $(sed -n 's/^skill //p' "$repo_root/src/skills.lock"); do
+      echo "hep-${skill#hepos-}"
+    done | LC_ALL=C sort | awk -v q="'" '{ printf "%s(%s%s%s, %s%s%s)", (NR > 1 ? ", " : "["), q, $0, q, q, $0, q } END { print "]" }')"
 check 'OpenCode plugin: a skill has its SKILL.md path, its description and the Markdown after the frontmatter' \
   eq "$(field '[(s["path"], s["description"][:31], s["content"] == open(s["path"]).read().split("---\n", 2)[2]) for s in skills if s["id"] == "hep-setup"]')" \
   "[('$case_dir/plugin/skills/hep-setup/SKILL.md', 'Sets OpenCode up for hepos with', True)]"
@@ -89,7 +91,7 @@ status_json qa "$opencode_install" > "$case_dir/fake/status-qa.json"
 opencode "$case_dir/project" '' none
 check 'OpenCode plugin (hep-qa): its id is hepos.plugin.hep-qa' eq "$(field 'id')" 'hepos.plugin.hep-qa'
 check 'OpenCode plugin (hep-qa): registers hepm-qa at the QA URL' \
-  eq "$(field 'servers')" "{'hepm-qa': {'type': 'remote', 'url': 'https://gw.mcp.qa.hepinfra.dev/'}}"
+  eq "$(field 'servers')" "{'hepm-qa': {'type': 'remote', 'url': 'https://gw.mcp.qa.hep.dev/'}}"
 check 'OpenCode plugin (hep-qa): set up, nothing to say' eq "$(field 'calls')" '[[], []]'
 check 'OpenCode plugin (hep-qa): keeps its data in $XDG_STATE_HOME/hep-plugin/opencode-hep-qa' \
   [ -s "$case_dir/state/hep-plugin/opencode-hep-qa/status-qa.json" ]

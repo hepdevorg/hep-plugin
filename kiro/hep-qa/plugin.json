@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "hep-qa",
+  "version": "0.1.0",
+  "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
+  "author": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "displayName": "hepos QA",
+  "homepage": "https://github.com/hepdevorg/hep-plugin#readme",
+  "keywords": [
+    "hepos",
+    "hep",
+    "hepm",
+    "hepos brain",
+    "hepos gateway",
+    "hepos registry"
+  ],
+  "license": "MIT",
+  "repository": "https://github.com/hepdevorg/hep-plugin"
+}

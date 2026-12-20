@@ -67,7 +67,7 @@ export default {
     const found = skills();
     await ctx.skill.transform((editor) => found.forEach((skill) => editor.add(skill)));
     // OpenCode signs in to a remote server itself (/mcps, `opencode mcp auth hepm-qa`).
-    await ctx.mcp.transform((editor) => editor.set("hepm-qa", { type: "remote", url: "https://gw.mcp.qa.hepinfra.dev/" }));
+    await ctx.mcp.transform((editor) => editor.set("hepm-qa", { type: "remote", url: "https://gw.mcp.qa.hep.dev/" }));
 
     // A session's lines are worked out once, at its first model call, and go into every model call
     // of the session: OpenCode rebuilds the system instructions for each call. Subagent sessions get

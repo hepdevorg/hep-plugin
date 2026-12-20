@@ -1,0 +1,32 @@
+{
+  "name": "hepos",
+  "plugins": [
+    {
+      "name": "hep",
+      "source": {
+        "source": "local",
+        "path": "./codex/hep"
+      },
+      "category": "Developer Tools",
+      "policy": {
+        "authentication": "ON_USE",
+        "installation": "AVAILABLE"
+      }
+    },
+    {
+      "name": "hep-qa",
+      "source": {
+        "source": "local",
+        "path": "./codex/hep-qa"
+      },
+      "category": "Developer Tools",
+      "policy": {
+        "authentication": "ON_USE",
+        "installation": "AVAILABLE"
+      }
+    }
+  ],
+  "interface": {
+    "displayName": "hepos"
+  }
+}

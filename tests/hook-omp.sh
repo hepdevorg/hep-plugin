@@ -14,6 +14,11 @@ check 'omp, hep missing: exits 0' eq "$status" 0
 check 'omp, hep missing: one plain line offering /skill:hep-setup' \
   eq "$context" 'hepos is not set up in omp: the hep command is not installed. The /skill:hep-setup skill installs hep and sets up the prod environment; offer it to the user.'
 
+new_case omp-signed-out omp/hep
+status_json prod "$omp_install" | sed 's/"signed_in":true},"env"/"signed_in":false},"env"/' > "$case_dir/fake/status-prod.json"
+run_omp_hook
+check 'hep signed out in omp, whose Gateway extension signs in itself: nothing about it' lacks "$context" 'no longer signed in'
+
 new_case omp-claude-only omp/hep
 omp_status prod "$claude_code_install"
 run_omp_hook
