@@ -124,6 +124,11 @@ check 'codex/hep-qa: setup names the QA provider'"'"'s profile' \
   contains "$(cat "$tree/codex/hep-qa/skills/setup/SKILL.md")" 'codex --profile hep-qa-infra'
 check 'codex/hep: a Brain decline goes to the data directory Codex gives the hook' \
   contains "$(cat "$tree/codex/hep/skills/brain-init/SKILL.md")" 'data="${CODEX_HOME:-$HOME/.codex}/plugins/data/hep-hepos"'
+check 'brain-init offers task recall only where a hook runs it' \
+  sh -c 'grep -q hep.brainRecall "$1/plugins/hep/skills/brain-init/SKILL.md" &&
+    grep -q hep.brainRecall "$1/omp/hep/skills/hep-brain-init/SKILL.md" &&
+    ! grep -q hep.brainRecall "$1/codex/hep/skills/brain-init/SKILL.md" "$1/kiro/hep/skills/hep-brain-init/SKILL.md" "$1/antigravity/hep/skills/hep-brain-init/SKILL.md" &&
+    [ ! -e "$1/codex/hep/scripts/task-recall.mjs" ] && [ ! -e "$1/kiro/hep/scripts/task-recall.mjs" ] && [ ! -e "$1/antigravity/hep/scripts/task-recall.mjs" ]' sh "$tree"
 check 'codex/hep: the manifest has the release version and points at the skills, hepm and the hook' \
   eq "$(json_field "$tree/codex/hep/.codex-plugin/plugin.json" '(j["name"], j["version"], j["skills"], j["mcpServers"], j["hooks"])')" \
   "('hep', '$(json_field "$tree/src/plugin.json" 'j["version"]')', './skills/', './.mcp.json', './hooks/hooks.json')"

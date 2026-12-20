@@ -1,6 +1,10 @@
 ---
 name: brain-init
+{{#if claude-code,omp,pi,opencode}}
 description: Set up hepos Brain for this Git repository, choose shared and personal scopes, enable or disable automatic task recall, or respond to the session-start Brain offer.
+{{else}}
+description: Set up hepos Brain for this Git repository, choose shared and personal scopes, or respond to the session-start Brain offer.
+{{/if}}
 {{#if claude-code}}
 allowed-tools: Bash(hep brain *) Bash(~/.local/bin/hep brain *) Bash("${CLAUDE_PLUGIN_ROOT}/scripts/brain-decline" *)
 {{/if}}
@@ -13,9 +17,15 @@ This plugin is built for hep's `{{env}}` environment: pass `--env {{env}}` to ev
 ## 1. Check the repository
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
+{{#if claude-code,omp,pi,opencode}}
 For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
 If the top level already has `.brain.yaml`, go to step 5 for a task recall request. Otherwise
 offer `hep brain sync --env {{env}}` to refresh its instructions and stop.
+{{else}}
+If the top level already has `.brain.yaml`, offer `hep brain sync --env {{env}}` to refresh its
+instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi and OpenCode; here the
+hepos Brain skill recalls guidance on request.
+{{/if}}
 
 ## 2. Ask
 
@@ -78,6 +88,7 @@ stop affected work on a suspension. Use the built-in Brain skill to check or cha
 Remind the user to commit `.brain.yaml`, the `.gitignore` change and shared outputs (`AGENTS.md`,
 `LEARNINGS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or `CLAUDE.local.md`.
 
+{{#if claude-code,omp,pi,opencode}}
 ## 5. Optional task recall
 
 Offer this once after successful setup. Explain that the plugin requests project guidance on
@@ -89,3 +100,4 @@ Confirm the workspace and `project` slug in `.brain.yaml`. Run
 `hep brain scope show /company --env {{env}} --json`. Use the returned `id` and confirmed
 slug in `git config --local hep.brainRecall '{{env}}:<slug>:<company-id>'`. Stop if either
 is missing. Check the value with `git config --local --get hep.brainRecall`.
+{{/if}}

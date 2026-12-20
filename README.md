@@ -331,7 +331,8 @@ Your harness may retain excerpts in session history. The hook never sends prompt
 keywords to Brain, stores a copy of the response on disk, or records a vote. It needs Git,
 `hep` and Node.js on `PATH` for Claude Code. `jq` is only used in the setup example.
 
-Claude Code uses `UserPromptSubmit`. In omp and Pi, references live in model context
+Task recall runs in Claude Code, omp, Pi and OpenCode; Codex, Kiro and Antigravity recall
+guidance only when the agent asks Brain. Claude Code uses `UserPromptSubmit`. In omp and Pi, references live in model context
 for the current task. In OpenCode, the prompt hook starts the lookup and the context
 hook adds the result only to the corresponding user message. Subagents identified by
 the host are skipped. A separately launched Pi process may look like a top-level

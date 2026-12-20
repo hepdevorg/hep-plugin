@@ -1,6 +1,6 @@
 ---
 name: brain-init
-description: Offers hepos Brain for the current git repository - asks whether to initialize it and which Brain scopes to use, then runs hep brain init and hep brain sync, or remembers that the user declined. Use when the session-start note offers Brain for this repository or the user asks to set up hep brain here.
+description: Set up hepos Brain for this Git repository, choose shared and personal scopes, or respond to the session-start Brain offer.
 ---
 
 # Initialize hepos Brain in this repository
@@ -10,8 +10,9 @@ This plugin is built for hep's `qa` environment: pass `--env qa` to every `hep` 
 ## 1. Check the repository
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
-If the top level already has `.brain.yaml`, Brain is set up: offer `hep brain sync --env qa` to
-refresh its instructions and stop.
+If the top level already has `.brain.yaml`, offer `hep brain sync --env qa` to refresh its
+instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi and OpenCode; here the
+hepos Brain skill recalls guidance on request.
 
 ## 2. Ask
 
@@ -65,6 +66,8 @@ Then render the instructions:
 hep brain sync --env qa
 ```
 
-Show the user which files changed, and remind them to commit `.brain.yaml`, the `.gitignore` change and
-the shared outputs (`AGENTS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or
-`CLAUDE.local.md`.
+Review the managed diff with the user. Treat entries under evaluation as claims to verify, not rules;
+stop affected work on a suspension. Use the built-in Brain skill to check or challenge a claim.
+Remind the user to commit `.brain.yaml`, the `.gitignore` change and shared outputs (`AGENTS.md`,
+`LEARNINGS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or `CLAUDE.local.md`.
+
