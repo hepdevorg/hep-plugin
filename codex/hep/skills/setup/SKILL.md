@@ -1,0 +1,93 @@
+---
+name: setup
+description: Sets Codex up for hepos with the hep command - installs hep when it is missing, signs in, installs the hepos Gateway and the workspace's Registry skills and agents, offers hepos Brain for this repository, then asks for a restart. Use when hepos is not set up, or the user asks to set up or repair hepos in Codex.
+---
+
+# Set up hepos in Codex
+
+Setup is always done by `hep`: never edit Codex's `config.toml`, its profiles or its MCP servers or any other Codex
+configuration yourself, and never install `hep` with Homebrew. This plugin is built for hep's `prod`
+environment: pass `--env prod` to every `hep` command in this skill.
+
+## 1. Install hep when it is missing
+
+Run `command -v hep || ls -l ~/.local/bin/hep`. If neither finds `hep`, install the latest release with
+hep-cli's own installer, which verifies the binary against `SHA256SUMS` and puts it in `~/.local/bin`:
+
+```sh
+(dir=$(mktemp -d) && trap 'rm -rf "$dir"' EXIT &&
+  curl -q --proto '=https' --proto-redir '=https' -fsSL \
+    https://github.com/hepdevorg/hep-cli/releases/latest/download/install.sh -o "$dir/install.sh" &&
+  sh "$dir/install.sh")
+```
+
+If `~/.local/bin` is not on `PATH`, call hep as `~/.local/bin/hep` for the rest of this skill and tell
+the user to add `~/.local/bin` to `PATH` in their shell profile. Then run `hep version`.
+
+## 2. Sign in
+
+Run `hep status --json --env prod`. When `gateway.session.signed_in` is not `true`, sign in with the
+device grant: start `hep login --env prod` in the background (it waits for the user), read the address
+and code it prints, and show both to the user exactly as printed:
+
+> Open `<address>` in your browser, confirm the code `<code>` and choose your workspace.
+
+Wait for the command to finish. It prints `Signed in to …` on success. On any other result, show its
+output and stop.
+
+## 3. Install the hepos Gateway
+
+First ask the user whether hepos should become Codex's default model provider, or be used only when
+they start Codex with `codex --profile hep` (their current default stays as it is). For the
+default, add `--make-default` to this command:
+
+```sh
+hep install gateway --harness codex --env prod --yes
+```
+
+This adds the Gateway as Codex's model provider `hep` to `$CODEX_HOME/config.toml`
+(`~/.codex/config.toml` when `CODEX_HOME` is unset), and selects it there with `--make-default`, else in
+the profile `hep`. Codex reads the workspace's models live from the Gateway. Codex 0.166 and
+later sign in to the Gateway themselves, in the browser; Codex 0.164 and 0.165 use hep's sign-in from
+step 2. The output names which.
+
+Show the user what it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show
+the message and ask the user before re-running with `--force`. For any other non-zero exit, show the
+message and stop.
+
+## 4. Install Registry skills and agents
+
+The Registry installs only the skills and agents the user picks, and its picker needs a terminal.
+Ask the user which of the workspace's approved skills and agents they want, by name (they can see the
+catalogue by running `hep install registry --harness codex --env prod` in their own terminal,
+which also installs the ones they pick there). For the names they give you, run:
+
+```sh
+hep install registry --harness codex --env prod --skill <name>,… --agent <name>,… --yes
+```
+
+Leave out `--skill` or `--agent` when they named none of that kind. If they want none, skip this step.
+
+## 5. hepm
+
+This plugin ships hepm, the hepos MCP Gateway, as its own MCP server: Codex shows it as
+`hepm` (https://gw.mcp.hep.dev/). Do not run `hep install hepm`. Tell the user that after the restart they
+sign in to it once: run `codex mcp login hepm` in a terminal (`/mcp` in Codex shows whether it is signed in). Brain's tools come through hepm.
+
+## 6. hepos Brain for this repository
+
+If the working directory is in a git repository (`git rev-parse --show-toplevel`) whose top level has
+no `.brain.yaml`, follow the `$hep:brain-init` skill from its step 1. If the user declines there, that
+skill records it so the session start does not offer Brain again.
+
+## 7. Finish
+
+Run `rm -f "${CODEX_HOME:-$HOME/.codex}/plugins/data/hep-hepos"/status-*.json` so the next session start reads hep's status afresh instead of
+the cached one from before Setup.
+
+Tell the user to restart Codex (as `codex --profile hep` unless they made hepos the default): the
+Gateway provider takes effect from the next session. After the restart, they sign in to the Gateway as
+`sign_in.how` says on the `"harness": "codex"` entry of `gateway.installs` in
+`hep status --json --env prod`, and to hepm (step 5). When Codex says hooks need review, they open
+`/hooks` and trust this plugin's SessionStart hook, which Codex skips until then (and again after each
+plugin update).

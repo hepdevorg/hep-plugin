@@ -26,7 +26,7 @@ check 'generate: plugins/hep-qa keeps the reload-models skill' [ -f "$tree/plugi
 
 built_in=$(sed -n 's/^skill hepos-\(.*\)$/hepos-\1 \1/p; s/^skill \(.*\)$/\1/p' "$tree/src/skills.lock" | tr '\n' ' ')
 
-for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa opencode/hep opencode/hep-qa; do
+for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa opencode/hep opencode/hep-qa codex/hep codex/hep-qa; do
   dir=$tree/$plugin_dir
   case $plugin_dir in
     */hep) env=prod mcp=https://gw.mcp.hep.dev/ ;;
@@ -35,6 +35,10 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   check "$plugin_dir: env is $env" eq "$(cat "$dir/env")" "$env"
   case $plugin_dir in
     pi/* | opencode/*) check "$plugin_dir: no .mcp.json (the harness reads none; the extension or plugin registers hepm)" [ ! -e "$dir/.mcp.json" ] ;;
+    codex/hep) check "$plugin_dir: hepm is the only server, named hepm, at the $env URL" \
+      eq "$(json_field "$dir/.mcp.json" '[(k, v["type"], v["url"]) for k, v in j["mcpServers"].items()]')" "[('hepm', 'http', '$mcp')]" ;;
+    codex/hep-qa) check "$plugin_dir: hepm is the only server, named hepm-qa as hep names QA's, at the $env URL" \
+      eq "$(json_field "$dir/.mcp.json" '[(k, v["type"], v["url"]) for k, v in j["mcpServers"].items()]')" "[('hepm-qa', 'http', '$mcp')]" ;;
     *) check "$plugin_dir: hepm is the $env URL" eq "$(json_field "$dir/.mcp.json" 'j["mcpServers"]["hepm"]["url"]')" "$mcp" ;;
   esac
   check "$plugin_dir: the session start script is src/'s, executable" cmp "$tree/src/scripts/session-start" "$dir/scripts/session-start"
@@ -94,6 +98,30 @@ check 'omp catalog: each plugin from omp/, the released one with its version' \
 check 'omp catalog: named like the Claude Code one, so the install commands are the same' \
   eq "$(json_field "$tree/.omp-plugin/marketplace.json" 'j["name"]')" "$(json_field "$tree/.claude-plugin/marketplace.json" 'j["name"]')"
 
+# --- Codex ----------------------------------------------------------------------------
+
+check 'codex/hep: skills keep their names, as Codex prefixes them with the plugin (hep:setup), without reload-models' \
+  eq "$(skills_of codex/hep)" 'brain-init doctor hepos-brain setup '
+check 'codex/hep-qa: a skill names the other skills as Codex mentions them' \
+  contains "$(cat "$tree/codex/hep-qa/skills/setup/SKILL.md")" '`$hep-qa:brain-init` skill'
+check 'codex/hep-qa: the skills pass hep the qa environment and the codex harness, and install Registry skills and agents' \
+  contains "$(cat "$tree/codex/hep-qa/skills/setup/SKILL.md")" 'hep install registry --harness codex --env qa --skill <name>,… --agent <name>,… --yes'
+check 'codex/hep-qa: setup names the QA provider'"'"'s profile' \
+  contains "$(cat "$tree/codex/hep-qa/skills/setup/SKILL.md")" 'codex --profile hep-qa-infra'
+check 'codex/hep: a Brain decline goes to the data directory Codex gives the hook' \
+  contains "$(cat "$tree/codex/hep/skills/brain-init/SKILL.md")" 'data="${CODEX_HOME:-$HOME/.codex}/plugins/data/hep-hepos"'
+check 'codex/hep: the manifest has the release version and points at the skills, hepm and the hook' \
+  eq "$(json_field "$tree/codex/hep/.codex-plugin/plugin.json" '(j["name"], j["version"], j["skills"], j["mcpServers"], j["hooks"])')" \
+  "('hep', '$(json_field "$tree/src/plugin.json" 'j["version"]')', './skills/', './.mcp.json', './hooks/hooks.json')"
+check 'codex/hep-qa: the manifest is named hep-qa and has no version' \
+  eq "$(json_field "$tree/codex/hep-qa/.codex-plugin/plugin.json" '(j["name"], "version" in j)')" "('hep-qa', False)"
+check 'codex/hep: the SessionStart hook runs the session start for Codex from the installed plugin' \
+  eq "$(json_field "$tree/codex/hep/hooks/hooks.json" '[h["command"] for g in j["hooks"]["SessionStart"] for h in g["hooks"]]')" \
+  "['sh \"\${PLUGIN_ROOT}/scripts/session-start\" codex']"
+check 'Codex catalog: each plugin from codex/, named like the Claude Code catalog' \
+  eq "$(json_field "$tree/.agents/plugins/marketplace.json" '(j["name"], [(p["name"], p["source"]["path"], p["policy"]["installation"]) for p in j["plugins"]])')" \
+  "('$(json_field "$tree/.claude-plugin/marketplace.json" 'j["name"]')', [('hep', './codex/hep', 'AVAILABLE'), ('hep-qa', './codex/hep-qa', 'AVAILABLE')])"
+
 # --- generate --check -----------------------------------------------------------------
 
 check 'generate --check: passes on fresh outputs' "$tree/scripts/generate" --check
@@ -126,6 +154,9 @@ check 'generate --check: fails when the omp catalog is missing' refuses_stale
 scratch root-package
 printf '\n' >> "$stale/package.json"
 check 'generate --check: fails when the root package.json was edited' refuses_stale
+scratch codex-catalog
+rm "$stale/.agents/plugins/marketplace.json"
+check 'generate --check: fails when the Codex catalog is missing' refuses_stale
 
 # --- Templates ------------------------------------------------------------------------
 
@@ -149,11 +180,11 @@ mkdir "$stale/src/skills/brain"
 printf -- '---\nname: brain\ndescription: x\n---\n' > "$stale/src/skills/brain/SKILL.md"
 check 'generate: refuses an own skill named like a Built-in one outside Claude Code (brain, hepos-brain)' refuses_generating
 scratch failed
-before=$(cd "$stale" && find plugins omp .omp-plugin pi package.json -type f -exec cksum {} + | sort)
+before=$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents package.json -type f -exec cksum {} + | sort)
 printf '\n{{nonesuch}}\n' >> "$stale/src/skills/setup/SKILL.md"
 "$stale/scripts/generate" > /dev/null 2>&1
 check 'generate: a failed run leaves the committed plugins as they were' \
-  eq "$(cd "$stale" && find plugins omp .omp-plugin pi package.json -type f -exec cksum {} + | sort)" "$before"
+  eq "$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents package.json -type f -exec cksum {} + | sort)" "$before"
 
 scratch conditions
 mkdir "$stale/src/skills/fixture"
@@ -181,7 +212,7 @@ EOF
 "$stale/scripts/generate"
 body() { sed 1,4d "$stale/$1/SKILL.md" | tr '\n' ' '; }
 check 'generate: {{#if}}, {{else}} and nesting by harness, environment and version' \
-  eq "$(body plugins/hep/skills/fixture)|$(body plugins/hep-qa/skills/fixture)|$(body omp/hep/skills/hep-fixture)|$(body omp/hep-qa/skills/hep-qa-fixture)|$(body pi/hep-qa/skills/hep-qa-fixture)" \
-  'claude hep omp-or-versioned --- harnesses: not frontmatter --- |claude hep-qa --- harnesses: not frontmatter --- |prod omp omp-or-versioned --- harnesses: not frontmatter --- |qa omp omp-or-versioned --- harnesses: not frontmatter --- |qa pi --- harnesses: not frontmatter --- '
+  eq "$(body plugins/hep/skills/fixture)|$(body plugins/hep-qa/skills/fixture)|$(body omp/hep/skills/hep-fixture)|$(body omp/hep-qa/skills/hep-qa-fixture)|$(body pi/hep-qa/skills/hep-qa-fixture)|$(body codex/hep-qa/skills/fixture)" \
+  'claude hep omp-or-versioned --- harnesses: not frontmatter --- |claude hep-qa --- harnesses: not frontmatter --- |prod omp omp-or-versioned --- harnesses: not frontmatter --- |qa omp omp-or-versioned --- harnesses: not frontmatter --- |qa pi --- harnesses: not frontmatter --- |qa codex --- harnesses: not frontmatter --- '
 
 exit "$failed"

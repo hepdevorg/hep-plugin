@@ -31,6 +31,9 @@ Run these, independently:
 {{#if opencode}}
 - `opencode mcp list`.
 {{/if}}
+{{#if codex}}
+- `codex mcp list`.
+{{/if}}
 {{#if versioned}}
 - `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/{{plugin}}--v*'`.
 {{/if}}
@@ -45,6 +48,9 @@ Run these, independently:
 {{/if}}
 {{#if opencode}}
 - Below, "the OpenCode entry" of a list is the item with `"harness": "opencode"`.
+{{/if}}
+{{#if codex}}
+- Below, "the Codex entry" of a list is the item with `"harness": "codex"`.
 {{/if}}
 {{#if omp}}
 - The omp profile this session runs, `<profile>` below: `OMP_PROFILE` when it is set (even empty),
@@ -81,8 +87,13 @@ the placeholders filled in.
 |---|---|---|
 | hep on PATH | `command -v hep` finds it | Add `~/.local/bin` to `PATH` in the shell profile |
 | Gateway set up | `gateway.installs` has {{entry}} | Run the `{{skill:setup}}` skill |
+{{#if codex}}
+| Gateway signed in | {{Entry}}'s `sign_in.signed_in` is `true`. When its `sign_in.by` is `codex` (Codex 0.166 and later), Codex keeps the sign-in itself and hep cannot see it: report the check as not run, and tell the user that Codex opens the browser sign-in when it starts with the Gateway provider (`codex --profile {{provider}}`, unless hepos is the default) | `hep login --env {{env}}` |
+| Gateway answers `/v1/models` | {{Entry}}'s `sign_in.models.ok` is `true`. When its `sign_in.by` is `codex`, hep does not check it: ask the user whether `/model` in Codex lists the workspace's models | Show `sign_in.models.error` (or `sign_in.error`) and `hep status --env {{env}}` |
+{{else}}
 | Gateway signed in | {{Entry}}'s `sign_in.signed_in` is `true` | Its `sign_in.how` ({{gateway_login}} inside {{harness_name}}) |
 | Gateway answers `/v1/models` | {{Entry}}'s `sign_in.models.ok` is `true` | Show `sign_in.models.error` (or `sign_in.error`) and `hep status --env {{env}}` |
+{{/if}}
 {{#if omp}}
 | hepm only once | `hepm.installs` has no omp entry (hep's own stdio hepm server would show next to this plugin's `{{hepm}}`, with the same tools) | `hep uninstall hepm --harness omp --omp-profile <profile> --env {{env}}`, then restart omp |
 {{/if}}
@@ -93,7 +104,12 @@ the placeholders filled in.
 | hepm only once | `hepm.installs` has no OpenCode entry (hep's own stdio server, also named `{{hepm}}`, which this plugin's replaces while it is installed) | `hep uninstall hepm --harness opencode --env {{env}}` |
 | hepm connected | `opencode mcp list` shows `{{hepm}}` connected | Needs authentication: {{hepm_sign_in}}. Failed to connect: show the error |
 {{else}}
+{{#if codex}}
+| hepm only once | `hepm.installs` has no Codex entry (hep's own stdio server in `config.toml`, also named `{{hepm}}`, would take this plugin's place and sign in with hep's credential) | `hep uninstall hepm --harness codex --env {{env}}`, then restart Codex |
+| hepm connected | `codex mcp list` shows `{{hepm}}` with the URL {{hepm_url}}, `enabled` and the auth `OAuth` | `Not logged in`: {{hepm_sign_in}}. A command instead of the URL: hep's stdio server (see "hepm only once"). Missing: `codex plugin add {{plugin}}@hepos`, then restart Codex. `Unknown`: Codex could not reach hepm; show `codex mcp list` |
+{{else}}
 | hepm connected | The user sees `{{hepm}}` connected in `/mcp` (ask them; this skill cannot open it) | {{hepm_sign_in}} |
+{{/if}}
 {{/if}}
 | Registry {{registry_kinds}} installed | `registry.packages` has {{registry_entry}} with `"harness": "{{harness}}"` and no `pending` | `hep install registry --harness {{harness}} --env {{env}}` in a terminal, to pick them |
 {{#if versioned}}

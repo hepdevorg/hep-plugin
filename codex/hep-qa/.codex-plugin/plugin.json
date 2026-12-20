@@ -1,0 +1,29 @@
+{
+  "name": "hep-qa",
+  "description": "Sets Codex up for hepos through the hep command: Gateway models, hepm's tools including Brain, Registry skills and built-in skills, with update notices for the plugin and hep.",
+  "author": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "homepage": "https://github.com/hepdevorg/hep-plugin#readme",
+  "hooks": "./hooks/hooks.json",
+  "interface": {
+    "category": "Developer Tools",
+    "developerName": "hepdevorg",
+    "displayName": "hep-qa",
+    "shortDescription": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
+    "websiteURL": "https://github.com/hepdevorg/hep-plugin#readme"
+  },
+  "keywords": [
+    "hepos",
+    "gateway",
+    "mcp",
+    "brain",
+    "registry"
+  ],
+  "license": "MIT",
+  "mcpServers": "./.mcp.json",
+  "onboardingSkill": "./skills/setup/SKILL.md",
+  "repository": "https://github.com/hepdevorg/hep-plugin",
+  "skills": "./skills/"
+}

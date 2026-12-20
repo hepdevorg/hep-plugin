@@ -1,19 +1,20 @@
 #!/bin/sh
-# Usage: session-start [claude-code | omp <data directory> | pi <data directory> | opencode <data directory>]
+# Usage: session-start [claude-code | codex | omp <data directory> | pi <data directory> | opencode <data directory>]
 #
 # Session start of the hep plugin (README "Session start"), for the harness
-# named by the argument: claude-code (the default) runs it as a SessionStart
-# hook; in omp and Pi the plugin's extension runs it, in OpenCode the plugin.
+# named by the argument: claude-code (the default) and codex run it as a
+# SessionStart hook; in omp and Pi the plugin's extension runs it, in OpenCode
+# the plugin.
 #
 # Tells the agent when Setup is missing, when to offer Brain for this
 # repository and when a newer plugin or hep release exists; in Claude Code also
 # when the other Plugin environment is set up too, and it starts a Model
 # refresh when one is due. hep and git run in the background, writing caches in
-# the data directory (CLAUDE_PLUGIN_DATA in Claude Code); it waits about 2 s
-# for them and otherwise reads what an earlier session cached. Claude Code gets
-# a SessionStart JSON object, other harnesses the plain lines. It never writes
-# the harness's settings and always exits 0; the timeout in hooks.json (or the
-# extension) is only a backstop.
+# the data directory (CLAUDE_PLUGIN_DATA in Claude Code, PLUGIN_DATA in Codex);
+# it waits about 2 s for them and otherwise reads what an earlier session
+# cached. Claude Code and Codex get a SessionStart JSON object, other harnesses
+# the plain lines. It never writes the harness's settings and always exits 0;
+# the timeout in hooks.json (or the extension) is only a backstop.
 
 plugin_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 harness=${1:-claude-code}
@@ -23,6 +24,12 @@ case $harness in
     data=${CLAUDE_PLUGIN_DATA:-}
     project=${CLAUDE_PROJECT_DIR:-.}
     manifest=$plugin_root/.claude-plugin/plugin.json
+    ;;
+  codex)
+    harness_name=Codex
+    data=${PLUGIN_DATA:-}
+    project=.
+    manifest=$plugin_root/.codex-plugin/plugin.json
     ;;
   omp | pi | opencode)
     case $harness in
@@ -80,11 +87,16 @@ case $harness in
     install_entry='"harness":"opencode"'
     update_command='opencode plugin update'
     ;;
+  codex)
+    install_entry='"harness":"codex"'
+    update_command='codex plugin marketplace upgrade hepos, then restart Codex'
+    ;;
 esac
 
 skill() { # skill <name>: how the user starts one of the plugin's skills
   case $harness in
     claude-code) printf '/%s:%s' "$plugin" "$1" ;;
+    codex) printf '$%s:%s' "$plugin" "$1" ;;
     opencode) printf '@%s-%s' "$plugin" "$1" ;;
     *) printf '/skill:%s-%s' "$plugin" "$1" ;;
   esac
@@ -100,10 +112,13 @@ say() {
 
 emit() {
   [ -n "$context" ] || return 0
-  if [ "$harness" != claude-code ]; then
-    printf '%s' "$context" | tr -d '\000-\011\013-\037'
-    return 0
-  fi
+  case $harness in
+    claude-code | codex) ;;
+    *)
+      printf '%s' "$context" | tr -d '\000-\011\013-\037'
+      return 0
+      ;;
+  esac
   text=$(printf '%s' "$context" | tr -d '\000-\011\013-\037' |
     sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
     awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')

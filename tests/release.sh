@@ -98,6 +98,8 @@ check 'release 9.1.0: hep-qa still has no version' lacks "$(cat "$release/plugin
 check 'release 9.1.0: omp gets the release in package.json and the catalog' \
   eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/omp/hep/package.json") $(grep -c '"version": "9.1.0"' "$release/.omp-plugin/marketplace.json")" '9.1.0 1'
 check 'release 9.1.0: omp gets the newly vendored skills, prefixed' [ -f "$release/omp/hep/skills/hep-gamma/SKILL.md" ]
+check 'release 9.1.0: Codex gets the release in its manifest, hep-qa still none' \
+  eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/codex/hep/.codex-plugin/plugin.json") $(grep -c '"version"' "$release/codex/hep-qa/.codex-plugin/plugin.json")" '9.1.0 0'
 check 'release 9.1.0: pi-qa'"'"'s root is the released QA Pi package' \
   eq "$(git -C "$release" rev-parse 'pi-qa^{tree}')" "$(git -C "$release" rev-parse 'hep--v9.1.0:pi/hep-qa')"
 check 'release 9.1.0: pi-qa builds on the previous pi-qa, so it is pushed without force' \

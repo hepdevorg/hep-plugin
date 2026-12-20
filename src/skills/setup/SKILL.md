@@ -40,6 +40,12 @@ output and stop.
 
 ## 3. Install the hepos Gateway
 
+{{#if codex}}
+First ask the user whether hepos should become Codex's default model provider, or be used only when
+they start Codex with `codex --profile {{provider}}` (their current default stays as it is). For the
+default, add `--make-default` to this command:
+
+{{/if}}
 ```sh
 hep install gateway --harness {{harness}} --env {{env}} --yes
 ```
@@ -49,8 +55,16 @@ This writes the Gateway settings (`apiKeyHelper`, `ANTHROPIC_BASE_URL`, the mode
 it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show the message and ask
 the user before re-running with `--force`. For any other non-zero exit, show the message and stop.
 {{else}}
+{{#if codex}}
+This adds the Gateway as Codex's model provider `{{provider}}` to `$CODEX_HOME/config.toml`
+(`~/.codex/config.toml` when `CODEX_HOME` is unset), and selects it there with `--make-default`, else in
+the profile `{{provider}}`. Codex reads the workspace's models live from the Gateway. Codex 0.166 and
+later sign in to the Gateway themselves, in the browser; Codex 0.164 and 0.165 use hep's sign-in from
+step 2. The output names which.
+{{else}}
 This adds hep's Gateway {{gateway_module}}, which lists the workspace's models in {{harness_name}} and signs in
 to the Gateway itself, to {{gateway_target}}.
+{{/if}}
 
 Show the user what it reports. Exit 4 (`conflict`) means a value hep manages was changed by hand: show
 the message and ask the user before re-running with `--force`. For any other non-zero exit, show the
@@ -65,14 +79,14 @@ catalogue by running `hep install registry --harness {{harness}} --env {{env}}` 
 which also installs the ones they pick there). For the names they give you, run:
 
 ```sh
-{{#if claude-code,opencode}}
+{{#if claude-code,opencode,codex}}
 hep install registry --harness {{harness}} --env {{env}} --skill <name>,… --agent <name>,… --yes
 {{else}}
 hep install registry --harness {{harness}} --env {{env}} {{registry_flag}} <name>,… --yes
 {{/if}}
 ```
 
-{{#if claude-code,opencode}}
+{{#if claude-code,opencode,codex}}
 Leave out `--skill` or `--agent` when they named none of that kind. If they want none, skip this step.
 {{else}}
 hep's Registry installs only {{registry_kinds}} into {{harness_name}}. If they want none, skip this step.
@@ -99,7 +113,16 @@ the cached one from before Setup.
 Tell the user to restart Claude Code: the Gateway settings take effect from the next session. After the
 restart, they authenticate hepm in `/mcp` (step 5).
 {{else}}
+{{#if codex}}
+Tell the user to restart Codex (as `codex --profile {{provider}}` unless they made hepos the default): the
+Gateway provider takes effect from the next session. After the restart, they sign in to the Gateway as
+`sign_in.how` says on the `"harness": "codex"` entry of `gateway.installs` in
+`hep status --json --env {{env}}`, and to hepm (step 5). When Codex says hooks need review, they open
+`/hooks` and trust this plugin's SessionStart hook, which Codex skips until then (and again after each
+plugin update).
+{{else}}
 Tell the user to restart {{harness_name}}: hep's Gateway {{gateway_module}} loads from the next session. After the
 restart, they sign in to the Gateway with what `sign_in.how` says on the `"harness": "{{harness}}"` entry
 of `gateway.installs` in `hep status --json --env {{env}}` ({{gateway_login}}), and to hepm (step 5).
+{{/if}}
 {{/if}}

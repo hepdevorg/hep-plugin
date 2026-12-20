@@ -63,6 +63,7 @@ claude_code_install='{"harness":"claude-code","name":"Claude Code","auth":"login
 omp_install='{"harness":"omp","name":"omp","profile":"default","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 pi_install='{"harness":"pi","name":"Pi","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 omp_work_install='{"harness":"omp","name":"omp (work)","profile":"work","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
+codex_install='{"harness":"codex","name":"Codex","auth":"login","hep_version":"v0.1.4","harness_version":"0.166.0","files":["/home/u/.codex/config.toml","/home/u/.codex/hep.config.toml"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"codex","how":"Codex signs in itself in the browser when it starts","signed_in":false}}'
 
 
 # generated_tree: $work/tree, the repository's marketplace, src and scripts,
@@ -110,8 +111,9 @@ EOF
 }
 set_up() { status_json "$1" "$claude_code_install" > "$case_dir/fake/status-$1.json"; }
 not_set_up() { status_json "$1" "$omp_install" > "$case_dir/fake/status-$1.json"; }
-set_manifest() { # set_manifest <field> <value>: in plugin.json, or in package.json outside Claude Code
+set_manifest() { # set_manifest <field> <value>: in Claude Code's or Codex's plugin.json, else in package.json
   manifest=$case_dir/plugin/.claude-plugin/plugin.json
+  [ -f "$manifest" ] || manifest=$case_dir/plugin/.codex-plugin/plugin.json
   [ -f "$manifest" ] || manifest=$case_dir/plugin/package.json
   sed "s#^\\(  \"$1\": \"\\)[^\"]*\"#\\1$2\"#" "$manifest" > "$case_dir/manifest" && mv "$case_dir/manifest" "$manifest"
 }
@@ -122,6 +124,19 @@ run_hook() { # runs the hook; sets status, elapsed_ms and context (the additiona
     sh "$case_dir/plugin/scripts/session-start" < /dev/null > "$case_dir/out" 2> "$case_dir/err"
   status=$?
   elapsed_ms=$(($(now_ms) - started))
+  read_context
+}
+run_codex_hook() { # runs the hook as Codex's hooks.json does, in the project, with Codex's plugin variables; sets status and context
+  # shellcheck disable=SC2016 # the single-quoted script is for sh -c, which expands it
+  env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+    PLUGIN_ROOT="$case_dir/plugin" PLUGIN_DATA="$case_dir/data" \
+    CLAUDE_PLUGIN_ROOT="$case_dir/plugin" CLAUDE_PLUGIN_DATA="$case_dir/data" \
+    sh -c 'cd "$1" && exec sh "$PLUGIN_ROOT/scripts/session-start" codex' sh "$case_dir/project" \
+    < /dev/null > "$case_dir/out" 2> "$case_dir/err"
+  status=$?
+  read_context
+}
+read_context() { # context: the additionalContext of the SessionStart JSON object in $case_dir/out, or INVALID
   context=$("$python" - "$case_dir/out" <<'EOF'
 import json, sys
 text = open(sys.argv[1]).read()
