@@ -12,8 +12,8 @@ hepm serves the workspace's approved MCP servers as one MCP server:
 `<server>__<tool>`, for example `github__create_issue`; call the exact listed name.
 
 hepos's own products come through it too, as `brain_*`, `todo_*`, `publish_*`, `approvals_*` and
-`registry_*` tools (only the products the workspace has on). The hepos-brain, hepos-publish,
-hepos-approvals and hepos-registry skills say when to use them.
+`registry_*` tools (only the products the workspace has on). The hepos Brain, Publish, Approvals and
+Registry skills of this plugin say when to use them.
 
 ## Not connected
 

@@ -30,7 +30,7 @@ idle. Use `hep login --replace` only to change accounts, or when a product asks 
 The switch does not move harnesses that sign in to the Gateway themselves (omp, Pi, OpenCode, Codex
 0.166 and later): sign in there again, choosing the new workspace (`/login <provider>` in omp and Pi,
 `/connect` in OpenCode; the provider is `hep`, in QA `hep-qa-infra`). hepm's sign-in is bound to one
-workspace too: sign in to hepm again in the harness (the hepos-mcp skill says how), choosing the new
+workspace too: sign in to hepm again in the harness (the hepos MCP skill says how), choosing the new
 workspace. Commands still running on the old workspace stop rather than retry in the new one; run them
 again.
 
