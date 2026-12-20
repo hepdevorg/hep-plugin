@@ -329,7 +329,8 @@ substituting another rule.
 
 Your harness may retain excerpts in session history. The hook never sends prompt text or
 keywords to Brain, stores a copy of the response on disk, or records a vote. It needs Git,
-`hep` and Node.js on `PATH` for Claude Code. `jq` is only used in the setup example.
+`hep` (on `PATH` or in `~/.local/bin`) and, in Claude Code, Node.js on `PATH`; without Node the
+Claude Code hook does nothing. `jq` is only used in the setup example.
 
 Task recall runs in Claude Code, omp, Pi and OpenCode; Codex, Kiro and Antigravity recall
 guidance only when the agent asks Brain. Claude Code uses `UserPromptSubmit`. In omp and Pi, references live in model context
@@ -345,7 +346,7 @@ denial, timeout or response over 2 MiB skips recall. The agent can still use the
 Brain tools. To disable in this repository:
 
 ```sh
-git config --local --unset hep.brainRecall
+git config --local --unset-all hep.brainRecall
 ```
 
 ### Session start

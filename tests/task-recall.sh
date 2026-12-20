@@ -57,12 +57,18 @@ save('contested', [winner, item('hidden-contested', state='contested', enforceme
 for key, info in [('suspension', dict(state='suspended')), ('stop', dict(next_action='stop'))]:
     save(key, [winner, item('hidden-policy', rendered_body='hidden-body', **info)], [candidate])
 PY
-prompt() {
+prompt() { # prompt <text> [<PATH>]: runs the hook as Claude Code does, through scripts/prompt
   printf '{"hook_event_name":"UserPromptSubmit","cwd":"%s","prompt":"%s"}\n' "$case_dir/project" "$1" |
-    env -i PATH="$case_dir/bin:$system_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
-      "$(command -v node)" "$case_dir/plugin/scripts/prompt.mjs" 2> "$case_dir/err"
+    env -i PATH="${2:-$case_dir/bin:$system_path:$(dirname "$(command -v node)")}" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+      sh "$case_dir/plugin/scripts/prompt" 2> "$case_dir/err"
 }
 pin() { git -C "$case_dir/project" config --local hep.brainRecall "$1"; }
+mkdir "$case_dir/no-node" && for tool in git sh dirname; do ln -s "$(command -v "$tool")" "$case_dir/no-node/$tool"; done
+pin "qa:shop:$company"
+check 'without Node.js the prompt hook exits 0 and adds nothing' \
+  eq "$(prompt retry "$case_dir/bin:$case_dir/no-node"; echo "exit=$?")" 'exit=0'
+git -C "$case_dir/project" config --local --unset-all hep.brainRecall
+rm -f "$case_dir/fake/calls"
 check 'a checkout cannot opt itself in with .brain.yaml' eq "$(printf 'project: shop\n' > "$case_dir/project/.brain.yaml"; prompt retry)" ''
 pin "prod:shop:$company"
 check 'a QA plugin ignores the production binding' eq "$(prompt retry)" ''

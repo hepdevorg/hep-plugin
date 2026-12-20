@@ -19,7 +19,7 @@ This plugin is built for hep's `{{env}}` environment: pass `--env {{env}}` to ev
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
 {{#if claude-code,omp,pi,opencode}}
 For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
-If the top level already has `.brain.yaml`, go to step 5 for a task recall request. Otherwise
+If the top level already has `.brain.yaml`: for a task recall request go to step 5; for anything else
 offer `hep brain sync --env {{env}}` to refresh its instructions and stop.
 {{else}}
 If the top level already has `.brain.yaml`, offer `hep brain sync --env {{env}}` to refresh its

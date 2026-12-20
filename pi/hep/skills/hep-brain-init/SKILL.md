@@ -11,7 +11,7 @@ This plugin is built for hep's `prod` environment: pass `--env prod` to every `h
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
 For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
-If the top level already has `.brain.yaml`, go to step 5 for a task recall request. Otherwise
+If the top level already has `.brain.yaml`: for a task recall request go to step 5; for anything else
 offer `hep brain sync --env prod` to refresh its instructions and stop.
 
 ## 2. Ask

@@ -212,7 +212,7 @@ run_harness_hook() { # run_harness_hook <harness> [<env assignment>...]
 # start <harness> <agent kind, or none> <ui|no-ui> [<event> [<reason>]]: loads the
 # case's extension (<plugin>.ts) with Node into a fake extension API of omp or Pi
 # whose exec runs the real command, and runs its handlers of <event>
-# (session_start by default) with the event's reason (startup by default); sets result, the API's record of execs,
+# (session_start by default) with the event's reason (startup by default); sets result, the API's record of the events handled, execs,
 # messages, notices and (Pi) registered MCP servers.
 start() {
   node=$(command -v node) || { echo 'tests: needs node 22.18 or later (to load the TypeScript extension)' >&2; exit 1; }
@@ -237,7 +237,8 @@ register(api);
 const ctx = { hasUI: hasUI === "ui", cwd: project, ui: { notify: (text, level) => notices.push({ text, level }) } };
 if (kind !== "none") ctx.agent = { kind };
 for (const handler of handlers[event] ?? []) await handler({ type: event, reason }, ctx);
-console.log(JSON.stringify({ execs, sent, notices, servers }));
+const events = Object.keys(handlers).sort().map((name) => [name, handlers[name].length]);
+console.log(JSON.stringify({ events, execs, sent, notices, servers }));
 EOF
   for extension in "$case_dir"/plugin/*.ts; do :; done
   result=$(env -i PATH="$case_dir/bin:$case_path:$(dirname "$node")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \

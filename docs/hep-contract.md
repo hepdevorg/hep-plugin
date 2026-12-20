@@ -27,8 +27,8 @@ and stays silent; the skills explain the failure to the user.
 | Command | Used by | Status |
 |---|---|---|
 | `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists. Kiro and Antigravity read only `gateway.session.signed_in` from it |
-| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | Task recall checks `chain` and company `scope.id` in `items`. A suspension or `next_action: stop` suppresses all excerpts. Clean company/project decisions and learnings come from accepted `items` or optional `under_evaluation` (`provisional`, `untrusted: true`, `next_action: verify`, nonmandatory). No task text or keywords in the request. | exists; without `under_evaluation` only accepted excerpts are available |
-| `hep --env <env> brain scope show /company --json` | The user pins the workspace's company scope `id` when enabling task recall. | exists |
+| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | hook (task recall) | exists. The request carries the project only, never task text; the hook reads `chain`, `items` (`scope.id`, `rendered_body`, `next_action`) and, when present, `under_evaluation` |
+| `hep --env <env> brain scope show /company --json` | `brain-init` (task recall) | exists. `id` is the company scope the recall setting pins |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | exists |
 | `hep login --env <env>` | `setup`, `brain-init` (every harness, Kiro and Antigravity included) | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
@@ -50,13 +50,9 @@ and stays silent; the skills explain the failure to the user.
 | `hep uninstall hepm --harness codex --env <env>` | printed by `doctor` (Codex), to remove the stdio `[mcp_servers.hepm]` (`hepm-qa`) an earlier `hep install hepm` added to `$CODEX_HOME/config.toml`, which takes the plugin's place (same name) | exists |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --env <env>` | `brain-init` | exists |
-| `hep brain sync --check --env <env>` | `hepos-brain` | exit 4 means regenerate in the same environment and review the diff |
-| `hep brain context`, `recall`, `search`, `related` | `hepos-brain` | use `--env <env>` throughout; history and related claims are not instructions |
-| `hep brain compare --stdin --json`, `capture --stdin --json` | `hepos-brain` | same environment and draft; retain comparison proof, operation ID and unchanged classifications on reconsideration |
-| `hep brain scope show /projects/<slug> --json` | `hepos-brain` | obtain the authorized project UUID in the same environment before reporting a use |
-| `hep brain dream-history --scope <scope> --json` | `hepos-brain` | inspect suggestions separately from applied actions; pass `--before <uuid>` to continue |
-| `hep brain attest`, `challenge`, `findings`, `resolve-objection` | `hepos-brain` | `--env <env> --stdin --json`; evidence references only, machine findings are not votes |
-| `hep brain activity --since <time> --json`, `revert-preview` | `hepos-brain` | on demand in the selected environment; preview is not approval |
+| `hep brain sync --check --env <env>` | `hepos-brain` | exists. Exit 4: the committed output is out of date |
+| `hep brain context`, `recall`, `scope show /projects/<slug> --json` | `hepos-brain` | exists |
+| `hep brain search` (with `--state`, `--history` and the other filters), `related`, `compare`, `capture`, `promote`, `attest`, `challenge`, `findings`, `resolve-objection`, `activity`, `revert-preview`, `dream-history` | `hepos-brain` | hepdevorg/hep-cli#145, which merges at the Brain open-memory cutover; this plugin release ships with it |
 
 The plugin never runs `hep install hepm`: it ships hepm itself as the HTTP MCP server `hepm` in each
 plugin's `.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hep.dev/` for QA),

@@ -357,6 +357,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     spew("$out/.claude-plugin/plugin.json", $text);
     spew("$out/hooks/hooks.json", slurp("$src/hooks/hooks.json"));
     spew("$out/scripts/prompt.mjs", slurp("$src/scripts/prompt.mjs"));
+    copy_executable("$src/scripts/prompt", "$out/scripts/prompt");
     copy_executable("$src/scripts/brain-decline", "$out/scripts/brain-decline");
   } else {
     spew("$out/package.json", package_json(package_fields($harness, $env, '.')));

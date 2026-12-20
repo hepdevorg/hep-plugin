@@ -8,6 +8,8 @@ new_case extension-missing omp/hep
 rm "$case_dir/bin/hep"
 start omp main ui
 missing_line='hepos is not set up in omp: the hep command is not installed. The /skill:hep-setup skill installs hep and sets up the prod environment; offer it to the user.'
+check 'extension: one handler per event, session_start and session_switch for the session note' \
+  eq "$(field events)" "[['agent_end', 1], ['before_agent_start', 1], ['context', 1], ['session_start', 1], ['session_switch', 1]]"
 check 'extension: the hook'"'"'s line reaches the agent as a hidden next-turn message' \
   eq "$(field 'sent')" "[{'customType': 'hep-session-start', 'content': '$missing_line', 'display': False, 'deliverAs': 'nextTurn'}]"
 check 'extension: and the user as one notice' eq "$(field 'notices')" "[{'text': 'hepos: $missing_line', 'level': 'info'}]"
