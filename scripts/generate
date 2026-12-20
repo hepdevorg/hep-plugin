@@ -293,6 +293,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   spew("$out/.mcp.json", json_text({ mcpServers => { ($codex ? $hepm_name : 'hepm') => { type => 'http', url => $hepm_url{$env} } } }))
     unless $harness eq 'pi' || $harness eq 'opencode' || $kiro || $antigravity;
   copy_executable("$src/scripts/session-start", "$out/scripts/session-start");
+  spew("$out/scripts/task-recall.mjs", slurp("$src/scripts/task-recall.mjs"));
   if ($kiro) {
     # An Agent Plugins 1.1 power: Kiro loads hooks.json only next to a 1.1 plugin.json and mcp.json.
     my $spec = 'https://agent-plugins.org/schemas/1.1.0';
@@ -355,6 +356,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $text =~ s/^  "version":.*\n//m if $env ne 'prod';
     spew("$out/.claude-plugin/plugin.json", $text);
     spew("$out/hooks/hooks.json", slurp("$src/hooks/hooks.json"));
+    spew("$out/scripts/prompt.mjs", slurp("$src/scripts/prompt.mjs"));
     copy_executable("$src/scripts/brain-decline", "$out/scripts/brain-decline");
   } else {
     spew("$out/package.json", package_json(package_fields($harness, $env, '.')));

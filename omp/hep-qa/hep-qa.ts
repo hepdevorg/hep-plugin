@@ -1,10 +1,9 @@
-// Session start of the hep-qa plugin in omp (README "Session start"): runs
-// scripts/session-start, as Claude Code's SessionStart hook does, and hands its lines to the agent
-// as context and to the user as a notice. Only the host API it calls is typed here, so the plugin
-// needs no host package.
+// Session start and task recall for hep-qa in omp. Only the host API the
+// extension calls is typed here, so the plugin needs no host package.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recall } from "./scripts/task-recall.mjs";
 
 interface ExecResult {
   stdout: string;
@@ -18,8 +17,22 @@ interface SessionContext {
   ui: { notify(message: string, level: "info" | "warning" | "error"): void };
 }
 
+interface Message {
+  role: string;
+  timestamp: number;
+  content?: string | { type: string; text?: string }[];
+  customType?: string;
+  display?: boolean;
+  attribution?: string;
+  synthetic?: boolean;
+  details?: { args?: string; prompt?: string };
+}
+
 interface HostAPI {
   on(event: "session_start" | "session_switch", handler: (event: unknown, ctx: SessionContext) => Promise<void>): void;
+  on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
+  on(event: "agent_end", handler: () => void): void;
+  on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
   sendMessage(
     message: { customType: string; content: string; display: boolean },
@@ -32,7 +45,55 @@ const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state
 const dataDir = join(stateHome, "hep-plugin", "omp-hep-qa");
 
 export default function hepSessionStart(host: HostAPI): void {
+
+  // Wait for delivery: cancelled prompts and policy retries must not queue stale notes.
+  let task: { cwd: string; timestamp?: number; prompt?: string; result?: Promise<string> } | undefined;
+  const reset = () => {
+    task = undefined;
+  };
+  host.on("agent_end", reset);
+  host.on("before_agent_start", (event, ctx) => {
+    task = event.reason !== "revive" && ctx.agent?.kind !== "sub" ? { cwd: ctx.cwd } : undefined;
+  });
+
+  host.on("context", async ({ messages }, ctx) => {
+    const current = task;
+    if (!current || current.cwd !== ctx.cwd || ctx.agent?.kind === "sub") return;
+    // Start only from a new user message, never a continuation of old history.
+    let index = messages.length - 1;
+    for (; index >= 0; index--) {
+      const m = messages[index];
+      if (m.role === "user") break;
+      if (m.role === "custom" && m.customType === "skill-prompt" && m.attribution === "user") break;
+      if (!current.result && (m.role === "assistant" || m.role === "toolResult")) return;
+    }
+    const user = messages[index];
+    if (!user || (current.result && current.timestamp !== user.timestamp)) return;
+    if (user.synthetic || user.attribution === "agent") return;
+    const text = user.role === "custom" ? user.details?.args ?? user.details?.prompt : user.content;
+    let prompt = "";
+    if (typeof text === "string") prompt = text;
+    else if (text) {
+      for (const block of text) if (block.type === "text") prompt += block.text;
+    }
+
+    // Keep the reference next to this task through tool calls and provider retries,
+    // without searching again or changing the saved transcript.
+    if (!current.result) {
+      if (!prompt.trim()) return;
+      current.timestamp = user.timestamp;
+      current.prompt = prompt;
+      current.result = recall(ctx.cwd, prompt);
+    } else if (current.prompt !== prompt) return;
+    const content = await current.result;
+    if (!content || current !== task) return;
+    // omp projects ordinary custom messages as developer instructions. Use an
+    // agent-attributed user message in model context only.
+    const reference = { role: "user", content, attribution: "agent", timestamp: user.timestamp };
+    return { messages: messages.toSpliced(index + 1, 0, reference) };
+  });
   const start = async (_event: unknown, ctx: SessionContext): Promise<void> => {
+    reset();
     if (ctx.agent?.kind === "sub") return;
     const result = await host.exec("sh", [script, "omp", dataDir], { timeout: 5000, cwd: ctx.cwd });
     const notes = result.stdout.trim();

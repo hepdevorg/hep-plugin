@@ -27,6 +27,8 @@ and stays silent; the skills explain the failure to the user.
 | Command | Used by | Status |
 |---|---|---|
 | `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists. Kiro and Antigravity read only `gateway.session.signed_in` from it |
+| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | Task recall checks `chain` and company `scope.id` in `items`. A suspension or `next_action: stop` suppresses all excerpts. Clean company/project decisions and learnings come from accepted `items` or optional `under_evaluation` (`provisional`, `untrusted: true`, `next_action: verify`, nonmandatory). No task text or keywords in the request. | exists; without `under_evaluation` only accepted excerpts are available |
+| `hep --env <env> brain scope show /company --json` | The user pins the workspace's company scope `id` when enabling task recall. | exists |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | exists |
 | `hep login --env <env>` | `setup`, `brain-init` (every harness, Kiro and Antigravity included) | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
