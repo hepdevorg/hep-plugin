@@ -457,6 +457,15 @@ them (`hep-qa` names them `/hep-qa:setup`, `/skill:hep-qa-setup`, `@hep-qa-setup
 | `/hep:doctor` | `/skill:hep-doctor` | `@hep-doctor` | `$hep:doctor` | `/hep-doctor` | Compare local diagnostics with this session's provider, workspace and tool discovery. Give one next step without changing anything |
 | `/hep:reload-models` | | | | | Runs a Model refresh now (`hep install gateway --models-only`) |
 | `/hep:brain-init` | `/skill:hep-brain-init` | `@hep-brain-init` | `$hep:brain-init` | `/hep-brain-init` | Choose shared and personal scopes, review changes before sync, or explicitly remember a decline |
+| `/hep:hepos-todo` | `/skill:hep-todo` | `@hep-todo` | `$hep:hepos-todo` | `/hep-todo` | Run tracked work on hepos Todo with `hep todo`: publish a spec and its tickets as a plan, ask for approval, claim, hand off, finish, verify and triage |
+| `/hep:hepos-todo-grill-me` | `/skill:hep-todo-grill-me` | `@hep-todo-grill-me` | `$hep:hepos-todo-grill-me` | `/hep-todo-grill-me` | Interview you about a plan, round by round, until no decision is left assumed |
+| `/hep:hepos-todo-spec` | `/skill:hep-todo-spec` | `@hep-todo-spec` | `$hep:hepos-todo-spec` | `/hep-todo-spec` | Write the spec of what was discussed and publish it as a plan |
+| `/hep:hepos-todo-tickets` | `/skill:hep-todo-tickets` | `@hep-todo-tickets` | `$hep:hepos-todo-tickets` | `/hep-todo-tickets` | Break the plan into tasks with their blocking edges and ask for its approval |
+| `/hep:hepos-todo-implement` | `/skill:hep-todo-implement` | `@hep-todo-implement` | `$hep:hepos-todo-implement` | `/hep-todo-implement` | Take the plan's tasks to pull requests, one each, test-first |
+
+The last four are adapted to hepos Todo from Matt Pocock's `grilling`, `to-spec`, `to-tickets` and `implement`
+([mattpocock/skills](https://github.com/mattpocock/skills), MIT; the license is in each skill's folder). They need
+no skill from outside the plugin.
 
 Built-in skills come from [hepdevorg/skills](https://github.com/hepdevorg/skills) at the commit pinned in
 [`src/skills.lock`](src/skills.lock), which lists them: `hepos-brain`, `hepos-workspace` (sign-in,
@@ -708,7 +717,7 @@ environment or `versioned` is one of the names; blocks nest, and each has at mos
 are copied as they are, with a harness-specific usage note in Hermes and OpenClaw.
 In Claude Code and Codex, which prefix a plugin's skills with its name
 themselves, skills keep their names (`/hep:setup`, `$hep:setup`); elsewhere they are
-`<plugin>-<name>`, and a Built-in `hepos-<name>` becomes `<plugin>-<name>`; the folder name always
+`<plugin>-<name>`, and a `hepos-<name>` becomes `<plugin>-<name>`; the folder name always
 equals the frontmatter `name`.
 
 `make check` (and CI) fails when a generated file is not what `scripts/generate` makes from `src/`.
