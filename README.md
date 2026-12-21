@@ -111,8 +111,9 @@ extension lists the models live, so there is no Model refresh.
 Run `/hep` (`/hep-qa` on QA) for the same model-free panel and sections as omp. On the Gateway
 row, press Enter then `l` to review reloading Pi. After confirmation, an idle session reloads
 its extensions, refreshes the configured Gateway provider and waits up to five seconds for
-the catalog and hepm tools before showing the new session. Check `/mcp` in the
-running session for disabled servers, file overrides, and authentication. Registry installs
+the catalog and hepm tools before showing the new session. If hepm takes longer, the row
+updates when discovery finishes. Check `/mcp` in the running session for disabled servers,
+file overrides, and authentication. Registry installs
 skills only, through hep's terminal picker.
 
 ### OpenCode

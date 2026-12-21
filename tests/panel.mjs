@@ -40,7 +40,7 @@ test("duplicate names, hostile labels and conflicting grants never turn into an 
   assert.match(panel.render(80).join("\n"), /> Gateway/);
 });
 
-function fixture(t, inputs, harness = target) {
+function fixture(t, inputs, harness = target, observe = async () => live) {
   const cwd = mkdtempSync(join(tmpdir(), "hep-panel-"));
   const path = process.env.PATH;
   process.env.PATH = cwd;
@@ -48,14 +48,25 @@ function fixture(t, inputs, harness = target) {
   writeFileSync(join(cwd, "hep"), `#!/bin/sh
 echo "$@" >> log
 if [ "$1" = doctor ]; then
-  echo '{"schema_version":1,"observed_at":"'$(/bin/date -u +%FT%TZ)'","harness":"${harness.harness}",${harness.profile ? '"profile":"work",' : ''}"environment":"qa","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"}]}'
+  workspace=''
+  case " $* " in *" --probe "*)
+    if [ ! -f renewed ]; then
+      workspace=',{"id":"cli.workspace","state":"unavailable","reason":"no_cached_access","source":"credential_store"}'
+    else
+      id=${a}
+      if [ -f switched ]; then id=${b}; fi
+      workspace=',{"id":"cli.workspace","state":"ok","reason":"authenticated","source":"accounts","workspace_id":"'$id'"}'
+    fi;;
+  esac
+  echo '{"schema_version":1,"observed_at":"'$(/bin/date -u +%FT%TZ)'","harness":"${harness.harness}",${harness.profile ? '"profile":"work",' : ''}"environment":"qa","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"}'"$workspace"']}'
 elif [ "$2" = list ]; then
+  : > renewed
   if [ -f switched ]; then echo '${JSON.stringify({env: "qa", workspaces: spaces.map(w => ({ ...w, current: !w.current }))})}'; else echo '${JSON.stringify({ env: "qa", workspaces: spaces })}'; fi
 elif [ "$2" = use ]; then : > switched; fi\n`, { mode: 0o700 });
   let cmd, status, draft = "unsent text";
   const screens = [], notices = [], confirmations = [];
   const host = { registerCommand(_, config) { cmd = config; } };
-  const { reset } = registerPanel(host, "hep-qa", harness, async () => live, async () => width);
+  const { reset } = registerPanel(host, "hep-qa", harness, observe, async () => width);
   const ui = {
     notify(msg) { notices.push(msg); }, setStatus(_, value) { status = value; },
     getEditorText: () => draft, setEditorText(s) { draft = s; },
@@ -85,6 +96,7 @@ for (const approved of [true, false, undefined]) {
     assert.equal(f.status, undefined);
     assert.equal(f.draft, "unsent text");
     const log = f.log();
+    assert.match(f.screens.at(-1), /CLI +Verified/);
     if (approved) {
       assert.equal(log.match(/workspaces use/g)?.length, 1);
       assert.ok(log.includes(`workspaces use ${b} --env qa`));
@@ -101,6 +113,31 @@ test("native test preparation preserves a draft, headless modes make no calls", 
   assert.deepEqual(f.notices, []);
   assert.match(f.screens.at(-1), /Draft kept.*\/mcp test hep-qa:hepm/);
   assert.equal(f.draft, "unsent text");
+  assert.equal(f.log().trim().split("\n").length, 1);
+});
+
+test("late Pi discovery updates hepm in place without losing focus or rerunning Doctor", async t => {
+  const ready = Promise.withResolvers();
+  let connected = false;
+  const f = fixture(t, [], { ...target, harness: "pi", profile: undefined }, async () => connected
+    ? { ...live, mcp: "Tools via Code Mode", mcpReady: true }
+    : { ...live, mcp: "Connecting", mcpPending: ready.promise });
+  f.ctx.ui.custom = async factory => {
+    const render = Promise.withResolvers();
+    const component = factory({ ...terminal, requestRender() { if (connected) render.resolve(); } }, theme, {}, assert.fail);
+    assert.match(component.render(80).join("\n"), /Connecting/);
+    component.handleInput("\x1b[A");
+    connected = true;
+    ready.resolve();
+    await render.promise;
+    const updated = component.render(80).join("\n");
+    assert.match(updated, /Tools via Code Mode/);
+    assert.match(updated, /> Gateway/);
+    component.dispose();
+    return "close";
+  };
+  await f.cmd.handler("doctor", f.ctx);
+  assert.deepEqual(f.notices, []);
   assert.equal(f.log().trim().split("\n").length, 1);
 });
 

@@ -3,6 +3,7 @@ import { text, type Row, type Screen } from "./panel-view.ts";
 
 export type Live = {
   mcp: string; mcpDetail: string; mcpReady: boolean; mcpBlocked: boolean; mcpDisabled?: boolean;
+  mcpPending?: Promise<void>;
   model: string; modelDetail: string; gatewaySelected: boolean; gatewayLoaded: boolean; catalogSize: number;
   gatewayAction?: "models" | "login" | "inspect" | "setup";
 };

@@ -105,8 +105,12 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       };
       while (!signal.aborted) {
         ui.setStatus(key, probe ? "hepos · Verifying workspaces…" : "hepos · Checking session…");
-        const request = Promise.all([diagnose(target, cwd, signal, probe), live(ctx, reloaded && !screen ? signal : undefined),
-          probe ? list() : undefined] as const);
+        // Listing can renew CLI access. Doctor only probes the cached grant.
+        const memberships = probe ? list() : undefined;
+        const reportAfterList = memberships
+          ? memberships.then(() => diagnose(target, cwd, signal, true))
+          : diagnose(target, cwd, signal);
+        const request = Promise.all([reportAfterList, live(ctx, reloaded && !screen ? signal : undefined), memberships] as const);
         if (probe && screen && ui.custom) {
           const busy = view({ ...screen, notice: "Verifying workspace access…" }, focus, cells, signal, true);
           const result = await ui.custom((term, theme, keys, done) => {
@@ -147,7 +151,27 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         notice = undefined;
         probe = false;
         for (;;) {
-          const intent = await ui.custom(view(screen, focus, cells, signal), overlay);
+          const render = view(screen, focus, cells, signal);
+          let visible = true;
+          const intent = await ui.custom((term, theme, keys, done) => {
+            const component = render(term, theme, keys, done);
+            // A slow namespace can outlive the reload deadline. Keep the
+            // current review and cursor rather than reopening the panel.
+            if (session.mcpPending) {
+              const update = async () => {
+                if (!visible || signal.aborted) return;
+                const latest = await live(ctx);
+                if (!visible || signal.aborted) return;
+                next.rows[3] = summarize(target, report, latest, workspaces).rows[3];
+                term.requestRender();
+              };
+              void session.mcpPending.then(update, update).catch(() => {
+                if (visible && !signal.aborted) ui.notify("Check hepm in /mcp.", "warning");
+              });
+            }
+            return component;
+          }, overlay);
+          visible = false;
           if (!intent || intent === "close" || signal.aborted) return;
           if (intent === "refresh") break;
           if (intent === "probe") {

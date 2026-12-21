@@ -137,8 +137,10 @@ async function hepm(host: Host, ctx: Context, server: string, url: string, confl
   const namespace = `mcp__${name}`;
   const matches = (ns: Namespace) => ns.name === namespace && (!ns.aliases || ns.aliases.includes(server));
   const source = file ? "mcp.json override. " : "";
-  if (host.getPendingNamespaces?.().some((pending) => matches(pending.namespace))) {
-    return status("Connecting", `${source}Pi is discovering tools. Check /mcp after discovery finishes.`);
+  const pending = host.getPendingNamespaces?.().find(entry => matches(entry.namespace));
+  if (pending) {
+    return { ...status("Connecting", `${source}Pi is discovering tools. Check /mcp after discovery finishes.`),
+      mcpPending: pending.ready };
   }
   // A tool can stay registered after a disconnect. Hidden also covers tools
   // withdrawn by a server or disabled for this session. Only /mcp knows why.
