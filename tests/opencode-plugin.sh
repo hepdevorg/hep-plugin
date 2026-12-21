@@ -74,6 +74,22 @@ if (scenario === "tasks") {
   deepStrictEqual(await dispatch(next, synthetic), [next, synthetic]);
   const cwd = join(directory, subpath);
   deepStrictEqual(lookups, parent === "none" ? [[cwd, "A"], [cwd, "B"], [cwd, "miss"]] : []);
+} else if (scenario === "brief") {
+  const user = (id) => Object.freeze({ id, role: "user", content: Object.freeze([{ type: "text", text: id }]) });
+  const reply = { role: "assistant", content: [] };
+  const [told, ...rest] = await dispatch(user("msg_1"));
+  deepStrictEqual(rest, []);
+  deepStrictEqual([told.content.length, told.content[0].text.includes("HEP-7"), told.content[1]], [2, true, { type: "text", text: "msg_1" }]);
+  // Requests are rebuilt from the stored messages, so each one gets the brief again.
+  deepStrictEqual(await dispatch(user("msg_1"), reply, user("msg_2")), [told, reply, user("msg_2")]);
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(join(process.env.FAKE_HEP, "brief-qa"), "You hold: HEP-8\n");
+  await hooks.compaction({ sessionID, messages: [] });
+  const [compacted, last] = await dispatch(reply);
+  deepStrictEqual([compacted.role, compacted.content[0].text.includes("HEP-8"), last], ["user", true, reply]);
+} else if (scenario === "resumed-brief") {
+  const [told] = await dispatch({ role: "user", content: [] }, { role: "assistant", content: [] });
+  deepStrictEqual(told.content[0].text.includes("HEP-7"), true);
 } else if (scenario === "resumed") {
   await dispatch({ role: "assistant", content: [] });
   await dispatch();
@@ -143,6 +159,25 @@ git init -q "$case_dir/project"
 opencode "$case_dir" project none
 check 'OpenCode plugin: runs the script in the session'"'"'s directory and subpath (Brain offer for that repository)' \
   contains "$(field 'calls[0]')" '@hep-brain-init'
+
+new_case opencode-plugin-todo opencode/hep-qa
+status_json qa "$opencode_install" > "$case_dir/fake/status-qa.json"
+brief qa
+check 'OpenCode plugin: the hepos Todo brief precedes the first user message on every request' \
+  opencode "$case_dir/project" '' none brief
+check 'OpenCode plugin: the hepos Todo brief stays out of the system instructions' eq "$(field 'calls')" '[[], [], []]'
+status_json qa "$claude_code_install" > "$case_dir/fake/status-qa.json"
+brief qa
+check 'OpenCode plugin: a resumed session gets the brief' opencode "$case_dir/project" '' none resumed-brief
+check 'OpenCode plugin: a resumed session gets no notice' eq "$(field 'calls')" '[[]]'
+
+new_case opencode-plugin-todo-conflict opencode/hep
+brief prod
+git init -q "$case_dir/project"
+status_json prod "$opencode_install" > "$case_dir/fake/status-prod.json"
+opencode "$case_dir/project" '' none other
+check 'OpenCode plugin: a conflicting hepm keeps the brief and spends no notice it would not show' \
+  eq "$(cat "$case_dir/fake/calls")" 'todo prime --hook --env prod'
 
 new_case opencode-plugin-tasks opencode/hep
 rm "$case_dir/bin/hep"

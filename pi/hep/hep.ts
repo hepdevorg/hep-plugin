@@ -33,6 +33,7 @@ interface Message {
 type LiveHost = Parameters<typeof readLive>[0];
 interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_shutdown", handler: () => void): void;
+  on(event: "session_compact", handler: (event: object, ctx: LiveContext) => Promise<void>): void;
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
@@ -68,14 +69,20 @@ export default function hepSessionStart(host: HostAPI): void {
     userInput = false;
   });
 
-  host.on("context", async ({ messages }, ctx) => {
+  const reference = (content: string, timestamp: number, name: string): Message => (
+    { role: "custom", customType: `hep-${name}`, display: false, content, timestamp }
+  );
+  const fromUser = (m: Message) => m.role === "user"
+  ;
+
+  const withRecall = async (messages: Message[], ctx: SessionContext): Promise<Message[] | undefined> => {
     const current = task;
     if (!current || current.cwd !== ctx.cwd || ctx.agent?.kind === "sub") return;
     // Start only from a new user message, never a continuation of old history.
     let index = messages.length - 1;
     for (; index >= 0; index--) {
       const m = messages[index];
-      if (m.role === "user") break;
+      if (fromUser(m)) break;
       if (!current.result && (m.role === "assistant" || m.role === "toolResult")) return;
     }
     const user = messages[index];
@@ -97,10 +104,20 @@ export default function hepSessionStart(host: HostAPI): void {
     } else if (current.prompt !== prompt) return;
     const content = await current.result;
     if (!content || current !== task) return;
-    const reference = {
-      role: "custom", customType: "hep-task-recall", display: false, content, timestamp: user.timestamp,
-    };
-    return { messages: messages.toSpliced(index + 1, 0, reference) };
+    return messages.toSpliced(index + 1, 0, reference(content, user.timestamp, "task-recall"));
+  };
+
+  // The latest hepos Todo brief stays before the first user message, or before
+  // everything when a compaction left none.
+  let brief = "";
+  host.on("context", async ({ messages }, ctx) => {
+    const recalled = await withRecall(messages, ctx);
+    const all = recalled ?? messages;
+    if (brief && all.length && ctx.agent?.kind !== "sub") {
+      const first = Math.max(0, all.findIndex(fromUser));
+      return { messages: all.toSpliced(first, 0, reference(brief, all[first].timestamp, "todo-brief")) };
+    }
+    if (recalled) return { messages: recalled };
   });
 
   // Notices are for the person at this start, not instructions for a later model turn.
@@ -120,30 +137,41 @@ export default function hepSessionStart(host: HostAPI): void {
   const panel = registerPanel(host, "hep", {
     harness: "pi", environment: "prod", server: "hepm", provider: "hep",
   }, observe, measure, ctx => reloads.add(ctx.sessionManager));
-  host.on("session_shutdown", () => { ++session; panel.reset(); });
+  host.on("session_shutdown", () => { ++session; brief = ""; panel.reset(); });
+  // Runs the session-start script, keeps its brief and returns its notices.
+  const run = async (ctx: LiveContext, ...only: "brief"[]): Promise<string> => {
+    const active = session;
+    const result = await host.exec("sh", [script, "pi", dataDir, ...only], { timeout: 5000, cwd: ctx.cwd }).catch(() => undefined);
+    if (session !== active || result?.code !== 0) return "";
+    const [notes, todo = ""] = result.stdout.split("\x1e");
+    brief = todo.trim() || brief;
+    return notes.trim();
+  };
+  const refresh = async (_event: object, ctx: LiveContext): Promise<void> => {
+    if (ctx.agent?.kind !== "sub") await run(ctx, "brief");
+  };
+  host.on("session_compact", refresh);
   const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();
     const active = ++session;
+    brief = "";
     panel.reset();
-    if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
-    if (reason === "reload" && reloads.delete(ctx.sessionManager)) {
+    if (ctx.agent?.kind === "sub") return;
+    const interactive = ctx.hasUI && ctx.mode === "tui";
+    if (interactive && reason === "reload" && reloads.delete(ctx.sessionManager)) {
       // Pi restores focus and replaces the last status after session_start.
       // Resume outside the event with only the new runtime's context.
       setImmediate(() => {
         if (session === active) void panel.open("doctor", ctx, true);
       });
-      return;
     }
-    if (reason && reason !== "startup" && reason !== "new") return;
     // --continue can report startup rather than a switch to an existing conversation.
-    if (reason !== "new" && ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) return;
-    if (conflict) {
+    const fresh = interactive && (!reason || reason === "startup" || reason === "new") &&
+      (reason === "new" || !ctx.sessionManager.getBranch().some((entry) => entry.type === "message"));
+    if (fresh && conflict) {
       ctx.ui.notify("hepos: Another extension registered hepm or its namespace. Review /mcp before signing in.", "warning");
-      return;
     }
-    const result = await host.exec("sh", [script, "pi", dataDir], { timeout: 3000, cwd: ctx.cwd }).catch(() => undefined);
-    if (session !== active || result?.code !== 0) return;
-    const notes = result.stdout.trim();
+    const notes = fresh && !conflict ? await run(ctx) : await run(ctx, "brief");
     if (notes) ctx.ui.notify(`hepos: ${notes}`, "info");
   };
   host.on("session_start", start);

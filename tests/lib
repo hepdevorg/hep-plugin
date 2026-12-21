@@ -115,6 +115,19 @@ case $1 in
     cat "$FAKE_HEP/status-$env.json" 2>/dev/null || exit 1
     ;;
   version) cat "$FAKE_HEP/version.json" 2>/dev/null || exit 1 ;;
+  todo)
+    # As hep: nothing and exit 0 without an active, signed-in hepos Todo.
+    [ "$2 $3 $4" = 'prime --hook --env' ] || exit 2
+    [ ! -e "$FAKE_HEP/brief-hang" ] || exec sleep 6
+    if [ -e "$FAKE_HEP/brief-late" ]; then
+      sleep 3
+      echo 'a late brief' && : > "$FAKE_HEP/brief-told"
+      exit 0
+    fi
+    cat "$FAKE_HEP/brief-$5" 2>/dev/null
+    [ ! -e "$FAKE_HEP/brief-stuck" ] || exec sleep 6
+    [ ! -e "$FAKE_HEP/brief-fails" ]
+    ;;
   *) exit 2 ;;
 esac
 EOF
@@ -169,7 +182,8 @@ EOF
 # run_plugin_hook <kiro|antigravity> [<stdin>]: runs the hook as Kiro's or Antigravity's hooks.json
 # does, from the plugin root with the session's JSON object on stdin (by default a SessionStart
 # object whose cwd is the case's project) and XDG_STATE_HOME=$case_dir/state; sets status and
-# context (the text the hook injects, or INVALID when its output is not the harness's object).
+# context (the text the hook injects, or INVALID when its output is not the harness's object;
+# Antigravity's userMessage follows a \036, as the brief does in the plain-text harnesses).
 run_plugin_hook() {
   if [ "$#" -ge 2 ]; then
     printf '%s\n' "$2" > "$case_dir/in"
@@ -194,11 +208,13 @@ try:
             assert list(out) == ["additional_context"] and out["additional_context"]
             print(out["additional_context"])
     else:
-        # Antigravity: always an object; injectSteps with one systemMessage step when it has something to say.
+        # Antigravity: always an object; a systemMessage step with notices, then a userMessage step with the brief.
         out = json.loads(text)
         if out != {}:
-            assert list(out) == ["injectSteps"] and len(out["injectSteps"]) == 1
-            print(out["injectSteps"][0]["systemMessage"]["systemMessage"])
+            assert list(out) == ["injectSteps"] and out["injectSteps"]
+            steps = [(kind, value) for step in out["injectSteps"] for kind, value in step.items()]
+            assert [kind for kind, _ in steps] in (["systemMessage"], ["userMessage"], ["systemMessage", "userMessage"])
+            print("".join("\x1e" + value if kind == "userMessage" else value["systemMessage"] for kind, value in steps))
 except Exception:
     print("INVALID")
     print("#   not the SessionStart object " + harness + " takes: " + text, file=sys.stderr)
@@ -208,6 +224,9 @@ EOF
 signed_in() { status_json "$1" '' > "$case_dir/fake/status-$1.json"; } # signed_in <env>: hep signed in, no Gateway install
 signed_out() { # signed_out <env> [<gateway installs>]: hep's session signed out
   status_json "$1" "${2:-}" | sed 's/"signed_in":true/"signed_in":false/' > "$case_dir/fake/status-$1.json"
+}
+brief() { # brief <env>: an active, signed-in hepos Todo in the environment
+  printf 'hepos Todo workspace: HEP (w1)\nYou hold: HEP-7  Fix the "retry" \\ loop (lease expires 2026-12-21T12:00:00Z)\n' > "$case_dir/fake/brief-$1"
 }
 run_omp_hook() { # run_omp_hook [<env assignment>...]: runs the hook as omp's extension does; sets status and context (its stdout)
   run_harness_hook omp "$@"
@@ -259,9 +278,19 @@ const ctx = {
   ui: { notify: (text, level) => notices.push({ text, level }) },
 };
 if (kind !== "none") ctx.agent = { kind };
-for (const handler of handlers[event] ?? []) await handler({ type: event, reason }, ctx);
+for (const name of event.split(",")) {
+  for (const handler of handlers[name] ?? []) await handler({ type: name, reason }, ctx);
+}
+// What the model sees of a conversation then, on two requests in a row.
+const user = { role: "user", content: "Go", timestamp: 1 };
+const model = [];
+for (const messages of [[user], [user, { role: "assistant" }, { ...user, timestamp: 2 }], [{ role: "assistant" }]]) {
+  let seen = messages;
+  for (const handler of handlers.context) seen = (await handler({ messages: seen }, ctx))?.messages ?? seen;
+  model.push(seen);
+}
 const events = Object.keys(handlers).sort().map((name) => [name, handlers[name].length]);
-console.log(JSON.stringify({ events, execs, sent, notices, servers }));
+console.log(JSON.stringify({ events, execs, sent, notices, servers, model }));
 EOF
   for extension in "$case_dir"/plugin/*.ts; do :; done
   result=$(env -i PATH="$case_dir/bin:$case_path:$(dirname "$node")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \

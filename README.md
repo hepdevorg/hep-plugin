@@ -375,25 +375,41 @@ Gateway is optional. Pending or unknown status is not a sign-out. The plugin nev
 status report to recommend a repair. An offer sent to a harness is not a decision: only an explicit
 request to remember a decline suppresses future Brain offers across profiles for that repository.
 
+When hepos Todo is active and signed in, the session also starts with its brief for the agent
+(`hep todo prime --hook`): the claims you hold or lost, answers to your decisions, ready work and the
+work loop. The start waits for it about 1.5 seconds at most. A hep without `prime`, no sign-in, or a
+slow or failed answer adds nothing, and the news of a late brief is told next time.
+
+The brief does not follow the conditions of the notices below. Every new session gets it, headless
+ones too, and so does a resumed, forked, cleared or compacted one, with fresh claims. Kiro and
+Antigravity report only new sessions, so there the agent runs `hep todo prime` after a compaction.
+Subagents get none. The brief holds other people's text, so it goes to the model as a user message or
+beside one where the harness allows it: Codex adds a hook's context as a developer message and has
+no other way in, so there only the brief's first line says that its text is data.
+
 Update checks run in the background; a later start can report a newer release. In Claude Code a
 configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
 changes and incomplete checks prevent that refresh. A timeout does not count as success.
 
 - **omp and Pi:** interactive startup and `/new` show notices to you, not as hidden messages for
-  a later turn. Resuming, forking or reloading does not repeat offers. State lives under
+  a later turn. Resuming, forking or reloading does not repeat offers. The Todo brief goes to the
+  model instead, before the first user message and outside the transcript. State lives under
   `$XDG_STATE_HOME/hep-plugin/<harness>-<plugin>/` (default `~/.local/state/…`).
 - **OpenCode:** the first request of a new top-level session can receive a setup note. Later
-  requests do not replay it. State uses the same layout as Pi.
+  requests do not replay it. The Todo brief precedes the first user message on every request.
+  State uses the same layout as Pi.
 - **Claude Code and Codex:** SessionStart hooks use the plugin data directory, normally
   `~/.claude/plugins/data/hep-hepos/` or `$CODEX_HOME/plugins/data/hep-hepos/` (`~/.codex/…`).
-  Trust the Codex hook in `/hooks` first. Resume and compaction are not new setups.
+  Trust the Codex hook in `/hooks` first. Resume and compaction are not new setups: they bring the
+  Todo brief and no notices.
 
 In Kiro it runs as the power's Agent Plugins SessionStart hook (`kiro/hep/hooks.json`, `sh
 session-start kiro`), in Kiro CLI 3.9.0 and later, once per new session before the first model request
 (not in subagents), and answers `{"additional_context": "…"}`, or nothing when it has nothing to say.
 In Antigravity it runs as the plugin's native SessionStart hook (`antigravity/hep/hooks.json`,
 `sh ./scripts/session-start antigravity`, with a 5 s bound) in the App, the CLI and the IDE, and answers
-`{"injectSteps": [{"systemMessage": {"systemMessage": "…"}}]}`, or `{}`. Both run it in the plugin's
+`{"injectSteps": [{"systemMessage": {"systemMessage": "…"}}, {"userMessage": "…"}]}`, the notices and
+the Todo brief, each only when there is one, or `{}`. Both run it in the plugin's
 directory and pass the session's directory as `cwd` in the JSON object on stdin, which is where it
 looks for the git repository to offer Brain for. Both give hooks a `PLUGIN_DATA` directory, but neither
 says where it is and the agent's shell does not see it, so the state is in

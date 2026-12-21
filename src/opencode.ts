@@ -45,6 +45,7 @@ interface Context {
     get(input: { sessionID: string }): Promise<Session>;
     hook(name: "prompt", callback: (event: Prompt) => void): Promise<unknown>;
     hook(name: "context", callback: (call: ModelCall) => Promise<void>): Promise<unknown>;
+    hook(name: "compaction", callback: (event: { readonly sessionID: string }) => void): Promise<unknown>;
   };
 }
 
@@ -69,9 +70,10 @@ function skills(): Skill[] {
   });
 }
 
-function sessionStart(cwd: string): Promise<string> {
+// The script's notices and, after a record separator, the hepos Todo brief.
+function sessionStart(cwd: string, ...only: "brief"[]): Promise<string> {
   const { promise, resolve } = Promise.withResolvers<string>();
-  execFile("sh", [script, "{{harness}}", dataDir], { cwd, timeout: 3000 }, (error, stdout) =>
+  execFile("sh", [script, "{{harness}}", dataDir, ...only], { cwd, timeout: 5000 }, (error, stdout) =>
     resolve(error ? "" : stdout.trim()),
   );
   return promise;
@@ -108,16 +110,36 @@ export default {
     });
 
     // Context is rebuilt on each request, including after a plugin reload in a live session.
-    const started = new Map<string, boolean>();
+    const started = new Map<string, { brief: string; stale: boolean }>();
+    await ctx.session.hook("compaction", ({ sessionID }) => {
+      const session = started.get(sessionID);
+      if (session) session.stale = true;
+    });
     await ctx.session.hook("context", async (call) => {
-      if (!started.has(call.sessionID)) {
-        remember(started, call.sessionID, true);
-        if (!call.messages.some((message) => message.role === "assistant")) {
-          const text = await inSession(call.sessionID, (cwd) => conflict
-            ? Promise.resolve("Existing {{hepm}} is disabled or points elsewhere. Review /mcps before using it. No settings changed.")
-            : sessionStart(cwd));
-          if (text) call.system.push({ type: "text", text: `At this session's start ({{plugin}} plugin): ${text}` });
-        }
+      let session = started.get(call.sessionID);
+      if (!session || session.stale) {
+        const fresh = !session && !call.messages.some((message) => message.role === "assistant");
+        session ??= { brief: "", stale: false };
+        session.stale = false;
+        remember(started, call.sessionID, session);
+        const output = await inSession(call.sessionID, async (cwd) => {
+          if (fresh && !conflict) return sessionStart(cwd);
+          const [, brief = ""] = (await sessionStart(cwd, "brief")).split("\x1e");
+          const notice = "Existing {{hepm}} is disabled or points elsewhere. Review /mcps before using it. No settings changed.";
+          return `${fresh ? notice : ""}\x1e${brief}`;
+        });
+        const [notes, brief] = output.split("\x1e");
+        session.brief = brief || session.brief;
+        if (notes.trim()) call.system.push({ type: "text", text: `At this session's start ({{plugin}} plugin): ${notes.trim()}` });
+      }
+
+      // The brief holds other people's text, so it stays out of the system too: on every request,
+      // before the words of the first user message, or before everything when a compaction left none.
+      if (session.brief) {
+        const part = { type: "text", text: session.brief };
+        const first = call.messages.findIndex((message) => message.role === "user");
+        if (first < 0) call.messages.unshift({ role: "user", content: [part] });
+        else call.messages[first] = { ...call.messages[first], content: [part, ...call.messages[first].content] };
       }
 
       // Only the latest user message can receive references. Replace its read-only parts on
