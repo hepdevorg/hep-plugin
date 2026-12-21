@@ -48,7 +48,7 @@ if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
   fail "the tag $tag exists"
 fi
 
-generated='src plugins omp .omp-plugin pi opencode codex .agents/plugins kiro antigravity package.json'
+generated='src plugins omp .omp-plugin pi opencode codex .agents/plugins kiro antigravity hermes openclaw package.json'
 start=$(git rev-parse HEAD)
 pi_qa=$(git rev-parse --verify --quiet refs/heads/pi-qa || true)
 restore() {

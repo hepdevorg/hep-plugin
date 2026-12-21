@@ -1,3 +1,7 @@
+# Hermes loads the Python modules directly from linked plugin directories.
+/hermes/**/__pycache__/
+/src/hermes/**/__pycache__/
+
 # Logs
 logs
 *.log

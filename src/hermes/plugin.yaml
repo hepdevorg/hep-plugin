@@ -1,0 +1,6 @@
+name: {{plugin}}
+version: "{{version}}"
+kind: standalone
+requires_hermes: ">=1.0.8"
+description: hepos {{env}} commands, local diagnostics and skills for Hermes Agent
+author: hepos

@@ -1,12 +1,12 @@
 # hep-plugin
 
 The `hepos` plugin marketplace for Claude Code, omp and Codex, the `hep` package for Pi, the `hep`
-plugin for OpenCode, the `hep` power for Kiro and the `hep` plugin for Antigravity. Its `hep` plugin
-leaves the harness ready to
-work with hepos: models through the hepos Gateway, hepm's tools (Brain's included), the workspace's
-Registry skills and agents, built-in skills that teach the agent hepos, and a notice when the plugin or
-`hep` has a newer release (in Kiro and Antigravity, which hep sets up no Gateway or Registry for, hepm,
-the built-in skills and the notices). Terms are defined in [GLOSSARY.md](GLOSSARY.md); the design is in the
+plugin for OpenCode, the `hep` power for Kiro and native plugins for Antigravity,
+[Hermes Agent](#hermes-agent) and [OpenClaw](#openclaw). All include skills and support hepm's
+tools, including Brain. All except Kiro and Antigravity support hepos Gateway models.
+Hermes and OpenClaw use explicit local commands instead of session-start notices and support
+Registry discovery through hepm, not `hep install registry`. Terms are defined in
+[GLOSSARY.md](GLOSSARY.md); the design is in the
 [spec](https://github.com/hepdevorg/planning/blob/main/products/hep-plugin/spec.md).
 
 ## Install
@@ -18,7 +18,7 @@ would change and asks first. Sign in privately in the harness or your own termin
 
 **No working model?** [Install hep](https://github.com/hepdevorg/hep-cli#install) if needed,
 then run `hep doctor --harness omp --env prod` in a terminal. Substitute `claude-code`, `pi`,
-`opencode`, `codex`, `kiro` or `antigravity` as appropriate, `qa` for `hep-qa`, and add
+`opencode`, `codex`, `kiro`, `antigravity`, `hermes` or `openclaw` as appropriate, `qa` for `hep-qa`, and add
 `--omp-profile work` for a named omp profile. This is an offline check. Add `--probe` for
 bounded authenticated reads with existing CLI credentials, not a paid model turn. Older hep:
 use `hep status --json --env prod` for install details; it can contact services. Check live
@@ -86,7 +86,8 @@ command never submits it or replaces an existing draft. Use the scoped terminal 
 agents; only hep writes configuration. No panel opens in automation.
 
 The plugin never writes omp's configuration: `hep` does. omp upgrades a marketplace plugin when the
-catalog's version changes: run `omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
+catalog's version changes. `upgrade` alone can reinstall the cached version. Run
+`omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
 (`omp --profile <name> plugin …` for a named profile) when the plugin tells you a release is out, or
 set `marketplace.autoUpdate: auto` in omp's settings to upgrade at start (omp refreshes catalogs older
 than a day). If expired access left a cached Gateway catalog, the first successful Gateway
@@ -206,6 +207,89 @@ conversation. `antigravity/hep` is a plugin of its own directory, so `agy plugin
 antigravity/hep` passes without the warnings Antigravity gives repositories that mix several tools'
 files in one plugin.
 
+### Hermes Agent
+
+For [Nous Research Hermes Agent](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
+1.0.8, start in a trusted checkout of this repository. Hermes loads commands and
+[model providers](https://hermes-agent.nousresearch.com/docs/developer-guide/model-provider-plugin/)
+separately. In your intended profile, first check that neither destination exists. Use a checkout
+you control: Hermes runs the linked code.
+
+```sh
+plugins="${HERMES_HOME:-$HOME/.hermes}/plugins"
+mkdir -p "$plugins/model-providers"
+ln -s "$PWD/hermes/hep" "$plugins/hep"
+ln -s "$PWD/hermes/hep/provider" "$plugins/model-providers/hep"
+hermes plugins enable hep --no-allow-tool-override
+hermes hep doctor
+```
+
+`hermes hep setup` and `hermes hep workspace` work without a model in the default in-process
+plugin mode. In chat, `/hep` provides guidance only. Ask Hermes to load `hep:hep-setup` or
+`hep:hep-doctor` with `skill_view`. For an upgrade stop Hermes, update both links together to
+a reviewed checkout, then restart. Remove only your own links when uninstalling.
+
+For models use a scoped `HEPOS_GATEWAY_API_KEY` in your private runtime or
+[opt in to CLI login](#private-provider-access) with `export HEPOS_HERMES_AUTH=login`.
+Run `hermes hep gateway models`. In chat use `/model <full-id> --provider hep --session`.
+Use the provider's own endpoint. Don't combine it with `--base-url`, a custom alias or a
+credential pool. Hermes can probe a user-supplied endpoint before provider request hooks run.
+For tools, inspect `hermes mcp list` first. Only if absent, in a private terminal run
+`hermes mcp add hepm https://gw.mcp.hep.dev/ --auth oauth` and complete consent.
+Don't continue without authentication. For an existing matching server use `hermes mcp login hepm`.
+Run `hermes mcp test hepm` and check the tools in a fresh session.
+
+### OpenClaw
+
+For [OpenClaw](https://docs.openclaw.ai/plugins/building-plugins) 2026.12.17, start in a trusted
+checkout. Inspect `openclaw plugins list` for conflicts. Review the source and capabilities
+before accepting installation:
+
+```sh
+openclaw plugins install "$PWD/openclaw/hep"
+openclaw hep doctor
+```
+
+For noninteractive installation after review, add `--force --accept-capabilities`. This also
+authorizes replacing an existing plugin. Repeat installation from a reviewed checkout to upgrade;
+`openclaw plugins update` skips local path installations.
+Restart the OpenClaw Gateway after configuration changes. Use `openclaw hep setup` and
+`openclaw hep workspace` locally. On command-enabled Gateway channels `/hep` returns static
+guidance. **Use the terminal command for model-free checks:** `openclaw tui --local` and agent
+messages can send slash commands to a model instead. Use `/skill hep-setup` or `/skill hep-doctor`
+for guided checks.
+
+Choose a key for the intended agent with `openclaw models auth paste-api-key --provider hep --agent main`,
+supply `HEPOS_GATEWAY_API_KEY` privately to the service, or [opt in to CLI login](#private-provider-access)
+with `openclaw models auth login --provider hep --method hep-login --agent main` in a terminal.
+Refresh with `openclaw models list --all --provider hep --refresh --agent main`, then use
+`/model hep/<full-id>` in chat. To disconnect the agent's login use
+`openclaw models auth logout hep:hep-login --agent main`. Replace `main` with the intended agent.
+For tools, inspect `openclaw mcp list` first. Only add an absent server:
+
+```sh
+openclaw mcp add hepm --url https://gw.mcp.hep.dev/ --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --no-probe
+openclaw mcp login hepm
+openclaw mcp doctor hepm
+```
+
+Check the intended agent's tool permissions. A configured server isn't proof of tool discovery.
+
+### Private provider access
+
+In Hermes and OpenClaw use **one** credential source. For CLI login, check that
+`hep gateway token --help` lists your harness, then run `hep login --env prod` privately
+and enable the option above. Do not invoke the token helper yourself. Keep `hep` on the
+host's trusted PATH. Earlier CLIs can use the plugin's scoped key path without this helper.
+A CLI workspace switch affects login-backed requests, not native hepm OAuth or independent
+keys. Restart and verify destinations before combining services. Keep slashes inside model IDs.
+
+Do not connect a personal account on a shared bot. Limit who may use the agent and its
+tools **before** sign-in. The two plugins don't run coding-session hooks in chat. They
+offer Brain on request and approved Registry search and review via hepm. `mcp` alone
+covers registered servers; product tools require `mcp.read` or `mcp.write`. Review these
+permissions at sign-in. Neither plugin requests `mcp.admin`.
+
 ### The hepos team: `hep-qa`
 
 `hep` is for customers and talks to prod. The hepos team dogfoods QA with `hep-qa`, the same plugin
@@ -256,6 +340,13 @@ https://github.com/hepdevorg/hep-plugin/tree/main/antigravity/hep-qa` (skills `/
 on, MCP server `hep-qa_hepm`). Kiro requires a version and Antigravity warns without one, so there
 `hep-qa` carries hep's release version, but it is never released and follows `main` like `hep`; both
 can be installed next to `hep`.
+
+For Hermes and OpenClaw replace the plugin directory and command `hep` with `hep-qa` (not the
+`hep` CLI executable), provider `hep` with `hep-qa-infra`, server `hepm` with `hepm-qa` and
+the URL with `https://gw.mcp.qa.hep.dev/`. Use `--env qa`, `HEPOS_QA_GATEWAY_API_KEY`,
+`HEPOS_QA_HERMES_AUTH=login` or `openclaw models auth login --provider hep-qa-infra --method hep-login --agent main` as applicable.
+Hermes's provider link must be named `hep-qa-infra`. Skills are `hep-qa:hep-qa-setup`
+in Hermes and `/skill hep-qa-setup` in OpenClaw.
 
 **In Claude Code, enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
 decides whether it points at prod or QA. When `hep status` shows Claude Code set up for both, the session-start
@@ -414,6 +505,7 @@ src/                              the Plugin source; edit only here
   extension.ts                      the omp and Pi session-start extension (a template)
   opencode.ts                       the OpenCode plugin's server part (a template)
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)
+  hermes/, openclaw/                native plugin and provider templates
   skills/                           own skills (templates) and Built-in skills
   skills.lock                       the pinned hepdevorg/skills commit and its skills
 plugins/hep/, plugins/hep-qa/     the Claude Code plugins (generated)
@@ -423,6 +515,8 @@ opencode/hep/, opencode/hep-qa/   the OpenCode plugins (generated)
 codex/hep/, codex/hep-qa/         the Codex plugins (generated)
 kiro/hep/, kiro/hep-qa/           the Kiro powers (generated)
 antigravity/hep/, antigravity/hep-qa/  the Antigravity plugins (generated)
+hermes/hep/, hermes/hep-qa/       Hermes plugins with separate provider entry points (generated)
+openclaw/hep/, openclaw/hep-qa/   OpenClaw plugin packages (generated)
 scripts/generate                  generates every plugin from src/
 scripts/pi-qa                     moves branch pi-qa to HEAD's pi/hep-qa
 scripts/release                   releases hep
@@ -449,11 +543,15 @@ Claude Code follows `main` by commit SHA), `hooks/hooks.json` and `brain-decline
 (with the release version in both plugins), `mcp.json`, `hooks.json` and `dev.kiro/INSTRUCTIONS.md`
 from `src/kiro-instructions.md`; for Antigravity the native `plugin.json` (with the release version in
 both plugins), `mcp_config.json` and `hooks.json`.
+Hermes and OpenClaw instead get the rendered `src/<harness>/` tree, `env` and skills, without
+`session-start` or `.mcp.json`. Both environments carry the release version. `plugin_provider`
+selects their template blocks; `gateway_url`, `gateway_key` and `realm` identify the compiled
+origin, environment variable name and CLI credential realm.
 It also writes `.omp-plugin/marketplace.json`, `.agents/plugins/marketplace.json` (the Codex catalog,
 listing the plugins of the omp one) and the root `package.json`, the prod Pi package.
 
 Own skills are templates. `{{name}}` is replaced by a value of the plugin being written: `plugin`,
-`other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (hep only),
+`other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (hep and both native provider packages),
 `hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `accounts_console` (hepos
 Accounts' console origin), `provider` (the Gateway's
 model provider, `hep` or `hep-qa-infra`), `data` (the session start's
@@ -464,7 +562,8 @@ how the user starts that skill in the harness (`/hep:setup`, `/skill:hep-setup`,
 `$hep:setup`, `/hep-setup`), and fails when the harness does not get it. A line `{{#if <a>,<b>}}` keeps the lines up to `{{else}}` or `{{/if}}` when the plugin's harness,
 environment or `versioned` is one of the names; blocks nest, and each has at most one `{{else}}`. A skill whose frontmatter has
 `harnesses: <harness>…` is written only for those (`reload-models` is Claude Code only). Built-in skills
-are copied as they are. In Claude Code and Codex, which prefix a plugin's skills with its name
+are copied as they are, with a host-specific usage note in Hermes and OpenClaw.
+In Claude Code and Codex, which prefix a plugin's skills with its name
 themselves, skills keep their names (`/hep:setup`, `$hep:setup`); elsewhere they are
 `<plugin>-<name>`, and a Built-in `hepos-<name>` becomes `<plugin>-<name>`; the folder name always
 equals the frontmatter `name`.

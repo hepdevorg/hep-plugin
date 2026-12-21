@@ -102,6 +102,13 @@ check 'release 9.1.0: Codex gets the release in its manifest, hep-qa still none'
   eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/codex/hep/.codex-plugin/plugin.json") $(grep -c '"version"' "$release/codex/hep-qa/.codex-plugin/plugin.json")" '9.1.0 0'
 check 'release 9.1.0: Kiro and Antigravity get the release in both manifests, which need a version' \
   eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/kiro/hep/plugin.json" "$release/kiro/hep-qa/plugin.json" "$release/antigravity/hep/plugin.json" "$release/antigravity/hep-qa/plugin.json" | tr '\n' ' ')" '9.1.0 9.1.0 9.1.0 9.1.0 '
+for plugin in hep hep-qa; do
+  check "release 9.1.0: Hermes $plugin and its provider stay at the same release" \
+    eq "$(grep -h '^version:' "$release/hermes/$plugin/plugin.yaml" "$release/hermes/$plugin/provider/plugin.yaml" | tr -d '\"' | tr '\n' ' ')" 'version: 9.1.0 version: 9.1.0 '
+  check "release 9.1.0: OpenClaw $plugin package and plugin versions match" \
+    "$python" -c 'import json, sys; assert all(json.load(open(path))["version"] == "9.1.0" for path in sys.argv[1:])' \
+      "$release/openclaw/$plugin/package.json" "$release/openclaw/$plugin/openclaw.plugin.json"
+done
 check 'release 9.1.0: pi-qa'"'"'s root is the released QA Pi package' \
   eq "$(git -C "$release" rev-parse 'pi-qa^{tree}')" "$(git -C "$release" rev-parse 'hep--v9.1.0:pi/hep-qa')"
 check 'release 9.1.0: pi-qa builds on the previous pi-qa, so it is pushed without force' \

@@ -27,7 +27,7 @@ check 'generate: plugins/hep-qa keeps the reload-models skill' [ -f "$tree/plugi
 built_in=$(sed -n 's/^skill hepos-\(.*\)$/hepos-\1 \1/p; s/^skill \(.*\)$/\1/p' "$tree/src/skills.lock" | tr '\n' ' ')
 
 for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa opencode/hep opencode/hep-qa codex/hep codex/hep-qa \
-  kiro/hep kiro/hep-qa antigravity/hep antigravity/hep-qa; do
+  kiro/hep kiro/hep-qa antigravity/hep antigravity/hep-qa hermes/hep hermes/hep-qa openclaw/hep openclaw/hep-qa; do
   dir=$tree/$plugin_dir
   case $plugin_dir in
     */hep) env=prod mcp=https://gw.mcp.hep.dev/ ;;
@@ -56,6 +56,11 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
     contains "$doctor" '{"uri":"hepm://workspace/identity"}'
   case $harness in
     kiro | antigravity) ;;
+    hermes | openclaw)
+      check "$plugin_dir: Setup requests native OAuth for its own endpoint" \
+        contains "$setup" "$mcp --auth oauth"
+      check "$plugin_dir: Doctor targets the matching server" contains "$doctor" "$harness mcp login $server"
+      ;;
     *)
       case $harness in
         claude-code) login="select \`$server\` and choose Authenticate" ;;
@@ -70,6 +75,10 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
       ;;
   esac
   case $plugin_dir in
+    hermes/* | openclaw/*)
+      check "$plugin_dir: no automatic coding session hook on chat hosts" [ ! -e "$dir/scripts/session-start" ]
+      check "$plugin_dir: no second implicit MCP connection" [ ! -e "$dir/.mcp.json" ]
+      ;;
     pi/* | opencode/*) check "$plugin_dir: no .mcp.json (the harness reads none; the extension or plugin registers hepm)" [ ! -e "$dir/.mcp.json" ] ;;
     kiro/*) check "$plugin_dir: hepm is the only server of the 1.1 mcp.json, streamable HTTP at the $env URL, and no .mcp.json" \
       eq "$(json_field "$dir/mcp.json" '(j["$schema"], [(k, v) for k, v in j["mcpServers"].items()])'):$([ -e "$dir/.mcp.json" ] && echo has)" \
@@ -83,8 +92,10 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
       eq "$(json_field "$dir/.mcp.json" '[(k, v["type"], v["url"]) for k, v in j["mcpServers"].items()]')" "[('hepm-qa', 'http', '$mcp')]" ;;
     *) check "$plugin_dir: hepm is the $env URL" eq "$(json_field "$dir/.mcp.json" 'j["mcpServers"]["hepm"]["url"]')" "$mcp" ;;
   esac
-  check "$plugin_dir: the session start script is src/'s, executable" cmp "$tree/src/scripts/session-start" "$dir/scripts/session-start"
-  check "$plugin_dir: the session start script stays executable" [ -x "$dir/scripts/session-start" ]
+  if [ "$harness" != hermes ] && [ "$harness" != openclaw ]; then
+    check "$plugin_dir: the session start script is src/'s, executable" cmp "$tree/src/scripts/session-start" "$dir/scripts/session-start"
+    check "$plugin_dir: the session start script stays executable" [ -x "$dir/scripts/session-start" ]
+  fi
   misnamed=''
   for skill in "$dir"/skills/*/SKILL.md; do
     folder=$(basename "$(dirname "$skill")")
@@ -92,7 +103,7 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   done
   check "$plugin_dir: each skill's frontmatter name is its folder name" eq "$misnamed" ''
   leftover=''
-  for file in "$dir"/*.ts "$dir"/skills/*/SKILL.md; do
+  for file in "$dir"/*.ts "$dir"/*.js "$dir"/*.py "$dir"/*.json "$dir"/*.yaml "$dir"/provider/* "$dir"/skills/*/SKILL.md; do
     folder=$(basename "$(dirname "$file")")
     case " $built_in " in *" $folder "* | *" ${folder#hep-} "* | *" ${folder#hep-qa-} "*) continue ;; esac
     [ ! -f "$file" ] || ! grep -q '{{' "$file" || leftover="$leftover $file"
@@ -270,6 +281,11 @@ check 'generate --check: fails when an Antigravity output was edited' refuses_st
 
 # --- Templates ------------------------------------------------------------------------
 
+scratch hermes_cache
+mkdir "$stale/hermes/hep/__pycache__"
+touch "$stale/hermes/hep/__pycache__/__init__.cpython-314.pyc"
+check 'generate: loading a linked Hermes plugin does not invalidate its source tree' "$stale/scripts/generate" --check
+
 scratch dangling
 printf '\nSee the {{skill:reload-models}} skill.\n' >> "$stale/src/skills/doctor/SKILL.md"
 check 'generate: refuses a {{skill:…}} naming a skill the harness does not get' refuses_generating
@@ -290,11 +306,11 @@ mkdir "$stale/src/skills/brain"
 printf -- '---\nname: brain\ndescription: x\n---\n' > "$stale/src/skills/brain/SKILL.md"
 check 'generate: refuses an own skill named like a Built-in one outside Claude Code (brain, hepos-brain)' refuses_generating
 scratch failed
-before=$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents kiro antigravity package.json -type f -exec cksum {} + | sort)
+before=$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents kiro antigravity hermes openclaw package.json -type f -exec cksum {} + | sort)
 printf '\n{{nonesuch}}\n' >> "$stale/src/skills/setup/SKILL.md"
 "$stale/scripts/generate" > /dev/null 2>&1
 check 'generate: a failed run leaves the committed plugins as they were' \
-  eq "$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents kiro antigravity package.json -type f -exec cksum {} + | sort)" "$before"
+  eq "$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents kiro antigravity hermes openclaw package.json -type f -exec cksum {} + | sort)" "$before"
 
 scratch conditions
 mkdir "$stale/src/skills/fixture"

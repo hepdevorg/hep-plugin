@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { doctor, registerCommands, workspace } from "../openclaw/hep-qa/commands.js";
+import { discoveryRequest, prepareRuntimeAuthV2, projectRows } from "../openclaw/hep-qa/gateway.js";
+import * as prod from "../openclaw/hep/gateway.js";
+
+const provider = "hep-qa-infra";
+const baseUrl = "https://gw.llm.qa.hep.dev/v1";
+const model = { id: "hep/virtual/implementation", provider, baseUrl };
+const key = `hep_${"A".repeat(88)}`;
+const profileId = `${provider}:hep-login`;
+const marker = `${provider}-local-login`;
+
+function cli(t) {
+  const dir = mkdtempSync(join(tmpdir(), "hep-openclaw-"));
+  const { HOME, PATH } = process.env;
+  t.after(() => {
+    for (const [name, value] of Object.entries({ HOME, PATH })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.HOME = process.env.PATH = dir;
+  return {
+    install(body) {
+      writeFileSync(join(dir, "hep"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HOME/calls"\n${body}\n`, { mode: 0o700 });
+    },
+    calls() {
+      const file = join(dir, "calls");
+      return existsSync(file) ? readFileSync(file, "utf8").trimEnd().split("\n") : [];
+    },
+  };
+}
+
+test("catalog projects slugs, translated rows and their limits without inventing extra member choices", () => {
+  const rows = projectRows([
+    { id: model.id, display_name: "Implementation", members: ["vendor/first"] },
+    { id: "vendor/first", model_slug: model.id, protocols: ["messages"], context_length: 96000, supported_reasoning_levels: ["low", "high"] },
+    { id: "vendor/no-limit", supported_endpoint_types: ["openai"] },
+    { id: "vendor/embed", protocols: ["embeddings"] },
+    { id: "vendor/no-limit", context_length: 0 }, { id: "unsafe\nmodel" }, null,
+  ]);
+  assert.deepEqual(rows.map(r => r.id), [model.id, "vendor/no-limit"]);
+  assert.equal(rows[0].contextWindow, 96000);
+  assert.equal(rows[0].reasoning, true);
+  assert.deepEqual(rows[0].compat.supportedReasoningEfforts, ["low", "high"]);
+  assert.equal(rows[1].contextWindow, undefined);
+});
+
+test("agent discovery uses resolved credentials only and never serializes them into provider configuration", async () => {
+  assert.equal(await discoveryRequest({}, { apiKey: "HEPOS_QA_GATEWAY_API_KEY" }), undefined);
+  const request = await discoveryRequest({}, { apiKey: "secret-ref", discoveryApiKey: key });
+  assert.equal(request.endpoint, `${baseUrl}/models?view=harness`);
+  assert.deepEqual(request.buildRequestHeaders(request), { Authorization: `Bearer ${key}`, "X-Harness-ID": "openclaw" });
+  assert.equal(request.apiKey, undefined);
+  assert.equal(request.providerConfig.api, "openai-completions");
+  assert.equal(request.providerConfig.baseUrl, baseUrl);
+  assert.ok(!JSON.stringify(request.providerConfig).includes(key));
+  const runtime = await prepareRuntimeAuthV2({ provider, model, apiKey: key });
+  assert.equal(runtime.apiKey, key);
+  assert.equal(runtime.request.headers["X-Harness-ID"], "openclaw");
+  assert.equal(await prod.prepareRuntimeAuthV2({ provider, model, apiKey: key }), undefined);
+});
+
+test("overrides and cross-profile markers cannot acquire a CLI token or redirect a key", async t => {
+  const fixture = cli(t);
+  fixture.install("echo unexpected");
+  const override = { baseUrl: `${baseUrl}.example` };
+  const config = { models: { providers: { [provider]: override } } };
+  for (const apiKey of [key, marker]) {
+    await assert.rejects(discoveryRequest({ config }, { discoveryApiKey: apiKey, profileId }), /endpoint/);
+    await assert.rejects(prepareRuntimeAuthV2({ provider, model: { ...model, ...override }, profileId, apiKey }), /endpoint/);
+  }
+  await assert.rejects(discoveryRequest({}, { discoveryApiKey: marker, profileId: "hep:hep-login" }), /scoped/);
+  await assert.rejects(prepareRuntimeAuthV2({ provider, model, apiKey: marker }), /scoped/);
+  assert.deepEqual(fixture.calls(), []);
+});
+
+test("login profile refreshes at each effect, pins the environment, and suppresses subprocess output on failure", async t => {
+  const fixture = cli(t);
+  fixture.install("echo temporary-one");
+  const first = await discoveryRequest({}, { discoveryApiKey: marker, profileId });
+  assert.equal(first.discoveryApiKey, "temporary-one");
+  assert.ok(!JSON.stringify(first.providerConfig).includes("temporary-one"));
+  const ctx = { provider, model, apiKey: marker, profileId };
+  fixture.install("echo temporary-two");
+  assert.equal((await prepareRuntimeAuthV2(ctx)).apiKey, "temporary-two");
+  fixture.install("echo sensitive-stdout; echo sensitive-stderr >&2; exit 5");
+  await assert.rejects(prepareRuntimeAuthV2(ctx), error => /sign-in/.test(error.message) && !error.stack.includes("sensitive-"));
+  assert.deepEqual(fixture.calls(), Array(3).fill("gateway token --harness openclaw --auth login --env qa --realm qa.hep.dev"));
+});
+
+test("even authorized direct chat returns guidance without invoking local commands or echoing arguments", async t => {
+  const fixture = cli(t);
+  fixture.install("echo private");
+  let command;
+  registerCommands({ registerCommand(value) { command = value; }, registerCli() {} });
+  for (const args of ["workspace", "doctor", "gateway", "workspace private", "__proto__"]) {
+    const reply = await command.handler({ args, isAuthorizedSender: true, senderId: "do-not-show", channel: "telegram" });
+    assert.match(reply.text, /openclaw hep-qa/);
+    assert.doesNotMatch(reply.text, /workspace private|do-not-show|signed out|credential present/i);
+  }
+  assert.deepEqual(fixture.calls(), []);
+});
+
+test("doctor rejects mixed reports and does not forward arbitrary diagnostic text", () => {
+  const checks = [
+    { id: "cli.session", state: "failed", reason: "signed_out", source: "credential_store", action: "secret" },
+    { id: "brain.config", state: "skipped", reason: "not_configured", source: "checkout" },
+  ];
+  const report = { harness: "openclaw", environment: "qa", schema_version: 1, checks };
+  const output = doctor(JSON.stringify(report));
+  assert.match(output, /Signed out/);
+  assert.doesNotMatch(output, /secret/);
+  for (const change of [{ environment: "prod" }, { harness: "hermes" }, { schema_version: 2 }, { checks: [...checks, checks[0]] },
+    { checks: [{ ...checks[0], source: "harness" }, checks[1]] }]) {
+    assert.match(doctor(JSON.stringify({ ...report, ...change })), /unavailable/);
+  }
+});
+
+test("workspace shows exactly one matching current membership and excludes terminal and markup injection", () => {
+  const current = { current: true, id: "3bdce098-fbfb-44fd-8a5e-ad0d076ac37a", name: "Team One" };
+  const show = (workspaces, env = "qa") => workspace(JSON.stringify({ env, workspaces }));
+  assert.match(show([current]), /Team One/);
+  assert.match(show([current], "prod"), /unavailable/);
+  assert.match(show([current, current]), /unavailable/);
+  assert.match(show([{ ...current, current: false }]), /unavailable/);
+  assert.doesNotMatch(show([{ ...current, name: "\u001b[31m<script>\nprivate" }]), /\u001b|<script>|private/);
+});

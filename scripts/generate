@@ -5,7 +5,7 @@
 # harness and Plugin environment, the plugin directory (plugins/<plugin> for Claude
 # Code, omp/<plugin> for omp, pi/<plugin> for Pi, opencode/<plugin> for OpenCode,
 # codex/<plugin> for Codex, kiro/<plugin> for Kiro, antigravity/<plugin> for
-# Antigravity); the omp catalog, .omp-plugin/marketplace.json, from
+# Antigravity, hermes/<plugin> and openclaw/<plugin>); the omp catalog, .omp-plugin/marketplace.json, from
 # src/omp-marketplace.json with each plugin's source and the released plugin's version;
 # the Codex catalog, .agents/plugins/marketplace.json; and package.json, the Pi package
 # of the repository root, which loads pi/hep.
@@ -27,7 +27,7 @@ use JSON::PP;
 
 my $root = abs_path(dirname(__FILE__) . '/..');
 my $src = "$root/src";
-my @managed = ('plugins', 'omp', '.omp-plugin', 'pi', 'opencode', 'codex', '.agents/plugins', 'kiro', 'antigravity', 'package.json');
+my @managed = qw(plugins omp .omp-plugin pi opencode codex .agents/plugins kiro antigravity hermes openclaw package.json);
 
 my %plugin_of = (prod => 'hep', qa => 'hep-qa');
 my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hep.dev/');
@@ -64,6 +64,18 @@ my %harnesses = (
     dir => 'codex',
     config => q{Codex's `config.toml`, its profiles or its MCP servers},
     registry_kinds => 'skills and agents',
+  },
+  hermes => {
+    name => 'Hermes Agent',
+    dir => 'hermes',
+    config => q{Hermes's plugins, model providers or profile configuration},
+    plugin_provider => 1,
+  },
+  openclaw => {
+    name => 'OpenClaw',
+    dir => 'openclaw',
+    config => q{OpenClaw's plugins, credentials, agent profiles or Gateway configuration},
+    plugin_provider => 1,
   },
   # hep has no Gateway or Registry install for Kiro and Antigravity: they get hepm, the skills and the session start.
   kiro => {
@@ -188,6 +200,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   my $codex = $harness eq 'codex';
   my $kiro = $harness eq 'kiro';
   my $antigravity = $harness eq 'antigravity';
+  my $plugin_provider = $h->{plugin_provider};
   # Claude Code and Codex prefix a plugin's skills with the plugin's name themselves.
   my $namespaced = $claude || $codex;
   my %vars = (
@@ -213,6 +226,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   $vars{hepm} = {
     'claude-code' => "plugin:$plugin:hepm", omp => "$plugin:hepm", pi => $hepm_name, opencode => $hepm_name, codex => $hepm_name,
     kiro => "power-$plugin-hepm", antigravity => "${plugin}_hepm",
+    hermes => $hepm_name, openclaw => $hepm_name,
   }->{$harness};
   $vars{hepm_sign_in} = {
     'claude-code' => "run `/mcp`, select `$vars{hepm}` and choose Authenticate",
@@ -223,7 +237,11 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     kiro => "Kiro opens the browser sign-in itself when the power first connects `$vars{hepm}`; `/mcp` in Kiro CLI (the MCP Servers view of the Kiro panel in Kiro IDE) shows whether it is connected",
     antigravity => "run `/plugin` in Antigravity CLI, expand `$plugin` under Installed and choose Sign in (`/mcp` shows hepm under Plugins, `[Authed]` once it is); in the Antigravity App, open `$plugin` under Plugins > Installed, which says Sign in required, and sign in",
   }->{$harness};
-  if ($kiro || $antigravity) {
+  if ($plugin_provider) {
+    $vars{gateway_url} = $env eq 'prod' ? 'https://gw.llm.hep.dev' : 'https://gw.llm.qa.hep.dev';
+    $vars{gateway_key} = $env eq 'prod' ? 'HEPOS_GATEWAY_API_KEY' : 'HEPOS_QA_GATEWAY_API_KEY';
+    $vars{realm} = $env eq 'prod' ? 'prod' : 'qa.hep.dev';
+  } elsif ($kiro || $antigravity) {
     $vars{install_command} = $kiro
       ? "Import power from a repository URL with `$repository_tree/kiro/$plugin`"
       : "`agy plugin install $repository_tree/antigravity/$plugin`";
@@ -241,12 +259,14 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     omp => "`omp plugin marketplace update hepos && omp plugin upgrade $plugin\@hepos`, then restart omp",
     pi => '`pi update --extensions`, then restart Pi',
     opencode => '`opencode plugin update`',
+    hermes => 'stop Hermes, point only the plugin and provider links you installed at the same reviewed release, then restart Hermes',
+    openclaw => "review the source and capabilities, then repeat `openclaw plugins install /absolute/path/to/openclaw/$plugin` and restart the Gateway",
     codex => '`codex plugin marketplace upgrade hepos`, then restart Codex',
     kiro => "Check for updates on the `$plugin` power in Kiro IDE's Powers panel, then Install updates (for a power installed from a clone: `git pull` in the clone, then `kiro-cli powers uninstall $plugin && kiro-cli powers install <clone>/kiro/$plugin`)",
     antigravity => "`agy plugin install $repository_tree/antigravity/$plugin`, which replaces the installed copy, then start a new conversation",
   }->{$harness};
-  $vars{version} = $version if $env eq 'prod';
-  my %conditions = ($harness => 1, $env => 1, versioned => $env eq 'prod');
+  $vars{version} = $version if $env eq 'prod' || $plugin_provider;
+  my %conditions = ($harness => 1, $env => 1, versioned => $env eq 'prod', plugin_provider => $plugin_provider);
 
   my (%name_of, %skills);
   for my $skill (@skills) {
@@ -259,6 +279,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     grep { $_ eq $name } values %name_of and fail("two skills of $plugin in $h->{name} are named $name");
     $name_of{$skill} = $name;
     $skills{$skill} = $claude ? "/$plugin:$name" : $codex ? "\$$plugin:$name" : $harness eq 'opencode' ? "\@$name"
+      : $harness eq 'hermes' ? "$plugin:$name" : $harness eq 'openclaw' ? "/skill $name"
       : $kiro || $antigravity ? "/$name" : "/skill:$name";
   }
 
@@ -270,10 +291,33 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $text = render(set_frontmatter($text, 'harnesses', undef), \%vars, \%conditions, \%skills, "src/skills/$skill/SKILL.md")
       unless $built_in{$skill};
     $text = set_frontmatter($text, 'name', $name_of{$skill});
+    if ($plugin_provider && $built_in{$skill}) {
+      # Pinned skills also describe installers for other harnesses. Keep their
+      # content intact but identify this host's connection and privacy boundary.
+      my $note = "In $h->{name} ($env), use `$skills{setup}` for connections and `$skills{doctor}` for checks. "
+        . "Use `$vars{provider}` from the plugin, `$hepm_name` via native OAuth, and Registry search through hepm. "
+        . "Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.";
+      $text =~ s/\A(---\n.*?^---\n)/$1\n$note\n/ms;
+    }
     spew("$to/SKILL.md", $text);
   }
 
   spew("$out/env", "$env\n");
+  if ($plugin_provider) {
+    # These packages can serve chat channels. They use opt-in commands, not
+    # the coding harnesses' automatic session context or project hooks.
+    my $from = "$src/$harness";
+    -d $from or fail("missing src/$harness");
+    find({ no_chdir => 1, wanted => sub {
+      my $file = $File::Find::name;
+      return if -d $file;
+      my $path = substr($file, length($from) + 1);
+      return if $path =~ m{(?:^|/)__pycache__/};
+      $path =~ /\.(?:js|mjs|py|json|yaml)$/ && !-l $file or fail("unexpected template: $file");
+      spew("$out/$path", render(slurp($file), \%vars, \%conditions, \%skills, $file));
+    } }, $from);
+    return;
+  }
   # Pi and OpenCode read no plugin .mcp.json: the extension (plugin) registers hepm. Codex does not
   # prefix a plugin's MCP servers, so there hepm has hep's names. Kiro and Antigravity have their own files.
   spew("$out/.mcp.json", json_text({ mcpServers => { ($codex ? $hepm_name : 'hepm') => { type => 'http', url => $hepm_url{$env} } } }))
@@ -440,7 +484,10 @@ sub generate {
 sub modes { # modes <directory>: its files' paths and executable bits
   my ($dir) = @_;
   my @list;
-  find({ no_chdir => 1, wanted => sub { push @list, ($File::Find::name =~ s/^\Q$dir\E//r) . (-x $_ ? ' x' : '') if -f } }, $dir) if -d $dir;
+  find({ no_chdir => 1, wanted => sub {
+    return if $dir eq "$root/hermes" && m{/__pycache__/};
+    push @list, ($File::Find::name =~ s/^\Q$dir\E//r) . (-x $_ ? ' x' : '') if -f;
+  } }, $dir) if -d $dir;
   return join "\n", sort @list;
 }
 
@@ -457,7 +504,8 @@ if (!@ARGV) {
   generate($work);
   my $stale = 0;
   for my $path (@managed) {
-    if (system("sh", "-c", q{diff -r "$1" "$2" >&2}, "sh", "$root/$path", "$work/$path") != 0 || modes("$root/$path") ne modes("$work/$path")) {
+    my @diff = ('diff', '-r', $path eq 'hermes' ? ('-x', '__pycache__') : ());
+    if (system("sh", "-c", q{exec "$@" >&2}, "sh", @diff, "$root/$path", "$work/$path") != 0 || modes("$root/$path") ne modes("$work/$path")) {
       print STDERR "generate: $path differs from what src/ generates\n";
       $stale = 1;
     }

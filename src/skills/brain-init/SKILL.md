@@ -1,9 +1,13 @@
 ---
 name: brain-init
+{{#if plugin_provider}}
+description: Set up hepos Brain on request for a trusted local Git repository and choose shared and personal scopes.
+{{else}}
 {{#if claude-code,omp,pi,opencode}}
 description: Set up hepos Brain for this Git repository, choose shared and personal scopes, enable or disable automatic task recall, or respond to the session-start Brain offer.
 {{else}}
 description: Set up hepos Brain for this Git repository, choose shared and personal scopes, or respond to the session-start Brain offer.
+{{/if}}
 {{/if}}
 ---
 
@@ -13,6 +17,10 @@ This plugin is built for hep's `{{env}}` environment: pass `--env {{env}}` to ev
 
 ## 1. Check the repository
 
+{{#if plugin_provider}}
+Proceed only with the owner in a trusted local session, never from a channel or unattended task.
+Confirm the selected CLI workspace and the exact checkout before reading or changing files.
+{{/if}}
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
 {{#if claude-code,omp,pi,opencode}}
 For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
@@ -28,6 +36,10 @@ hepos Brain skill recalls guidance on request.
 
 Ask the user: "Initialize hep brain here?" (yes or no).
 
+{{#if plugin_provider}}
+On **no**, stop. There is no automatic startup prompt in {{harness_name}}.
+
+{{else}}
 On **no**, stop. Only if the person asks to remember that choice for this repository, run:
 
 ```sh
@@ -39,6 +51,7 @@ repo=$(git rev-parse --show-toplevel) && data="{{data}}" && mkdir -p "$data" &&
 {{/if}}
 ```
 
+{{/if}}
 ## 3. Choose the scopes
 
 On **yes**, ask which Brain scopes the repository reads, as a multi-select:

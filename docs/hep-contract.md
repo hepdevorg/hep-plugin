@@ -1,7 +1,8 @@
 # What the plugin needs from hep
 
-The plugin never writes a harness's configuration: `hep` does every write and the plugin only runs
-it ([hep-cli ADR 0006](https://github.com/hepdevorg/hep-cli/blob/main/docs/adr/0006-hep-cli-owns-harness-configuration.md)).
+The plugin never writes a harness's configuration. `hep` owns the settings it manages
+([hep-cli ADR 0006](https://github.com/hepdevorg/hep-cli/blob/main/docs/adr/0006-hep-cli-owns-harness-configuration.md)).
+The person uses native commands for the harness's own plugin, provider and OAuth settings.
 `<env>` comes from the invoking plugin: `prod` for `hep`, `qa` for `hep-qa`. `<other>` is the
 opposite environment. `<provider>` is `hep` or `hep-qa-infra` respectively. Pass `--env <env>`
 on every environment-specific call. Version checks have no environment.
@@ -9,7 +10,7 @@ on every environment-specific call. Version checks have no environment.
 ## Doctor v1
 
 `hep doctor --harness <id> --env <env> [--omp-profile <profile>] [--probe] [--json]` accepts
-`claude-code`, `omp`, `pi`, `opencode`, `codex`, `kiro` and `antigravity`. Only omp takes a profile:
+`claude-code`, `omp`, `pi`, `opencode`, `codex`, `kiro`, `antigravity`, `hermes` and `openclaw`. Only omp takes a profile:
 one name, never `all`. Resolve `OMP_PROFILE` when set, otherwise `PI_PROFILE`; trim and use
 `default` when empty. Use the same profile through install, sign-in and verification.
 
@@ -37,6 +38,21 @@ Do not print raw subprocess output, credentials, private paths or sign-in links.
   Pause conflicting writes. Recheck after a switch and discard late responses from the old scope.
 - Registry receipts and Brain configuration do not prove that the harness loaded their content.
   Kiro and Antigravity have diagnostics but no Gateway or Registry installer.
+
+### Hermes Agent and OpenClaw
+
+The plugin supplies the native provider. No `hep install` record is expected. Only on explicit
+local opt-in, the provider pipes `hep gateway token --auth login --harness <id> --env <env> --realm <realm>`
+directly into its credential resolver (`prod` or `qa.hep.dev`). This requires a CLI that lists that
+ID in `hep gateway token --help`. Never print, persist or place the token on argv. A scoped key
+can instead be supplied to the host. Use the matching Gateway's `/v1/models?view=harness`,
+`X-Harness-ID: hermes` or `openclaw` and the complete model ID for Chat Completions.
+Do not infer model selection or a workspace from the helper or model list.
+
+The person adds `hepm` (`hepm-qa` in QA) with the native `mcp add` command and authorizes the
+HTTP endpoint with OAuth. `mcp` alone can list zero tools; first-party tools require `mcp.read`
+or `mcp.write`. No automatic client registration, sign-in, CLI stdio replacement or scope change
+at plugin load. Registry content can be discovered through hepm, not installed by this CLI.
 
 ## Finding hep
 

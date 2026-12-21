@@ -1,0 +1,37 @@
+{
+  "id": "{{plugin}}",
+  "name": "hepos ({{env}})",
+  "version": "{{version}}",
+  "description": "hepos Gateway models, workspace tools and skills for {{env}}.",
+  "categories": ["developer-tools"],
+  "activation": { "onStartup": true },
+  "skills": ["./skills"],
+  "cliCommands": [
+    { "name": "{{plugin}}", "description": "Check hepos ({{env}}) and show setup steps", "hasSubcommands": false }
+  ],
+  "providers": ["{{provider}}"],
+  "providerNames": { "{{provider}}": "hepos Gateway ({{env}})" },
+  "setup": { "providers": [{ "id": "{{provider}}", "envVars": ["{{gateway_key}}"] }] },
+  "providerAuthChoices": [
+    {
+      "provider": "{{provider}}",
+      "method": "api-key",
+      "choiceId": "{{provider}}-api-key",
+      "choiceLabel": "hepos Gateway ({{env}}) workspace key",
+      "groupId": "{{provider}}",
+      "groupLabel": "hepos Gateway ({{env}})"
+    }
+  ],
+  "modelCatalog": {
+    "discovery": { "{{provider}}": "refreshable" },
+    "providers": {
+      "{{provider}}": {
+        "baseUrl": "{{gateway_url}}/v1",
+        "api": "openai-completions",
+        "headers": { "X-Harness-ID": "openclaw" },
+        "models": []
+      }
+    }
+  },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

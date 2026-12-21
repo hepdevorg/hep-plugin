@@ -1,13 +1,13 @@
 # hepos plugins
 
-The `hepos` marketplace and its plugins, which leave a harness (Claude Code, omp, Pi, OpenCode, Codex, Kiro, Antigravity) ready to work with
+The `hepos` marketplace and its plugins, which leave a harness ready to work with
 hepos. The `hep` command's terms (Environment, Login mode, Key mode, Install target) are in the
 [hep-cli GLOSSARY](https://github.com/hepdevorg/hep-cli/blob/main/GLOSSARY.md).
 
 ## Language
 
 **Harness**:
-A coding agent the **Plugin** serves: Claude Code, omp, Pi, OpenCode, Codex, Kiro or Antigravity.
+An agent the **Plugin** serves: Claude Code, omp, Pi, OpenCode, Codex, Kiro, Antigravity, Hermes Agent or OpenClaw.
 _Avoid_: client, IDE, host
 
 **Marketplace** (`hepos`):
@@ -23,6 +23,7 @@ the plugin package `opencode/hep` or `opencode/hep-qa`, installed from the repos
 it is `codex/hep` or `codex/hep-qa`, installed from the marketplace as `hep@hepos` or `hep-qa@hepos`. In
 Kiro it is the power `kiro/hep` or `kiro/hep-qa`, and in Antigravity the plugin `antigravity/hep` or
 `antigravity/hep-qa`, both installed from the directory's URL on `main`.
+Hermes Agent and OpenClaw use native plugins with a model provider for each **Plugin environment**.
 _Avoid_: extension, add-on
 
 **Plugin source**:
