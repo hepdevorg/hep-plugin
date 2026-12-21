@@ -116,7 +116,7 @@ test("missing, older, interrupted and failing commands stay distinct and do not 
   const f = fixture(t);
   assert.equal((await diagnose(omp, f.cwd, signal)).status, "missing");
   f.install(": > retry", true);
-  for (const [code, status] of [[2, "incompatible"], [130, "cancelled"], [5, "failed"]]) {
+  for (const [code, status] of [[2, "unsupported"], [130, "cancelled"], [5, "failed"]]) {
     f.install(`echo private; echo private >&2; exit ${code}`);
     assert.deepEqual(await diagnose(omp, f.cwd, signal), { status, checks: new Map() });
   }

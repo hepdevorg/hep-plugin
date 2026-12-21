@@ -131,7 +131,7 @@ const facts = {
 
 type Fact = (typeof facts)[keyof typeof facts][number];
 export type Check = { state: Fact[0]; reason: Fact[1]; source: Fact[2]; workspace_id?: string; age_seconds?: number };
-export type Report = { status: "ok" | "missing" | "incompatible" | "failed" | "cancelled"; checks: Map<string, Check> };
+export type Report = { status: "ok" | "missing" | "unsupported" | "incompatible" | "failed" | "cancelled"; checks: Map<string, Check> };
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const timestamp = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
@@ -213,7 +213,8 @@ export async function diagnose(scope: Scope, cwd: string, signal: AbortSignal, p
   const { code, stdout } = await runHep(args, cwd, signal, probe ? 5000 : 2000);
   if (code === 130 || signal.aborted) return { status: "cancelled", checks: new Map() };
   if (code === -1) return { status: "missing", checks: new Map() };
-  if (code !== 0 && code !== 2) return { status: "failed", checks: new Map() };
-  const checks = code === 0 && parse(stdout, { harness, environment, profile }, probe, started);
+  if (code === 2) return { status: "unsupported", checks: new Map() };
+  if (code !== 0) return { status: "failed", checks: new Map() };
+  const checks = parse(stdout, { harness, environment, profile }, probe, started);
   return checks ? { status: "ok", checks } : { status: "incompatible", checks: new Map() };
 }

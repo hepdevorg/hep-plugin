@@ -1,5 +1,5 @@
 import { diagnose, runHep } from "./diagnostics.ts";
-import { directory, flags, summarize, type Live, type Target, type Workspace } from "./panel-state.ts";
+import { directory, summarize, type Live, type Target, type Workspace } from "./panel-state.ts";
 import { view, type Custom, type Screen } from "./panel-view.ts";
 
 interface Dialog { signal: AbortSignal }
@@ -145,7 +145,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         screen = next;
         screen.notice = notice;
         if (!ui.custom) {
-          ui.notify([screen.scope, ...screen.rows.map(r => `${r.label}: ${r.value}`), `Terminal: hep doctor ${flags(target)}`].join("\n"), "info");
+          ui.notify([screen.scope, ...screen.rows.map(r => `${r.label}: ${r.value}`), screen.rows[1].evidence[0]].join("\n"), "info");
           return;
         }
         notice = undefined;

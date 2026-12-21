@@ -45,10 +45,10 @@ export function summarize(target: Target, report: Report, live: Live, workspaces
     const entry = workspaces?.find(w => w.id === id);
     return entry ? `${entry.name} · ${id.slice(-8)}` : id;
   };
-  const terminal = `hep doctor ${flags(target)}`;
+  const terminal = status === "unsupported" ? `hep status --env ${env}` : `hep doctor ${flags(target)}`;
   const session = verified ? "Verified" : signedOut ? "Signed out" : cli?.state === "unavailable" ? "Credential unreadable" : grant?.state === "failed" ? "Access denied" :
     grant?.state === "unavailable" ? "Verification unavailable" : cli?.state === "ok" ? "Credential stored" : "Not checked";
-  const problems = { missing: "hep not found", incompatible: "Incompatible report", failed: "Check failed", cancelled: "Canceled" };
+  const problems = { missing: "hep not found", unsupported: "Limited checks", incompatible: "Incompatible report", failed: "Check failed", cancelled: "Canceled" };
   const problem = status === "ok" ? undefined : problems[status];
   const evidence = (...ids: string[]) => ids.flatMap(id => {
     const check = checks.get(id);
@@ -79,7 +79,8 @@ export function summarize(target: Target, report: Report, live: Live, workspaces
     {
       label: "CLI", value: problem ?? session, warning: !!problem || signedOut || cli?.state === "unavailable" || grant?.state === "failed",
       action: problem || signedOut ? "Terminal" : "Verify",
-      detail: problem ? "Use a current hep CLI for local checks. Native hepm works independently." : signedOut ? "Sign in privately in a terminal. Never paste a code into chat." :
+      detail: status === "unsupported" ? `Check ${omp ? `omp profile ${profile}` : "Pi"} with ${terminal}` :
+        problem ? "Use a current hep CLI for local checks. Native hepm works independently." : signedOut ? "Sign in privately in a terminal. Never paste a code into chat." :
         verified ? "Accounts verified this CLI workspace." : "Verify the CLI workspace before changing settings.",
       evidence: [status === "missing" ? "Install: https://github.com/hepdevorg/hep-cli/releases/latest" : `Terminal: ${signedOut ? `hep login --env ${env}` : terminal}`,
         ...evidence("cli.session", "cli.workspace")],

@@ -105,6 +105,17 @@ for (const approved of [true, false, undefined]) {
   });
 }
 
+test("older CLI guidance keeps QA and the active profile without offering the rejected doctor command", async t => {
+  const f = fixture(t, [["\x1b"]]);
+  writeFileSync(join(f.ctx.cwd, "hep"), "#!/bin/sh\nexit 2\n");
+  await f.cmd.handler("doctor", f.ctx);
+  assert.match(f.screens[0], /omp profile work.*hep status --env qa/s);
+  delete f.ctx.ui.custom;
+  await f.cmd.handler("doctor", f.ctx);
+  assert.match(f.notices[0], /hep status --env qa/);
+  assert.doesNotMatch(f.notices[0], /hep doctor|Verified/);
+});
+
 test("native test preparation preserves a draft, headless modes make no calls", async t => {
   const f = fixture(t, [["\r", "\r"], ["\x1b"]]);
   for (const mode of ["rpc", "print", "json"]) await f.cmd.handler("doctor", { ...f.ctx, mode });
