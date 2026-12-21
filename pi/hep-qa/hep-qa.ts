@@ -115,7 +115,8 @@ export default function hepSessionStart(host: HostAPI): void {
   const key = Symbol.for("hep-qa.pi.reload");
   const runtime = globalThis as typeof globalThis & { [key]?: WeakSet<object> };
   const reloads = runtime[key] ??= new WeakSet<object>();
-  const observe = (ctx: LiveContext) => readLive(host, ctx, "hep-qa-infra", "hepm-qa", "https://gw.mcp.qa.hep.dev/", conflict ?? false);
+  const observe = (ctx: LiveContext, reload?: AbortSignal) =>
+    readLive(host, ctx, "hep-qa-infra", "hepm-qa", "https://gw.mcp.qa.hep.dev/", conflict ?? false, reload);
   const panel = registerPanel(host, "hep-qa", {
     harness: "pi", environment: "qa", server: "hepm-qa", provider: "hep-qa-infra",
   }, observe, measure, ctx => reloads.add(ctx.sessionManager));

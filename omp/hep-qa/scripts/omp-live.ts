@@ -19,6 +19,7 @@ interface Context {
     hasProvider?(provider: string): boolean;
     getProviderDiscoveryState?(provider: string): { status: string; stale: boolean } | undefined;
     isProviderDiscoveryPending?(provider: string): boolean;
+    refreshDiscoverableProviders?(providers: string[], strategy: "online"): Promise<void>;
   };
 }
 

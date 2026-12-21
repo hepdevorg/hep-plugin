@@ -89,8 +89,8 @@ The plugin never writes omp's configuration: `hep` does. omp upgrades a marketpl
 catalog's version changes: run `omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
 (`omp --profile <name> plugin …` for a named profile) when the plugin tells you a release is out, or
 set `marketplace.autoUpdate: auto` in omp's settings to upgrade at start (omp refreshes catalogs older
-than a day). Model refreshes are not the plugin's job in omp: hep's Gateway extension lists the
-workspace's models live.
+than a day). If expired access left a cached Gateway catalog, the first successful Gateway
+response asks omp to refresh just that provider. It never repeats the model request.
 
 ### Pi
 
@@ -110,7 +110,8 @@ extension lists the models live, so there is no Model refresh.
 
 Run `/hep` (`/hep-qa` on QA) for the same model-free panel and sections as omp. On the Gateway
 row, press Enter then `l` to review reloading Pi. After confirmation, an idle session reloads
-its extensions and reports the newly observed provider and hepm state. Check `/mcp` in the
+its extensions, refreshes the configured Gateway provider and waits up to five seconds for
+the catalog and hepm tools before showing the new session. Check `/mcp` in the
 running session for disabled servers, file overrides, and authentication. Registry installs
 skills only, through hep's terminal picker.
 

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readLive } from "../src/scripts/omp-live.ts";
+import register from "../omp/hep-qa/hep-qa.ts";
+import { setImmediate } from "node:timers/promises";
 
 const prod = ["hep", "hep:hepm", "https://gw.mcp.hep.dev/", false];
 const qa = ["hep-qa-infra", "hep-qa:hepm", "https://gw.mcp.qa.hep.dev/", false];
@@ -48,6 +50,43 @@ test("omp does not equate a registered or conflicting tool with an enabled tool"
   assert.equal(conflict.mcpReady, false);
   assert.equal(conflict.mcpBlocked, true);
   assert.doesNotMatch(JSON.stringify(conflict), /private/);
+});
+
+test("a successful QA assistant response repairs only its stale roster, without retrying failures or touching prod", async () => {
+  const handlers = {};
+  register({ on(name, fn) { handlers[name] = fn; }, registerCommand() {} });
+  const rows = [{ provider: qa[0], id: "old" }];
+  let status = "cached";
+  const complete = Promise.withResolvers();
+  const calls = [];
+  const ctx = {
+    hasUI: true, mode: "tui", model: rows[0],
+    modelRegistry: {
+      getProviderDiscoveryState: () => ({ status, stale: false }),
+      getProviderModels: () => rows,
+      async refreshDiscoverableProviders(ids, strategy) {
+        calls.push([ids, strategy]);
+        await complete.promise;
+        rows.push({ provider: qa[0], id: "new" });
+        status = "ok";
+      },
+    },
+  };
+  const respond = (provider, stopReason, context = ctx) =>
+    handlers.message_end({ message: { role: "assistant", provider, stopReason } }, context);
+  respond(prod[0], "stop");
+  respond(qa[0], "error");
+  respond(qa[0], "aborted");
+  respond(qa[0], "stop", { ...ctx, mode: "rpc" });
+  respond(qa[0], "stop", { ...ctx, agent: { kind: "sub" } });
+  assert.deepEqual(calls, []);
+  respond(qa[0], "toolUse");
+  respond(qa[0], "stop");
+  complete.resolve();
+  await setImmediate();
+  assert.match((await readLive({}, ctx, ...qa)).model, /2 listed/);
+  respond(qa[0], "stop");
+  assert.deepEqual(calls, [[[qa[0]], "online"]]);
 });
 
 test("omp distinguishes discovery-only providers, cached catalogs and a selected model no longer listed", async () => {

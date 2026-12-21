@@ -39,6 +39,7 @@ interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
+  on(event: "message_end", handler: (event: { message: { role: string; provider?: string; stopReason?: string } }, ctx: LiveContext) => void): void;
   on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
 }
@@ -101,7 +102,24 @@ export default function hepSessionStart(host: HostAPI): void {
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
   const conflict = false;
   const measure = async () => (s: string) => Bun.stringWidth(s);
-  const observe = (ctx: LiveContext) => readLive(host, ctx, "hep-qa-infra", "hep-qa:hepm", "https://gw.mcp.qa.hep.dev/", conflict ?? false);
+  // Discovery cannot renew expired access. A successful assistant message
+  // means omp has usable credentials again. Repair only this stale catalog,
+  // once per outage, off the response path and without replaying inference.
+  let attempted = false;
+  host.on("message_end", ({ message }, ctx) => {
+    if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub" ||
+        message.role !== "assistant" || message.provider !== "hep-qa-infra" ||
+        (message.stopReason !== "stop" && message.stopReason !== "toolUse" && message.stopReason !== "length")) return;
+    const registry = ctx.modelRegistry;
+    const state = registry?.getProviderDiscoveryState?.("hep-qa-infra");
+    if (!state || !registry?.refreshDiscoverableProviders) return;
+    if (state.status === "ok" && !state.stale) { attempted = false; return; }
+    if (attempted || (!state.stale && state.status !== "cached" && state.status !== "unauthenticated" && state.status !== "unavailable")) return;
+    attempted = true;
+    // Keep the last usable list on failure; Doctor reads the host's discovery status.
+    void registry.refreshDiscoverableProviders(["hep-qa-infra"], "online").catch(() => {});
+  });
+  const observe = (ctx: LiveContext) => readLive(host, ctx, "hep-qa-infra", "hep-qa:hepm", "https://gw.mcp.qa.hep.dev/", conflict);
   const panel = registerPanel(host, "hep-qa", {
     harness: "omp", environment: "qa", server: "hep-qa:hepm", provider: "hep-qa-infra",
     profile,
@@ -111,6 +129,7 @@ export default function hepSessionStart(host: HostAPI): void {
     reset();
     const active = ++session;
     panel.reset();
+    attempted = false;
     if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
     if (reason && reason !== "startup" && reason !== "new") return;
     // --continue can report startup rather than a switch to an existing conversation.

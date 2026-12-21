@@ -80,6 +80,38 @@ test("pending namespaces do not wait for a connection or infer sign-in after dis
   assert.doesNotMatch(result.mcpDetail, /\/mcp login/);
 });
 
+test("Pi reload waits for its own namespace and catalog, not other servers or a manual refresh", async t => {
+  const { host, ctx } = await session(t);
+  const ready = Promise.withResolvers();
+  const pending = [{ namespace, ready: ready.promise }, { namespace: { name: "other" }, ready: Promise.withResolvers().promise }];
+  host.getPendingNamespaces = () => pending;
+  const rows = [];
+  ctx.model = { provider, id: "current" };
+  ctx.modelRegistry = {
+    getProvider: () => ({}), getProviderAuthStatus: () => ({ configured: true }), getAll: () => rows,
+    async refresh({ providers }) {
+      assert.deepEqual(providers, [provider]);
+      rows.push(ctx.model);
+      setImmediate(() => { pending.shift(); ready.resolve(); });
+    },
+  };
+  const controller = new AbortController();
+  const result = await readLive(host, ctx, provider, server, url, false, controller.signal);
+  assert.equal(result.catalogSize, 1);
+  assert.match(result.model, /Gateway selected/);
+  assert.equal(result.mcpReady, true);
+});
+
+test("Pi reload can be canceled during a stalled namespace without reading the old session", async t => {
+  const { host, ctx } = await session(t);
+  const controller = new AbortController();
+  host.getPendingNamespaces = () => {
+    setImmediate(() => controller.abort());
+    return [{ namespace, ready: Promise.withResolvers().promise }];
+  };
+  await assert.rejects(readLive(host, ctx, provider, server, url, false, controller.signal), { name: "AbortError" });
+});
+
 test("file namespace overrides win over apparently active tools only in trusted projects", async (t) => {
   const { read, config, project, ctx, agent } = await session(t);
   await config(project, { hepm_qa: { url } });

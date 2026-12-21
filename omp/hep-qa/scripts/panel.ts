@@ -71,7 +71,7 @@ async function choose(ctx: PanelContext, target: Target, values: Workspace[], si
 }
 
 export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: string, target: Target,
-  live: (ctx: C) => Promise<Live>, measure: () => Promise<(s: string) => number>, beforeReload?: (ctx: C) => void) {
+  live: (ctx: C, reload?: AbortSignal) => Promise<Live>, measure: () => Promise<(s: string) => number>, beforeReload?: (ctx: C) => void) {
   let active: AbortController | undefined;
   function reset() {
     active?.abort();
@@ -105,7 +105,8 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       };
       while (!signal.aborted) {
         ui.setStatus(key, probe ? "hepos · Verifying workspaces…" : "hepos · Checking session…");
-        const request = Promise.all([diagnose(target, cwd, signal, probe), live(ctx), probe ? list() : undefined] as const);
+        const request = Promise.all([diagnose(target, cwd, signal, probe), live(ctx, reloaded && !screen ? signal : undefined),
+          probe ? list() : undefined] as const);
         if (probe && screen && ui.custom) {
           const busy = view({ ...screen, notice: "Verifying workspace access…" }, focus, cells, signal, true);
           const result = await ui.custom((term, theme, keys, done) => {
@@ -172,7 +173,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
               screen.notice = "Use /reload when Pi is idle";
               continue;
             }
-            const consent = await ui.confirm("Reload Pi extensions?", "Reload all extensions and project context for this session.", { signal });
+            const consent = await ui.confirm("Reload Pi extensions?", "Reload extensions and project context, then refresh this Gateway catalog. No model call.", { signal });
             if (signal.aborted) return;
             if (consent !== true) continue;
             if (ctx.isIdle()) {

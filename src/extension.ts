@@ -41,6 +41,9 @@ interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
+{{#if omp}}
+  on(event: "message_end", handler: (event: { message: { role: string; provider?: string; stopReason?: string } }, ctx: LiveContext) => void): void;
+{{/if}}
   on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
 {{#if pi}}
@@ -139,6 +142,23 @@ export default function hepSessionStart(host: HostAPI): void {
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
   const conflict = false;
   const measure = async () => (s: string) => Bun.stringWidth(s);
+  // Discovery cannot renew expired access. A successful assistant message
+  // means omp has usable credentials again. Repair only this stale catalog,
+  // once per outage, off the response path and without replaying inference.
+  let attempted = false;
+  host.on("message_end", ({ message }, ctx) => {
+    if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub" ||
+        message.role !== "assistant" || message.provider !== "{{provider}}" ||
+        (message.stopReason !== "stop" && message.stopReason !== "toolUse" && message.stopReason !== "length")) return;
+    const registry = ctx.modelRegistry;
+    const state = registry?.getProviderDiscoveryState?.("{{provider}}");
+    if (!state || !registry?.refreshDiscoverableProviders) return;
+    if (state.status === "ok" && !state.stale) { attempted = false; return; }
+    if (attempted || (!state.stale && state.status !== "cached" && state.status !== "unauthenticated" && state.status !== "unavailable")) return;
+    attempted = true;
+    // Keep the last usable list on failure; Doctor reads the host's discovery status.
+    void registry.refreshDiscoverableProviders(["{{provider}}"], "online").catch(() => {});
+  });
 {{else}}
   // Pi provides this virtual module only in its own runtime. Do not load it in headless modes.
   const measure = async () => {
@@ -151,7 +171,12 @@ export default function hepSessionStart(host: HostAPI): void {
   const runtime = globalThis as typeof globalThis & { [key]?: WeakSet<object> };
   const reloads = runtime[key] ??= new WeakSet<object>();
 {{/if}}
-  const observe = (ctx: LiveContext) => readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict ?? false);
+{{#if omp}}
+  const observe = (ctx: LiveContext) => readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict);
+{{else}}
+  const observe = (ctx: LiveContext, reload?: AbortSignal) =>
+    readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict ?? false, reload);
+{{/if}}
   const panel = registerPanel(host, "{{plugin}}", {
     harness: "{{harness}}", environment: "{{env}}", server: "{{hepm}}", provider: "{{provider}}",
 {{#if omp}}
@@ -165,6 +190,9 @@ export default function hepSessionStart(host: HostAPI): void {
     reset();
     const active = ++session;
     panel.reset();
+{{#if omp}}
+    attempted = false;
+{{/if}}
     if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
 {{#if pi}}
     if (reason === "reload" && reloads.delete(ctx.sessionManager)) {

@@ -16,6 +16,7 @@ interface Context {
     getProvider(provider: string): unknown;
     getProviderAuthStatus(provider: string): { configured: boolean; source?: string };
     getAll(): readonly Model[];
+    refresh?(options: { providers: string[]; signal: AbortSignal }): Promise<unknown>;
   };
 }
 
@@ -35,7 +36,7 @@ interface ServerConfig {
 
 interface Host {
   getMcpServers?(): readonly { name: string; config?: ServerConfig }[];
-  getPendingNamespaces?(): readonly { namespace: Namespace }[];
+  getPendingNamespaces?(): readonly { namespace: Namespace; ready: Promise<void> }[];
   getAllTools?(): readonly { name: string; exposure: string; namespace?: Namespace }[];
   getActiveTools?(): readonly string[];
 }
@@ -166,7 +167,28 @@ async function hepm(host: Host, ctx: Context, server: string, url: string, confl
   return status("Registered", `${source}Check /mcp for discovery, sign-in or disabled tools. Grant unknown.`);
 }
 
-export async function readLive(host: Host, ctx: Context, provider: string, server: string, url: string, conflict: boolean) {
+// Pi registers the provider before restoring its catalog and exposes a separate
+// readiness promise for each MCP namespace. Only the confirmed reload waits.
+async function settleReload(host: Host, ctx: Context, provider: string, server: string, conflict: boolean, reload: AbortSignal) {
+  reload.throwIfAborted();
+  const signal = AbortSignal.any([reload, AbortSignal.timeout(5000)]);
+  const registry = ctx.modelRegistry;
+  const namespace = `mcp__${normalized(server)}`;
+  const pending = !conflict && host.getPendingNamespaces?.().find(({ namespace: ns }) =>
+    ns.name === namespace && (!ns.aliases || ns.aliases.includes(server)));
+  const catalog = registry?.getProvider(provider) && registry.getProviderAuthStatus(provider).configured
+    ? registry.refresh?.({ providers: [provider], signal }) : undefined;
+  const canceled = Promise.withResolvers<void>();
+  const stop = () => canceled.resolve();
+  signal.addEventListener("abort", stop, { once: true });
+  await Promise.race([Promise.allSettled([catalog, pending && pending.ready]), canceled.promise]);
+  signal.removeEventListener("abort", stop);
+  reload.throwIfAborted();
+}
+
+export async function readLive(host: Host, ctx: Context, provider: string, server: string, url: string, conflict: boolean,
+  reload?: AbortSignal) {
+  if (reload) await settleReload(host, ctx, provider, server, conflict, reload);
   const mcp = await hepm(host, ctx, server, url, conflict);
   return { ...mcp, ...gateway(ctx, provider) };
 }
