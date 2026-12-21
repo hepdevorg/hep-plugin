@@ -27,7 +27,8 @@ check 'generate: plugins/hep-qa keeps the reload-models skill' [ -f "$tree/plugi
 built_in=$(sed -n 's/^skill hepos-\(.*\)$/hepos-\1 \1/p; s/^skill \(.*\)$/\1/p' "$tree/src/skills.lock" | tr '\n' ' ')
 
 for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa opencode/hep opencode/hep-qa codex/hep codex/hep-qa \
-  kiro/hep kiro/hep-qa antigravity/hep antigravity/hep-qa hermes/hep hermes/hep-qa openclaw/hep openclaw/hep-qa; do
+  copilot/hep copilot/hep-qa cursor/hep cursor/hep-qa kiro/hep kiro/hep-qa antigravity/hep antigravity/hep-qa \
+  hermes/hep hermes/hep-qa openclaw/hep openclaw/hep-qa; do
   dir=$tree/$plugin_dir
   case $plugin_dir in
     */hep) env=prod mcp=https://gw.mcp.hep.dev/ ;;
@@ -55,7 +56,17 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   check "$plugin_dir: Doctor reads workspace identity without executing a tool" \
     contains "$doctor" '{"uri":"hepm://workspace/identity"}'
   case $harness in
-    kiro | antigravity) ;;
+    kiro | antigravity)
+      check "$plugin_dir: Setup offers no Gateway or Registry installer" lacks "$setup" 'hep install '
+      ;;
+    cursor)
+      check "$plugin_dir: Setup and Doctor offer no Gateway install, which Cursor CLI cannot use" \
+        lacks "$setup$doctor" 'hep install gateway'
+      check "$plugin_dir: Registry picker targets this harness and scope" \
+        contains "$setup" "\`hep install registry --harness cursor --env $env\`"
+      check "$plugin_dir: Registry installs skills" contains "$setup" "--env $env --skill <name>,… --yes"
+      check "$plugin_dir: no Registry agents, which Cursor CLI does not load" lacks "$setup" '--agent <name>'
+      ;;
     hermes | openclaw)
       check "$plugin_dir: Setup requests native OAuth for its own endpoint" \
         contains "$setup" "$mcp --auth oauth"
@@ -67,7 +78,14 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
         omp) login="/mcp reauth $server" ;;
         pi | codex) login="/mcp login $server" ;;
         opencode) login="opencode mcp auth $server" ;;
+        copilot)
+          login="/mcp auth $server"
+          check "$plugin_dir: Setup names the prefixed Brain skill even alongside personal skills" \
+            contains "$setup" "\`/$plugin:$plugin-brain-init\`"
+          ;;
       esac
+      check "$plugin_dir: Gateway install targets this harness and scope" \
+        contains "$setup" "hep install gateway --harness $harness --env $env$profile --yes"
       check "$plugin_dir: offers native hepm sign-in before the Registry picker" \
         contains "${setup%%hep install registry*}" "$login"
       check "$plugin_dir: Registry picker targets this harness and scope" \
@@ -78,6 +96,18 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
     hermes/* | openclaw/*)
       check "$plugin_dir: no automatic coding session hook on chat hosts" [ ! -e "$dir/scripts/session-start" ]
       check "$plugin_dir: no second implicit MCP connection" [ ! -e "$dir/.mcp.json" ]
+      ;;
+    copilot/*) check "$plugin_dir: $server is the only server, at the $env URL, and no .mcp.json" \
+      eq "$(json_field "$dir/mcp.json" '[(k, v) for k, v in j["mcpServers"].items()]'):$([ -e "$dir/.mcp.json" ] && echo has)" \
+      "[('$server', {'type': 'streamable-http', 'url': '$mcp'})]:" ;;
+    cursor/*)
+      check "$plugin_dir: $server is the only server, at the $env URL, and no .mcp.json" \
+        eq "$(json_field "$dir/mcp.json" '[(k, v) for k, v in j["mcpServers"].items()]'):$([ -e "$dir/.mcp.json" ] && echo has)" \
+        "[('$server', {'url': '$mcp'})]:"
+      check "$plugin_dir: no automatic prompt hook or recall scripts" \
+        eq "$(json_field "$dir/hooks/hooks.json" 'list(j["hooks"])'):$(find "$dir/scripts" \( -name 'prompt*' -o -name task-recall.mjs \) -print)" "['sessionStart']:"
+      check "$plugin_dir: Doctor offers the marketplace first" \
+        contains "${doctor%%--plugin-dir*}" 'cursor-agent plugin marketplace add https://github.com/hepdevorg/hep-plugin.git'
       ;;
     pi/* | opencode/*) check "$plugin_dir: no .mcp.json (the harness reads none; the extension or plugin registers hepm)" [ ! -e "$dir/.mcp.json" ] ;;
     kiro/*) check "$plugin_dir: hepm is the only server of the 1.1 mcp.json, streamable HTTP at the $env URL, and no .mcp.json" \
@@ -179,7 +209,8 @@ check 'codex/hep: a Brain decline goes to the data directory Codex gives the hoo
 check 'brain-init offers task recall only where a hook runs it' \
   sh -c 'grep -q hep.brainRecall "$1/plugins/hep/skills/brain-init/SKILL.md" &&
     grep -q hep.brainRecall "$1/omp/hep/skills/hep-brain-init/SKILL.md" &&
-    ! grep -q hep.brainRecall "$1/codex/hep/skills/brain-init/SKILL.md" "$1/kiro/hep/skills/hep-brain-init/SKILL.md" "$1/antigravity/hep/skills/hep-brain-init/SKILL.md" &&
+    grep -q hep.brainRecall "$1/copilot/hep/skills/hep-brain-init/SKILL.md" &&
+    ! grep -q hep.brainRecall "$1/cursor/hep/skills/hep-brain-init/SKILL.md" "$1/codex/hep/skills/brain-init/SKILL.md" "$1/kiro/hep/skills/hep-brain-init/SKILL.md" "$1/antigravity/hep/skills/hep-brain-init/SKILL.md" &&
     [ ! -e "$1/codex/hep/scripts/task-recall.mjs" ] && [ ! -e "$1/kiro/hep/scripts/task-recall.mjs" ] && [ ! -e "$1/antigravity/hep/scripts/task-recall.mjs" ]' sh "$tree"
 check 'codex/hep: the manifest has the release version and points at the skills, hepm and the hook' \
   eq "$(json_field "$tree/codex/hep/.codex-plugin/plugin.json" '(j["name"], j["version"], j["skills"], j["mcpServers"], j["hooks"])')" \
@@ -272,6 +303,15 @@ check 'generate --check: fails when the root package.json was edited' refuses_st
 scratch codex-catalog
 rm "$stale/.agents/plugins/marketplace.json"
 check 'generate --check: fails when the Codex catalog is missing' refuses_stale
+for target in copilot cursor; do
+  case $target in copilot) catalog=.github/plugin ;; cursor) catalog=.cursor-plugin ;; esac
+  check "$target catalog: lists both plugins, in $target/, with the release version" \
+    eq "$(json_field "$tree/$catalog/marketplace.json" '(j["name"], [(p["name"], p["source"], p["version"]) for p in j["plugins"]], "omp" in json.dumps(j))')" \
+    "('hepos', [('hep', './$target/hep', '$release'), ('hep-qa', './$target/hep-qa', '$release')], False)"
+  scratch "$target-catalog"
+  rm "$stale/$catalog/marketplace.json"
+  check "generate --check: fails when the $target catalog is missing" refuses_stale
+done
 scratch kiro
 rm "$stale/kiro/hep/hooks.json"
 check 'generate --check: fails when a Kiro output is missing' refuses_stale
@@ -306,11 +346,11 @@ mkdir "$stale/src/skills/brain"
 printf -- '---\nname: brain\ndescription: x\n---\n' > "$stale/src/skills/brain/SKILL.md"
 check 'generate: refuses an own skill named like a Built-in one outside Claude Code (brain, hepos-brain)' refuses_generating
 scratch failed
-before=$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents kiro antigravity hermes openclaw package.json -type f -exec cksum {} + | sort)
+before=$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents copilot .github/plugin cursor .cursor-plugin kiro antigravity hermes openclaw package.json -type f -exec cksum {} + | sort)
 printf '\n{{nonesuch}}\n' >> "$stale/src/skills/setup/SKILL.md"
 "$stale/scripts/generate" > /dev/null 2>&1
 check 'generate: a failed run leaves the committed plugins as they were' \
-  eq "$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents kiro antigravity hermes openclaw package.json -type f -exec cksum {} + | sort)" "$before"
+  eq "$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents copilot .github/plugin cursor .cursor-plugin kiro antigravity hermes openclaw package.json -type f -exec cksum {} + | sort)" "$before"
 
 scratch conditions
 mkdir "$stale/src/skills/fixture"

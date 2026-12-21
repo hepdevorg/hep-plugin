@@ -62,6 +62,12 @@ prompt() { # prompt <text> [<PATH>]: runs the hook as Claude Code does, through 
     env -i PATH="${2:-$case_dir/bin:$system_path:$(dirname "$(command -v node)")}" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
       sh "$case_dir/plugin/scripts/prompt" 2> "$case_dir/err"
 }
+copilot_prompt() ( # copilot_prompt <prompt JSON fields> [<PATH>]: run the packaged hook from the plugin, not the user's repository
+  cd "$tree/copilot/$plugin" || exit 1
+  printf '{"sessionId":"s1","cwd":"%s",%s}\n' "$case_dir/project" "$1" |
+    env -i PATH="${2:-$case_dir/bin:$system_path:$(dirname "$(command -v node)")}" HOME="$case_dir/home" \
+      COPILOT_PLUGIN_ROOT="$PWD" FAKE_HEP="$case_dir/fake" "$(command -v bash)" -c "$copilot_command"
+)
 pin() { git -C "$case_dir/project" config --local hep.brainRecall "$1"; }
 mkdir "$case_dir/no-node" && for tool in git sh dirname; do ln -s "$(command -v "$tool")" "$case_dir/no-node/$tool"; done
 pin "qa:shop:$company"
@@ -70,6 +76,40 @@ check 'without Node.js the prompt hook exits 0 and adds nothing' \
 git -C "$case_dir/project" config --local --unset-all hep.brainRecall
 rm -f "$case_dir/fake/calls"
 check 'a checkout cannot opt itself in with .brain.yaml' eq "$(printf 'project: shop\n' > "$case_dir/project/.brain.yaml"; prompt retry)" ''
+for plugin in hep hep-qa; do
+  case $plugin in hep) env=prod other=qa ;; hep-qa) env=qa other=prod ;; esac
+  copilot_command=$("$python" -c '
+import json, sys
+hook, = json.load(sys.stdin)["hooks"]["userPromptSubmitted"]
+print(hook["bash"])' < "$tree/copilot/$plugin/com.github.copilot/hooks/hooks.json") || exit 1
+  task='"prompt":"retry delivery private-canary"'
+  check "Copilot $plugin: requires explicit opt-in" eq "$(copilot_prompt "$task")" ''
+  pin "$other:shop:$company"
+  check "Copilot $plugin: ignores a binding for $other" eq "$(copilot_prompt "$task")" ''
+  pin "$env:shop:$company"
+  check "Copilot $plugin: no Node does not block the prompt" \
+    eq "$(copilot_prompt "$task" "$case_dir/bin:$case_dir/no-node"; echo "exit=$?")" 'exit=0'
+  for field in agentId agentType parentAgentId; do
+    check "Copilot $plugin: skips subagent identified by $field" \
+      eq "$(copilot_prompt "$task,\"$field\":\"worker\"")" ''
+  done
+  check "Copilot $plugin: ignores expanded skill instructions" \
+    eq "$(copilot_prompt '"prompt":"The user explicitly invoked the \"/hep\" skill. <skill-context>retry delivery</skill-context>"')" ''
+  check "Copilot $plugin: ignores direct skill invocation" eq "$(copilot_prompt "\"prompt\":\"/$plugin:$plugin-setup\"")" ''
+  check "Copilot $plugin: skipped prompts do not query Brain" test ! -e "$case_dir/fake/calls"
+  result=$(copilot_prompt "$task")
+  check "Copilot $plugin: only project and environment go to Brain" \
+    eq "$(cat "$case_dir/fake/calls")" "--env $env brain api GET /v1/resolve?project=shop --json"
+  check "Copilot $plugin: native additionalContext contains the matching revision, not the prompt" "$python" - "$result" <<'PY'
+import json, sys
+out = json.loads(sys.argv[1])
+assert list(out) == ["additionalContext"] and "private-canary" not in out["additionalContext"]
+refs = json.loads(out["additionalContext"].split("\n", 1)[1])
+assert any(r["path"] == "/company/decisions/retry.md" and r["revision"] == 3 for r in refs)
+PY
+  git -C "$case_dir/project" config --local --unset-all hep.brainRecall
+  rm -f "$case_dir/fake/calls"
+done
 pin "prod:shop:$company"
 check 'a QA plugin ignores the production binding' eq "$(prompt retry)" ''
 check 'no request without matching opt-in' test ! -e "$case_dir/fake/calls"

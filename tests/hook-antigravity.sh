@@ -28,7 +28,7 @@ check 'Antigravity, hep signed in: answers the empty object, as its hooks must' 
 check 'Antigravity: no private status retained under $XDG_STATE_HOME' \
   [ ! -e "$case_dir/state/hep-plugin/antigravity-hep/status-prod.json" ]
 sleep 0.3
-check 'Antigravity: never a Model refresh (Claude Code only)' eq "$(calls 'models-only')" 0
+check 'Antigravity: never a Model refresh' eq "$(calls 'models-only')" 0
 
 new_case antigravity-qa antigravity/hep-qa
 signed_out qa

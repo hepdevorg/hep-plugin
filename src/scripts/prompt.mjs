@@ -12,9 +12,17 @@ try {
 } catch {
   process.exit(0);
 }
-if (event?.hook_event_name === 'UserPromptSubmit' && !event.agent_id) {
-  const additionalContext = await recall(event.cwd, event.prompt);
-  if (additionalContext) {
-    console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
-  }
+const copilot = process.argv[2] === 'copilot';
+if (copilot) {
+  if (typeof event?.prompt !== 'string' || event.agentId != null || event.agentType != null || event.parentAgentId != null) process.exit(0);
+  // Copilot can send the expanded skill instructions instead of a user's task.
+  if (/^The user explicitly invoked the "\/[^"]+" skill\b/.test(event.prompt) ||
+      /^\/[\w-]+(?::[\w-]+)?(?:\s|$)/.test(event.prompt)) process.exit(0);
+} else if (event?.hook_event_name !== 'UserPromptSubmit' || event.agent_id) {
+  process.exit(0);
+}
+const additionalContext = await recall(event.cwd, event.prompt);
+if (additionalContext) {
+  console.log(JSON.stringify(copilot ? { additionalContext } :
+    { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
 }

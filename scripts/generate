@@ -5,9 +5,9 @@
 # harness and Plugin environment, the plugin directory (plugins/<plugin> for Claude
 # Code, omp/<plugin> for omp, pi/<plugin> for Pi, opencode/<plugin> for OpenCode,
 # codex/<plugin> for Codex, kiro/<plugin> for Kiro, antigravity/<plugin> for
-# Antigravity, hermes/<plugin> and openclaw/<plugin>); the omp catalog, .omp-plugin/marketplace.json, from
-# src/omp-marketplace.json with each plugin's source and the released plugin's version;
-# the Codex catalog, .agents/plugins/marketplace.json; and package.json, the Pi package
+# Antigravity, copilot/<plugin>, cursor/<plugin>, hermes/<plugin> and openclaw/<plugin>);
+# the omp, Copilot CLI, Cursor CLI and Codex catalogs from src/omp-marketplace.json;
+# and package.json, the Pi package
 # of the repository root, which loads pi/hep.
 # Own skills in src/skills are templates (see render); the Built-in skills listed in
 # src/skills.lock are copied as they are. Codex, like Claude Code, namespaces a plugin's
@@ -27,13 +27,14 @@ use JSON::PP;
 
 my $root = abs_path(dirname(__FILE__) . '/..');
 my $src = "$root/src";
-my @managed = qw(plugins omp .omp-plugin pi opencode codex .agents/plugins kiro antigravity hermes openclaw package.json);
+my @managed = qw(plugins omp .omp-plugin pi opencode codex .agents/plugins copilot .github/plugin cursor .cursor-plugin kiro antigravity hermes openclaw package.json);
 
 my %plugin_of = (prod => 'hep', qa => 'hep-qa');
 my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hep.dev/');
 my %accounts_console = (prod => 'https://app.accounts.hep.dev', qa => 'https://app.accounts.qa.hep.dev');
 # The Gateway's model provider as hep names it (`codex --profile <provider>`).
 my %provider = (prod => 'hep', qa => 'hep-qa-infra');
+# templates: the package's files besides env, the skills and the session start are src/<harness>/.
 my %harnesses = (
   'claude-code' => {
     name => 'Claude Code',
@@ -70,14 +71,30 @@ my %harnesses = (
     dir => 'hermes',
     config => q{Hermes's plugins, model providers or profile configuration},
     plugin_provider => 1,
+    templates => 1,
   },
   openclaw => {
     name => 'OpenClaw',
     dir => 'openclaw',
     config => q{OpenClaw's plugins, credentials, agent profiles or Gateway configuration},
     plugin_provider => 1,
+    templates => 1,
   },
-  # hep has no Gateway or Registry install for Kiro and Antigravity: they get hepm, the skills and the session start.
+  copilot => {
+    name => 'GitHub Copilot CLI',
+    dir => 'copilot',
+    config => q{Copilot CLI's `~/.copilot` (its `providers.json`, `mcp-config.json`, plugins and settings)},
+    registry_kinds => 'skills and agents',
+    templates => 1,
+  },
+  # hep has no Gateway or Registry install for Cursor, Kiro and Antigravity: they get hepm, the skills and the session start.
+  cursor => {
+    name => 'Cursor CLI',
+    dir => 'cursor',
+    config => q{Cursor's `~/.cursor` or `.cursor` (its `mcp.json`, plugins and settings)},
+    registry_kinds => 'skills',
+    templates => 1,
+  },
   kiro => {
     name => 'Kiro',
     dir => 'kiro',
@@ -200,8 +217,11 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   my $codex = $harness eq 'codex';
   my $kiro = $harness eq 'kiro';
   my $antigravity = $harness eq 'antigravity';
+  my $copilot = $harness eq 'copilot';
+  my $cursor = $harness eq 'cursor';
   my $plugin_provider = $h->{plugin_provider};
-  # Claude Code and Codex prefix a plugin's skills with the plugin's name themselves.
+  # Copilot also namespaces commands, but a personal skill shadows a plugin
+  # skill of the same name before that happens. Keep its folder prefix.
   my $namespaced = $claude || $codex;
   my %vars = (
     plugin => $plugin,
@@ -215,9 +235,11 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     hepm_url => $hepm_url{$env},
     accounts_console => $accounts_console{$env},
     provider => $provider{$env},
-    # Codex gives the hook PLUGIN_DATA, $CODEX_HOME/plugins/data/<plugin>-<marketplace>, but not the agent's shell.
+    # Codex gives the hook PLUGIN_DATA, $CODEX_HOME/plugins/data/<plugin>-<marketplace>, but not the agent's shell;
+    # so does Copilot CLI with COPILOT_PLUGIN_DATA.
     data => $claude ? '${CLAUDE_PLUGIN_DATA}'
       : $codex ? "\${CODEX_HOME:-\$HOME/.codex}/plugins/data/$plugin-hepos"
+      : $copilot ? "\${COPILOT_HOME:-\$HOME/.copilot}/plugin-data/hepos/$plugin"
       : "\${XDG_STATE_HOME:-\$HOME/.local/state}/hep-plugin/$harness-$plugin",
   );
   # Pi, OpenCode and Codex preserve an existing same-name server. Kiro and Antigravity
@@ -226,7 +248,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   $vars{hepm} = {
     'claude-code' => "plugin:$plugin:hepm", omp => "$plugin:hepm", pi => $hepm_name, opencode => $hepm_name, codex => $hepm_name,
     kiro => "power-$plugin-hepm", antigravity => "${plugin}_hepm",
-    hermes => $hepm_name, openclaw => $hepm_name,
+    copilot => $hepm_name, cursor => $hepm_name, hermes => $hepm_name, openclaw => $hepm_name,
   }->{$harness};
   $vars{hepm_sign_in} = {
     'claude-code' => "run `/mcp`, select `$vars{hepm}` and choose Authenticate",
@@ -234,6 +256,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     pi => "run `/mcp login $vars{hepm}` in Pi",
     opencode => "run `/mcps` in OpenCode, select `$vars{hepm}` and sign in (or `opencode mcp auth $vars{hepm}` in a terminal)",
     codex => "check `/mcp verbose` and run `/mcp login $vars{hepm}` in Codex (older versions: `codex mcp login $vars{hepm}` in a terminal)",
+    copilot => "run `/mcp auth $vars{hepm}` in Copilot CLI",
+    cursor => "run `/mcp list` in Cursor CLI, select `$vars{hepm}` (its identifier is `plugin-$plugin-$vars{hepm}`) and choose Login; "
+      . "`cursor-agent mcp` in a terminal does not see a plugin's servers",
     kiro => "Kiro opens the browser sign-in itself when the power first connects `$vars{hepm}`; `/mcp` in Kiro CLI (the MCP Servers view of the Kiro panel in Kiro IDE) shows whether it is connected",
     antigravity => "run `/plugin` in Antigravity CLI, expand `$plugin` under Installed and choose Sign in (`/mcp` shows hepm under Plugins, `[Authed]` once it is); in the Antigravity App, open `$plugin` under Plugins > Installed, which says Sign in required, and sign in",
   }->{$harness};
@@ -241,10 +266,16 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $vars{gateway_url} = $env eq 'prod' ? 'https://gw.llm.hep.dev' : 'https://gw.llm.qa.hep.dev';
     $vars{gateway_key} = $env eq 'prod' ? 'HEPOS_GATEWAY_API_KEY' : 'HEPOS_QA_GATEWAY_API_KEY';
     $vars{realm} = $env eq 'prod' ? 'prod' : 'qa.hep.dev';
-  } elsif ($kiro || $antigravity) {
-    $vars{install_command} = $kiro
-      ? "Import power from a repository URL with `$repository_tree/kiro/$plugin`"
-      : "`agy plugin install $repository_tree/antigravity/$plugin`";
+  } elsif ($copilot || $cursor || $kiro || $antigravity) {
+    $vars{registry_flag} = '--skill' if $cursor;
+    $vars{install_command} = {
+      copilot => "`copilot plugin marketplace add hepdevorg/hep-plugin`, then `copilot plugin install $plugin\@hepos`",
+      cursor => "run `cursor-agent plugin marketplace add https://github.com/hepdevorg/hep-plugin.git`, "
+        . "then install `$plugin` from `hepos` in `/plugin`. Without a marketplace, start "
+        . "`cursor-agent --plugin-dir <absolute path of a hep-plugin checkout>/cursor/$plugin`",
+      kiro => "Import power from a repository URL with `$repository_tree/kiro/$plugin`",
+      antigravity => "`agy plugin install $repository_tree/antigravity/$plugin`",
+    }->{$harness};
   } elsif (!$claude && !$codex) {
     if ($harness ne 'omp') {
       $vars{gateway_target} = $harness eq 'pi'
@@ -262,10 +293,13 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     hermes => 'stop Hermes, point only the plugin and provider links you installed at the same reviewed release, then restart Hermes',
     openclaw => "review the source and capabilities, then repeat `openclaw plugins install /absolute/path/to/openclaw/$plugin` and restart the Gateway",
     codex => '`codex plugin marketplace upgrade hepos`, then restart Codex',
+    copilot => "`copilot plugin update $plugin\@hepos`, then restart Copilot CLI",
+    cursor => "`cursor-agent plugin marketplace update hepos`, then restart Cursor CLI and check `$plugin` in `/plugin` "
+      . "(for `--plugin-dir`, run `git pull --ff-only` in the checkout and restart instead)",
     kiro => "Check for updates on the `$plugin` power in Kiro IDE's Powers panel, then Install updates (for a power installed from a clone: `git pull` in the clone, then `kiro-cli powers uninstall $plugin && kiro-cli powers install <clone>/kiro/$plugin`)",
     antigravity => "`agy plugin install $repository_tree/antigravity/$plugin`, which replaces the installed copy, then start a new conversation",
   }->{$harness};
-  $vars{version} = $version if $env eq 'prod' || $plugin_provider;
+  $vars{version} = $version if $env eq 'prod' || $h->{templates};
   my %conditions = ($harness => 1, $env => 1, versioned => $env eq 'prod', plugin_provider => $plugin_provider);
 
   my (%name_of, %skills);
@@ -278,9 +312,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $name =~ /^[a-z0-9]+(?:-[a-z0-9]+)*$/ && length $name <= 64 or fail("skill name $name is not lowercase-hyphen within 64 characters");
     grep { $_ eq $name } values %name_of and fail("two skills of $plugin in $h->{name} are named $name");
     $name_of{$skill} = $name;
-    $skills{$skill} = $claude ? "/$plugin:$name" : $codex ? "\$$plugin:$name" : $harness eq 'opencode' ? "\@$name"
+    $skills{$skill} = $claude || $copilot ? "/$plugin:$name" : $codex ? "\$$plugin:$name" : $harness eq 'opencode' ? "\@$name"
       : $harness eq 'hermes' ? "$plugin:$name" : $harness eq 'openclaw' ? "/skill $name"
-      : $kiro || $antigravity ? "/$name" : "/skill:$name";
+      : $cursor || $kiro || $antigravity ? "/$name" : "/skill:$name";
   }
 
   remove_tree($out);
@@ -303,9 +337,13 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   }
 
   spew("$out/env", "$env\n");
-  if ($plugin_provider) {
-    # These packages can serve chat channels. They use opt-in commands, not
-    # the coding harnesses' automatic session context or project hooks.
+  if ($claude || $copilot) {
+    spew("$out/scripts/prompt.mjs", slurp("$src/scripts/prompt.mjs"));
+    copy_executable("$src/scripts/prompt", "$out/scripts/prompt");
+  }
+  spew("$out/scripts/task-recall.mjs", slurp("$src/scripts/task-recall.mjs"))
+    unless $codex || $cursor || $kiro || $antigravity || $plugin_provider;
+  if ($h->{templates}) {
     my $from = "$src/$harness";
     -d $from or fail("missing src/$harness");
     find({ no_chdir => 1, wanted => sub {
@@ -316,6 +354,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
       $path =~ /\.(?:js|mjs|py|json|yaml)$/ && !-l $file or fail("unexpected template: $file");
       spew("$out/$path", render(slurp($file), \%vars, \%conditions, \%skills, $file));
     } }, $from);
+    # Hermes and OpenClaw can serve chat channels. They use opt-in commands, not
+    # the coding harnesses' automatic session context or project hooks.
+    copy_executable("$src/scripts/session-start", "$out/scripts/session-start") unless $plugin_provider;
     return;
   }
   # Pi and OpenCode read no plugin .mcp.json: the extension (plugin) registers hepm. Codex does not
@@ -323,7 +364,6 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   spew("$out/.mcp.json", json_text({ mcpServers => { ($codex ? $hepm_name : 'hepm') => { type => 'http', url => $hepm_url{$env} } } }))
     unless $harness eq 'pi' || $harness eq 'opencode' || $kiro || $antigravity;
   copy_executable("$src/scripts/session-start", "$out/scripts/session-start");
-  spew("$out/scripts/task-recall.mjs", slurp("$src/scripts/task-recall.mjs")) unless $codex || $kiro || $antigravity;
   if ($kiro) {
     # An Agent Plugins 1.1 power: Kiro loads hooks.json only next to a 1.1 plugin.json and mcp.json.
     my $spec = 'https://agent-plugins.org/schemas/1.1.0';
@@ -386,8 +426,6 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $text =~ s/^  "version":.*\n//m if $env ne 'prod';
     spew("$out/.claude-plugin/plugin.json", $text);
     spew("$out/hooks/hooks.json", slurp("$src/hooks/hooks.json"));
-    spew("$out/scripts/prompt.mjs", slurp("$src/scripts/prompt.mjs"));
-    copy_executable("$src/scripts/prompt", "$out/scripts/prompt");
     copy_executable("$src/scripts/brain-decline", "$out/scripts/brain-decline");
   } else {
     spew("$out/package.json", package_json(package_fields($harness, $env, '.')));
@@ -461,6 +499,27 @@ sub generate_codex_catalog {
   }));
 }
 
+sub generate_cli_catalog { # Both CLIs prefer their own catalog to .claude-plugin/marketplace.json.
+  my ($out_root, $harness, $dir) = @_;
+  my $name = $harnesses{$harness}{name};
+  my $description = $harness eq 'cursor'
+    ? "hepos for $name: hepm's tools including Brain, Registry skills and built-in skills."
+    : $omp_catalog->{description} =~ s/\bomp\b/$name/r =~ s/ Registry agents/ Registry/r;
+  spew("$out_root/$dir/marketplace.json", json_text({
+    name => $omp_catalog->{name},
+    owner => $omp_catalog->{owner},
+    metadata => { description => $description },
+    plugins => [map { +{
+      name => $_->{name},
+      source => "./$harness/$_->{name}",
+      description => $_->{description} =~ s/\bomp\b/$name/r,
+      version => $version,
+      category => $_->{category},
+      tags => [grep { $harness ne 'cursor' || $_ ne 'gateway' } @{ $_->{tags} }],
+    } } @{ $omp_catalog->{plugins} }],
+  }));
+}
+
 sub generate_omp_catalog {
   my ($out_root) = @_;
   for my $entry (@{ $omp_catalog->{plugins} }) {
@@ -477,6 +536,8 @@ sub generate {
     generate_plugin($out_root, $harness, $_) for qw(prod qa);
   }
   generate_codex_catalog($out_root);
+  generate_cli_catalog($out_root, 'copilot', '.github/plugin');
+  generate_cli_catalog($out_root, 'cursor', '.cursor-plugin');
   generate_omp_catalog($out_root);
   spew("$out_root/package.json", package_json(package_fields('pi', 'prod', './pi/hep')));
 }

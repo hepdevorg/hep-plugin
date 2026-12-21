@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/session-start\" copilot",
+        "timeoutSec": 5
+      }
+    ],
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/prompt\" copilot",
+        "timeoutSec": 5
+      }
+    ]
+  }
+}

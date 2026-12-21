@@ -1,9 +1,10 @@
 # hep-plugin
 
-The `hepos` plugin marketplace for Claude Code, omp and Codex, the `hep` package for Pi, the `hep`
+The `hepos` plugin marketplace for Claude Code, omp, Codex, [GitHub Copilot CLI](#github-copilot-cli)
+and [Cursor CLI](#cursor-cli), the `hep` package for Pi, the `hep`
 plugin for OpenCode, the `hep` power for Kiro and native plugins for Antigravity,
 [Hermes Agent](#hermes-agent) and [OpenClaw](#openclaw). All include skills and support hepm's
-tools, including Brain. All except Kiro and Antigravity support hepos Gateway models.
+tools, including Brain. All except Cursor CLI, Kiro and Antigravity support hepos Gateway models.
 Hermes and OpenClaw use explicit local commands instead of session-start notices and support
 Registry discovery through hepm, not `hep install registry`. Terms are defined in
 [GLOSSARY.md](GLOSSARY.md); the design is in the
@@ -18,7 +19,7 @@ would change and asks first. Sign in privately in the harness or your own termin
 
 **No working model?** [Install hep](https://github.com/hepdevorg/hep-cli#install) if needed,
 then run `hep doctor --harness omp --env prod` in a terminal. Substitute `claude-code`, `pi`,
-`opencode`, `codex`, `kiro`, `antigravity`, `hermes` or `openclaw` as appropriate, `qa` for `hep-qa`, and add
+`opencode`, `codex`, `copilot`, `cursor`, `kiro`, `antigravity`, `hermes` or `openclaw` as appropriate, `qa` for `hep-qa`, and add
 `--omp-profile work` for a named omp profile. This is an offline check. Add `--probe` for
 bounded authenticated reads with existing CLI credentials, not a paid model turn. Older hep:
 use `hep status --json --env prod` for install details; it can contact services. Check live
@@ -159,6 +160,53 @@ it. Codex refreshes Git marketplaces in the background at start and reinstalls t
 when the marketplace moved, so a release reaches you at a later start; `codex plugin marketplace upgrade
 hepos` fetches it now, then restart Codex. Codex reads the workspace's models live from the Gateway
 (`<gateway>/v1/codex/models`), so there is no Model refresh.
+
+### GitHub Copilot CLI
+
+Copilot CLI (1.0.129 or later) installs the same marketplace natively, from a shell:
+
+```sh
+copilot plugin marketplace add hepdevorg/hep-plugin
+copilot plugin install hep@hepos
+```
+
+It reads `.github/plugin/marketplace.json`, which installs `copilot/hep`: the skills `/hep:hep-setup`
+and so on, hepm, a session start and opt-in [task recall](#automatic-task-recall). Sign in to hepm with
+`/mcp auth hepm`. The skills keep the `hep-` prefix because a personal skill named `setup` would
+otherwise hide the plugin's.
+
+For the workspace's models run `/hep:hep-setup`, or in a terminal:
+
+```sh
+hep login
+hep install gateway --harness copilot
+```
+
+Restart Copilot CLI and pick a model of the provider `hep` or `hep-messages` with `/model`, or make it
+the default with `/config model`. Until you do, Copilot CLI stays on its own default, which can be a
+model GitHub hosts and bills. hep adds its entries to your `providers.json` and leaves your own
+providers alone; the file holds no credential. The session start refreshes the models at most every
+6 h. `hep install registry --harness copilot` installs approved skills and agents.
+Update with `copilot plugin update hep@hepos`, then restart.
+
+### Cursor CLI
+
+In Cursor CLI (`cursor-agent`), add the marketplace, then install `hep` from `/plugin`:
+
+```sh
+cursor-agent plugin marketplace add https://github.com/hepdevorg/hep-plugin.git
+```
+
+It reads `.cursor-plugin/marketplace.json`, which offers `cursor/hep`: the skills `/hep-setup` and so
+on, hepm and a session start. A team policy can block marketplaces; from a checkout,
+`cursor-agent --plugin-dir "$PWD/cursor/hep"` loads the plugin for one session. Sign in to hepm with
+`/mcp list`: select `hepm` and choose Login. `cursor-agent mcp` in a terminal does not list a
+plugin's servers. `hep install registry --harness cursor` installs approved skills.
+
+Cursor CLI does **not** get hepos models: it has no setting for another model provider. Nor does it
+get Registry agents, which only Cursor's editor reads from your home directory, or automatic task
+recall, because it does not run a prompt hook that only a plugin declares.
+Update with `cursor-agent plugin marketplace update hepos`, then restart.
 
 ### Kiro
 
@@ -341,6 +389,11 @@ on, MCP server `hep-qa_hepm`). Kiro requires a version and Antigravity warns wit
 `hep-qa` carries hep's release version, but it is never released and follows `main` like `hep`; both
 can be installed next to `hep`.
 
+In Copilot CLI, `copilot plugin install hep-qa@hepos` installs `copilot/hep-qa` (skills
+`/hep-qa:hep-qa-setup` and so on, MCP server `hepm-qa`, providers `hep-qa-infra` and
+`hep-qa-infra-messages`); in Cursor CLI, install `hep-qa` from `/plugin` (skills `/hep-qa-setup` and so
+on, MCP server `hepm-qa`). Both carry hep's release version and can be installed next to `hep`.
+
 For Hermes and OpenClaw replace the plugin directory and command `hep` with `hep-qa` (not the
 `hep` CLI executable), provider `hep` with `hep-qa-infra`, server `hepm` with `hepm-qa` and
 the URL with `https://gw.mcp.qa.hep.dev/`. Use `--env qa`, `HEPOS_QA_GATEWAY_API_KEY`,
@@ -351,7 +404,7 @@ in Hermes and `/skill hep-qa-setup` in OpenClaw.
 **In Claude Code, enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
 decides whether it points at prod or QA. When `hep status` shows Claude Code set up for both, the session-start
 hook says so, and `/hep:doctor` (or `/hep-qa:doctor`) helps identify which configuration is active before you
-choose what to keep. omp, OpenCode and Codex keep the prod and QA Gateways apart (`hep` and `hep-qa-infra` are separate
+choose what to keep. omp, OpenCode, Codex and Copilot CLI keep the prod and QA Gateways apart (`hep` and `hep-qa-infra` are separate
 providers), so there `hep` and `hep-qa` can be installed side by side; in Codex only one of the two can
 be the default provider (`--make-default`).
 
@@ -359,13 +412,13 @@ be the default provider (`--make-default`).
 
 ### Skills
 
-The plugin's own skills, as Claude Code, omp or Pi, OpenCode, Codex, and Kiro or Antigravity name them
-(`hep-qa` names them `/hep-qa:setup`, `/skill:hep-qa-setup`, `@hep-qa-setup`, `$hep-qa:setup` and
-`/hep-qa-setup`):
+The plugin's own skills, as Claude Code, omp or Pi, OpenCode, Codex, and Cursor, Kiro or Antigravity name
+them (`hep-qa` names them `/hep-qa:setup`, `/skill:hep-qa-setup`, `@hep-qa-setup`, `$hep-qa:setup` and
+`/hep-qa-setup`). Copilot CLI adds the plugin's name to the last form: `/hep:hep-setup`.
 
-| Claude Code | omp, Pi | OpenCode | Codex | Kiro, Antigravity | What it does |
+| Claude Code | omp, Pi | OpenCode | Codex | Cursor, Kiro, Antigravity | What it does |
 |---|---|---|---|---|---|
-| `/hep:setup` | `/skill:hep-setup` | `@hep-setup` | `$hep:setup` | `/hep-setup` | Resume requested connections, offer hepm before Registry picks and preview changes. Kiro and Antigravity retain their own models |
+| `/hep:setup` | `/skill:hep-setup` | `@hep-setup` | `$hep:setup` | `/hep-setup` | Resume requested connections, offer hepm before Registry picks and preview changes. Cursor, Kiro and Antigravity retain their own models |
 | `/hep:doctor` | `/skill:hep-doctor` | `@hep-doctor` | `$hep:doctor` | `/hep-doctor` | Compare local diagnostics with this session's provider, workspace and tool discovery. Give one next step without changing anything |
 | `/hep:reload-models` | | | | | Runs a Model refresh now (`hep install gateway --models-only`) |
 | `/hep:brain-init` | `/skill:hep-brain-init` | `@hep-brain-init` | `$hep:brain-init` | `/hep-brain-init` | Choose shared and personal scopes, review changes before sync, or explicitly remember a decline |
@@ -404,7 +457,9 @@ plugin's server `<plugin>_<server>`, so its `mcp_config.json` server `hepm` is `
 on the plugin's page in the App. Antigravity's OAuth client is a client ID metadata document
 (`https://antigravity.google/oauth/client-metadata.json`, redirect
 `https://antigravity.google/oauth-callback`): the CLI prints the sign-in address and asks for the
-authorization code the callback page shows.
+authorization code the callback page shows. Copilot CLI and Cursor CLI name the server `hepm`
+(`hepm-qa`), signed in with `/mcp auth hepm` and from `/mcp list`; Copilot CLI's plugin server takes
+precedence over a same-name one of your own.
 The plugin never runs `hep install hepm`. An existing stdio server can shadow the plugin's server
 or appear alongside it. OpenCode preserves existing entries, including disabled servers, timeouts,
 headers and OAuth settings. Review conflicts before signing in.
@@ -438,11 +493,12 @@ substituting another rule.
 
 Your harness may retain excerpts in session history. The hook never sends prompt text or
 keywords to Brain, stores a copy of the response on disk, or records a vote. It needs Git,
-`hep` (on `PATH` or in `~/.local/bin`) and, in Claude Code, Node.js on `PATH`; without Node the
-Claude Code hook does nothing. `jq` is only used in the setup example.
+`hep` (on `PATH` or in `~/.local/bin`) and, in Claude Code and Copilot CLI, Node.js on `PATH`; without
+Node the hook does nothing. `jq` is only used in the setup example.
 
-Task recall runs in Claude Code, omp, Pi and OpenCode; Codex, Kiro and Antigravity recall
-guidance only when the agent asks Brain. Claude Code uses `UserPromptSubmit`. In omp and Pi, references live in model context
+Task recall runs in Claude Code, omp, Pi, OpenCode and Copilot CLI; Codex, Cursor, Kiro and Antigravity
+recall guidance only when the agent asks Brain. Claude Code uses `UserPromptSubmit` and Copilot CLI
+`userPromptSubmitted`, which skips subagents and prompts that start a skill. In omp and Pi, references live in model context
 for the current task. In OpenCode, the prompt hook starts the lookup and the context
 hook adds the result only to the corresponding user message. Subagents identified by
 the host are skipped. A separately launched Pi process may look like a top-level
@@ -465,8 +521,8 @@ Gateway is optional. Pending or unknown status is not a sign-out. The plugin nev
 status report to recommend a repair. An offer sent to a harness is not a decision: only an explicit
 request to remember a decline suppresses future Brain offers across profiles for that repository.
 
-Update checks run in the background; a later start can report a newer release. In Claude Code a
-configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
+Update checks run in the background; a later start can report a newer release. In Claude Code and
+Copilot CLI a configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
 changes and incomplete checks prevent that refresh. A timeout does not count as success.
 
 - **omp and Pi:** interactive startup and `/new` show notices to you, not as hidden messages for
@@ -477,6 +533,11 @@ changes and incomplete checks prevent that refresh. A timeout does not count as 
 - **Claude Code and Codex:** SessionStart hooks use the plugin data directory, normally
   `~/.claude/plugins/data/hep-hepos/` or `$CODEX_HOME/plugins/data/hep-hepos/` (`~/.codex/…`).
   Trust the Codex hook in `/hooks` first. Resume and compaction are not new setups.
+
+- **Copilot CLI:** the `sessionStart` hook answers `{"additionalContext": "…"}` and keeps its state in
+  the plugin's data directory, `~/.copilot/plugin-data/hepos/hep/`.
+- **Cursor CLI:** the `sessionStart` hook answers `{"additional_context": "…"}` or `{}`, looks for a Git
+  repository in the first workspace root, and uses the same state layout as Pi.
 
 In Kiro it runs as the power's Agent Plugins SessionStart hook (`kiro/hep/hooks.json`, `sh
 session-start kiro`), in Kiro CLI 3.9.0 and later, once per new session before the first model request
@@ -496,6 +557,8 @@ is unset), where `/hep-brain-init` records a decline.
 .claude-plugin/marketplace.json   the hepos marketplace, as Claude Code reads it
 .omp-plugin/marketplace.json      the same marketplace for omp (generated)
 .agents/plugins/marketplace.json  the same marketplace for Codex (generated)
+.github/plugin/marketplace.json   the same marketplace for Copilot CLI (generated)
+.cursor-plugin/marketplace.json   the same marketplace for Cursor CLI (generated)
 package.json                      the prod Pi package, loading pi/hep (generated)
 src/                              the Plugin source; edit only here
   plugin.json                       hep's Claude Code manifest: name and version
@@ -505,6 +568,7 @@ src/                              the Plugin source; edit only here
   extension.ts                      the omp and Pi session-start extension (a template)
   opencode.ts                       the OpenCode plugin's server part (a template)
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)
+  copilot/, cursor/                 native manifest, MCP server and hook templates
   hermes/, openclaw/                native plugin and provider templates
   skills/                           own skills (templates) and Built-in skills
   skills.lock                       the pinned hepdevorg/skills commit and its skills
@@ -513,6 +577,8 @@ omp/hep/, omp/hep-qa/             the omp plugins (generated)
 pi/hep/, pi/hep-qa/               the Pi packages (generated); pi/hep-qa is the root of branch pi-qa
 opencode/hep/, opencode/hep-qa/   the OpenCode plugins (generated)
 codex/hep/, codex/hep-qa/         the Codex plugins (generated)
+copilot/hep/, copilot/hep-qa/     the Copilot CLI plugins (generated)
+cursor/hep/, cursor/hep-qa/       the Cursor CLI plugins (generated)
 kiro/hep/, kiro/hep-qa/           the Kiro powers (generated)
 antigravity/hep/, antigravity/hep-qa/  the Antigravity plugins (generated)
 hermes/hep/, hermes/hep-qa/       Hermes plugins with separate provider entry points (generated)
@@ -543,12 +609,14 @@ Claude Code follows `main` by commit SHA), `hooks/hooks.json` and `brain-decline
 (with the release version in both plugins), `mcp.json`, `hooks.json` and `dev.kiro/INSTRUCTIONS.md`
 from `src/kiro-instructions.md`; for Antigravity the native `plugin.json` (with the release version in
 both plugins), `mcp_config.json` and `hooks.json`.
-Hermes and OpenClaw instead get the rendered `src/<harness>/` tree, `env` and skills, without
-`session-start` or `.mcp.json`. Both environments carry the release version. `plugin_provider`
+Copilot CLI and Cursor CLI get the rendered `src/<harness>/` tree (manifest, `mcp.json` and hooks),
+`env`, `session-start` and the skills, and in Copilot CLI the task recall scripts.
+Hermes and OpenClaw get the same without `session-start`, hooks or `mcp.json`. Both environments carry the release version. `plugin_provider`
 selects their template blocks; `gateway_url`, `gateway_key` and `realm` identify the compiled
 origin, environment variable name and CLI credential realm.
-It also writes `.omp-plugin/marketplace.json`, `.agents/plugins/marketplace.json` (the Codex catalog,
-listing the plugins of the omp one) and the root `package.json`, the prod Pi package.
+It also writes `.omp-plugin/marketplace.json`, `.agents/plugins/marketplace.json`,
+`.github/plugin/marketplace.json` and `.cursor-plugin/marketplace.json` (the Codex, Copilot CLI and
+Cursor CLI catalogs, listing the plugins of the omp one) and the root `package.json`, the prod Pi package.
 
 Own skills are templates. `{{name}}` is replaced by a value of the plugin being written: `plugin`,
 `other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (hep and both native provider packages),
@@ -574,7 +642,8 @@ equals the frontmatter `name`.
 
 `hep` users get a release when `version` in `src/plugin.json` changes on `main` (it reaches
 `plugins/hep`, `omp/hep/package.json`, the omp catalog, the Pi packages, `opencode/hep/package.json`,
-`codex/hep/.codex-plugin/plugin.json` and the `plugin.json` of `kiro/hep`, `kiro/hep-qa`,
+`codex/hep/.codex-plugin/plugin.json`, both Copilot CLI and Cursor CLI plugins and their catalogs, and
+the `plugin.json` of `kiro/hep`, `kiro/hep-qa`,
 `antigravity/hep` and `antigravity/hep-qa`); with auto-update on, Claude
 Code installs it at the next start, omp upgrades it with `omp plugin upgrade hep@hepos` (or at start,
 with `marketplace.autoUpdate: auto`), Pi, which follows `main`, with `pi update --extensions`,

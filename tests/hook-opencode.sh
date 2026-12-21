@@ -26,7 +26,7 @@ opencode_status qa "$opencode_install"
 run_harness_hook opencode
 check 'OpenCode set up: says nothing' eq "$context" ''
 sleep 0.3
-check 'OpenCode: never a Model refresh (Claude Code only)' eq "$(calls 'models-only')" 0
+check 'OpenCode: never a Model refresh' eq "$(calls 'models-only')" 0
 check 'OpenCode: never reads the other environment'"'"'s status' eq "$(calls '^status --json --env qa$')" 0
 
 new_case opencode-qa opencode/hep-qa

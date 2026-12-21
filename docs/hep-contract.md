@@ -10,7 +10,7 @@ on every environment-specific call. Version checks have no environment.
 ## Doctor v1
 
 `hep doctor --harness <id> --env <env> [--omp-profile <profile>] [--probe] [--json]` accepts
-`claude-code`, `omp`, `pi`, `opencode`, `codex`, `kiro`, `antigravity`, `hermes` and `openclaw`. Only omp takes a profile:
+`claude-code`, `omp`, `pi`, `opencode`, `codex`, `copilot`, `cursor`, `kiro`, `antigravity`, `hermes` and `openclaw`. Only omp takes a profile:
 one name, never `all`. Resolve `OMP_PROFILE` when set, otherwise `PI_PROFILE`; trim and use
 `default` when empty. Use the same profile through install, sign-in and verification.
 
@@ -37,7 +37,17 @@ Do not print raw subprocess output, credentials, private paths or sign-in links.
   the matching JSON resource's text. Compare IDs within one environment, not workspace names.
   Pause conflicting writes. Recheck after a switch and discard late responses from the old scope.
 - Registry receipts and Brain configuration do not prove that the harness loaded their content.
-  Kiro and Antigravity have diagnostics but no Gateway or Registry installer.
+  Kiro and Antigravity have diagnostics but no Gateway or Registry installer; Cursor CLI has no
+  Gateway installer.
+
+### GitHub Copilot CLI
+
+`hep install gateway --harness copilot --env <env>` owns the elements named `<provider>` and
+`<provider>-messages` in the arrays `providers` and `models` of Copilot CLI's `providers.json`, and
+nothing else there. The entries run `hep gateway token --harness copilot` per request. Copilot CLI
+reads the file only at start and refuses to start on a duplicate entry or a model without its
+provider, so neither the plugin nor the agent edits it. `--models-only` works as in Claude Code.
+`hep install registry` takes skills and agents for `copilot` and only skills for `cursor`.
 
 ### Hermes Agent and OpenClaw
 
@@ -65,7 +75,7 @@ at plugin load. Registry content can be discovered through hepm, not installed b
 
 | Command | Used by | Status |
 |---|---|---|
-| `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists. Kiro and Antigravity read only `gateway.session.signed_in` from it |
+| `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists. Cursor, Kiro and Antigravity read only `gateway.session.signed_in` from it |
 | `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | hook (task recall) | exists. The request carries the project only, never task text; the hook reads `chain`, `items` (`scope.id`, `rendered_body`, `next_action`) and, when present, `under_evaluation` |
 | `hep --env <env> brain scope show /company --json` | `brain-init` (task recall) | exists. `id` is the company scope the recall setting pins |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
@@ -113,11 +123,11 @@ From hep-cli `docs/commands.md`, "Exit codes" (exists):
 |---|---|
 | 0 | done |
 | 2 | usage, including a hep older than a flag the plugin passes (`--check`, `--models-only`) |
-| 3 | `--models-only`: no Claude Code Gateway install for the environment |
+| 3 | `--models-only`: no Gateway install of that harness for the environment |
 | 4 | conflict: preserve manual settings; `brain init` when `.brain.yaml` exists |
 | 5 | missing or refused credentials: check the affected connection before suggesting sign-in |
 
-`hep install gateway --harness claude-code --env <env> --models-only` prints one line on stdout
+`hep install gateway --harness claude-code|copilot --env <env> --models-only` prints one line on stdout
 and exits 0 whether or not the models changed. When the Gateway does not answer within 3 s it changes
 nothing, prints one line on stderr and still exits 0.
 
@@ -133,7 +143,7 @@ fixed order, so the hook reads the `gateway` member by matching braces, not by p
 | omp, Pi and OpenCode entry: `sign_in.signed_in`, `sign_in.how`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `doctor` (omp, Pi, OpenCode) | the Gateway extension's own sign-in (as it last reported it), what to run to sign in (`/login <provider> inside omp …`), and its `/v1/models` check | exists |
 | Codex entry: `sign_in.by`, `sign_in.how`, `sign_in.signed_in`, `sign_in.models.ok`, `sign_in.models.error`, `sign_in.error` | `setup`, `doctor` (Codex) | `by` is `codex` for Codex 0.166 and later, which keep their own sign-in: then `how` is "Codex signs in itself in the browser when it starts" and hep reports neither `signed_in: true` nor a model check. `by` is `hep` for Codex 0.164 and 0.165: hep's sign-in and its `/v1/models` check, with `how` `hep login --env <env>` when signed out | exists |
 | `hepm.installs[]`: `harness`, `profile` | `doctor` (omp, Pi, OpenCode, Codex) | an omp entry for the running profile, or a Pi, OpenCode or Codex entry, is a stdio hepm hep added | exists |
-| `gateway.session.signed_in`, `gateway.session.error` | hook (Claude Code in login mode: sign-in ended; Kiro and Antigravity: Setup), `setup`, `doctor` | hep's sign-in, which Claude Code's `apiKeyHelper` (`hep gateway token`) and every `hep` command use; present without any Gateway install | exists |
+| `gateway.session.signed_in`, `gateway.session.error` | hook (Claude Code and Copilot CLI in login mode: sign-in ended; Cursor, Kiro and Antigravity: Setup), `setup`, `doctor` | hep's sign-in, which Claude Code's `apiKeyHelper` (`hep gateway token`) and every `hep` command use; present without any Gateway install | exists |
 | `gateway.session.models.ok`, `.error` | `doctor` | the Gateway answers `/v1/models` | exists |
 | `gateway.installs[].sign_in.models.ok` | `doctor` | the same, for the Claude Code entry | exists |
 | `registry.packages[]`: `kind`, `name`, `harness`, `pending` | `doctor` | Registry skills and agents installed for Claude Code | exists |
@@ -170,6 +180,9 @@ with exit 0 when offline. The hook also runs it at most once a day.
 - **Codex's own Gateway sign-in**: Codex 0.166 and later keep their Gateway sign-in themselves, and
   `hep status` cannot see it or check `/v1/models` with it, so the doctor reports both checks as not
   run and asks the user.
+- **Cursor CLI**: it has no setting for another model provider, so no hepos models. It reads user
+  agents only in the editor, so no Registry agents. It runs a prompt hook only when the user's or
+  project's own `hooks.json` declares one, so no automatic task recall.
 - **Kiro and Antigravity**: their plugins bring hepm, the built-in skills and the session start,
   but no hepos models and no Registry skills or agents. Antigravity's CLI can add models through
   `customModelsConfig` only in Gemini API key mode, as `gemini-api://<base_url>/models/<model>`

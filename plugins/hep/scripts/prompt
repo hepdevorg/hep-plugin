@@ -1,5 +1,5 @@
 #!/bin/sh
-# Claude Code runs this hook on every prompt, and its native install has no Node.js: task recall needs
-# Node, so without it the prompt goes on unchanged instead of failing the hook.
+# Claude Code and Copilot CLI run this hook on every prompt. Without Node
+# the prompt goes on unchanged instead of failing the hook.
 command -v node > /dev/null 2>&1 || exit 0
-exec node "$(dirname -- "$0")/prompt.mjs"
+exec node "$(dirname -- "$0")/prompt.mjs" "$@"

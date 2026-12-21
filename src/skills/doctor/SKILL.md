@@ -104,6 +104,17 @@ Check `/plugins`, `/hooks` for SessionStart review, and `/mcp verbose` before us
 Check for a `config.toml` override. A tool hidden or deferred on the first turn is not proof of a
 missing server. Separate ChatGPT login, Gateway authorization and MCP OAuth.
 {{/if}}
+{{#if copilot}}
+Use `/plugin` for `{{plugin}}@hepos` and `/mcp` for `{{hepm}}`; `copilot mcp get {{hepm}} --json` in a
+terminal reports its source, which is this plugin even when the user's own configuration has a server
+of that name. If missing: {{install_command}}.
+{{/if}}
+{{#if cursor}}
+Check `/plugin` for `{{plugin}}` and `/mcp list` in this session; `/mcp list-tools plugin-{{plugin}}-{{hepm}}`
+shows hidden tools. `cursor-agent mcp` in a terminal reads only `mcp.json` files, so an empty list
+there is not a missing plugin. Never copy the server into one. If the plugin is absent, suggest the
+user {{install_command}}. Do not load both copies.
+{{/if}}
 {{#if kiro}}
 Check the Powers panel or `/powers` for `{{plugin}}`, activation, custom-agent inclusion and trust.
 An untrusted ACP workspace may skip a hook-bearing power; don't lower trust. Check `/mcp` in the CLI
@@ -159,6 +170,10 @@ Review approved Registry content through hepm; there is no local Registry instal
 {{#if kiro,antigravity}}
 {{harness_name}} keeps its own models. Gateway and Registry installation are unsupported, not broken.
 {{else}}
+{{#if cursor}}
+{{harness_name}} keeps its own models: a missing hepos Gateway is unsupported, not broken. Registry
+agents are unsupported too: only Cursor's editor reads user agents.
+{{else}}
 For a requested but unconfigured Gateway, suggest the `{{skill:setup}}` skill, not a new MCP server.
 For `gateway.installs` use only `harness: {{harness}}` in this scope. Separate configured
 (`gateway.config`), loaded, authenticated, catalog pending, model listed, selected and turn verified.
@@ -174,6 +189,15 @@ Selecting a different provider is valid. `sign_in.models.ok` can attest to a cat
 - Claude Code shares one Gateway configuration. With permission compare just Claude Code installs in
   `hep status --json --env {{other_env}}` for conflicts. If both environments claim it, identify the
   active one and ask which to keep before any repair. Preserve the other environment's sessions.
+{{/if}}
+{{#if copilot}}
+Check `/model` for `{{provider}}` and `{{provider}}-messages`, and which model is selected; one GitHub
+hosts is a valid choice that GitHub bills. Copilot CLI reads `providers.json` only at start, and
+ignores it while `COPILOT_PROVIDER_BASE_URL` is set. If it refuses to start over a provider or model,
+the file has a duplicate or a model without its provider: report which entry, never edit it. In login
+mode an authentication error on a hepos model points to `hep login --env {{env}}` privately. After a
+workspace switch the list is stale until `hep install gateway --harness copilot --env {{env}} --models-only`
+and a restart. Never run the token helper.
 {{/if}}
 {{#if codex}}
 Check `/status` and `/model` in `${CODEX_HOME:-$HOME/.codex}` with the intended profile. When
@@ -192,6 +216,7 @@ confirmed sign-in problem in login mode, use the native provider login in this s
 {{/if}}
 {{#if opencode}}
 `/connect`, select `{{provider}}`. Use `/models` for selection. A slow catalog is not an MCP failure.
+{{/if}}
 {{/if}}
 {{/if}}
 

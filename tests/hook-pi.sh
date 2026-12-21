@@ -25,7 +25,7 @@ pi_status qa "$pi_install"
 run_pi_hook
 check 'Pi set up: says nothing' eq "$context" ''
 sleep 0.3
-check 'Pi: never a Model refresh (Claude Code only)' eq "$(calls 'models-only')" 0
+check 'Pi: never a Model refresh' eq "$(calls 'models-only')" 0
 check 'Pi: never reads the other environment'"'"'s status' eq "$(calls '^status --json --env qa$')" 0
 
 new_case pi-qa pi/hep-qa

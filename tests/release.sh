@@ -100,6 +100,8 @@ check 'release 9.1.0: omp gets the release in package.json and the catalog' \
 check 'release 9.1.0: omp gets the newly vendored skills, prefixed' [ -f "$release/omp/hep/skills/hep-gamma/SKILL.md" ]
 check 'release 9.1.0: Codex gets the release in its manifest, hep-qa still none' \
   eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/codex/hep/.codex-plugin/plugin.json") $(grep -c '"version"' "$release/codex/hep-qa/.codex-plugin/plugin.json")" '9.1.0 0'
+check 'release 9.1.0: Copilot CLI and Cursor CLI get the release in both manifests' \
+  eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/copilot/hep/plugin.json" "$release/copilot/hep-qa/plugin.json" "$release/cursor/hep/.cursor-plugin/plugin.json" "$release/cursor/hep-qa/.cursor-plugin/plugin.json" | tr '\n' ' ')" '9.1.0 9.1.0 9.1.0 9.1.0 '
 check 'release 9.1.0: Kiro and Antigravity get the release in both manifests, which need a version' \
   eq "$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$release/kiro/hep/plugin.json" "$release/kiro/hep-qa/plugin.json" "$release/antigravity/hep/plugin.json" "$release/antigravity/hep-qa/plugin.json" | tr '\n' ' ')" '9.1.0 9.1.0 9.1.0 9.1.0 '
 for plugin in hep hep-qa; do

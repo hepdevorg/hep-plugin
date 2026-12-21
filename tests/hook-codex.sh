@@ -46,7 +46,7 @@ run_codex_hook
 check 'Codex set up: says nothing' eq "$context" ''
 check 'Codex: no private status retained in PLUGIN_DATA' [ ! -e "$case_dir/data/status-prod.json" ]
 sleep 0.3
-check 'Codex: never a Model refresh (Claude Code only)' eq "$(calls 'models-only')" 0
+check 'Codex: never a Model refresh' eq "$(calls 'models-only')" 0
 check 'Codex: never reads the other environment'"'"'s status' eq "$(calls '^status --json --env qa$')" 0
 
 new_case codex-no-data codex/hep

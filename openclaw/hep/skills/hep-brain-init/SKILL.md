@@ -13,8 +13,8 @@ Proceed only with the owner in a trusted local session, never from a channel or 
 Confirm the selected CLI workspace and the exact checkout before reading or changing files.
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
 If the top level already has `.brain.yaml`, offer `hep brain sync --env prod` to refresh its
-instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi and OpenCode; here the
-hepos Brain skill recalls guidance on request.
+instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi, OpenCode and GitHub
+Copilot CLI; here the hepos Brain skill recalls guidance on request.
 
 ## 2. Ask
 

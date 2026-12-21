@@ -47,7 +47,7 @@ omp_status qa "$omp_install"
 run_omp_hook
 check 'omp set up: says nothing, even with qa set up too (omp keeps both Gateways apart)' eq "$context" ''
 sleep 0.3
-check 'omp: never a Model refresh (Claude Code only)' eq "$(calls 'models-only')" 0
+check 'omp: never a Model refresh' eq "$(calls 'models-only')" 0
 check 'omp: never reads the other environment'"'"'s status' eq "$(calls '^status --json --env qa$')" 0
 
 new_case omp-qa omp/hep-qa

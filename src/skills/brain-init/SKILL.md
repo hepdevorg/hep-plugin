@@ -3,7 +3,7 @@ name: brain-init
 {{#if plugin_provider}}
 description: Set up hepos Brain on request for a trusted local Git repository and choose shared and personal scopes.
 {{else}}
-{{#if claude-code,omp,pi,opencode}}
+{{#if claude-code,omp,pi,opencode,copilot}}
 description: Set up hepos Brain for this Git repository, choose shared and personal scopes, enable or disable automatic task recall, or respond to the session-start Brain offer.
 {{else}}
 description: Set up hepos Brain for this Git repository, choose shared and personal scopes, or respond to the session-start Brain offer.
@@ -22,14 +22,14 @@ Proceed only with the owner in a trusted local session, never from a channel or 
 Confirm the selected CLI workspace and the exact checkout before reading or changing files.
 {{/if}}
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
-{{#if claude-code,omp,pi,opencode}}
+{{#if claude-code,omp,pi,opencode,copilot}}
 For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
 If the top level already has `.brain.yaml`: for a task recall request go to step 5; for anything else
 offer `hep brain sync --env {{env}}` to refresh its instructions and stop.
 {{else}}
 If the top level already has `.brain.yaml`, offer `hep brain sync --env {{env}}` to refresh its
-instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi and OpenCode; here the
-hepos Brain skill recalls guidance on request.
+instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi, OpenCode and GitHub
+Copilot CLI; here the hepos Brain skill recalls guidance on request.
 {{/if}}
 
 ## 2. Ask
@@ -104,7 +104,7 @@ stop affected work on a suspension. Use the built-in Brain skill to check or cha
 Remind the user to commit `.brain.yaml`, the `.gitignore` change and shared outputs (`AGENTS.md`,
 `LEARNINGS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or `CLAUDE.local.md`.
 
-{{#if claude-code,omp,pi,opencode}}
+{{#if claude-code,omp,pi,opencode,copilot}}
 ## 5. Optional task recall
 
 Offer this once after successful setup. Explain that the plugin requests project guidance on

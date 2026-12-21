@@ -1,10 +1,10 @@
 #!/bin/sh
-# Usage: session-start [claude-code | codex | kiro | antigravity | omp <data directory> | pi <data directory> | opencode <data directory>]
+# Usage: session-start [claude-code | codex | copilot | cursor | kiro | antigravity | omp <data directory> | pi <data directory> | opencode <data directory>]
 #
 # Session start of the hep plugin (README "Session start"), for the harness
-# named by the argument: claude-code (the default), codex, kiro and antigravity
-# run it as a SessionStart hook; in omp and Pi the plugin's extension runs it,
-# in OpenCode the plugin.
+# named by the argument: claude-code (the default), codex, copilot, cursor, kiro
+# and antigravity run it as a SessionStart hook; in omp and Pi the plugin's
+# extension runs it, in OpenCode the plugin.
 #
 # Only this invocation's status can prompt a repair or Brain offer. Update
 # checks and Claude Code's Model refresh never delay input. SessionStart hooks
@@ -33,16 +33,28 @@ case $harness in
     project=.
     manifest=$plugin_root/.codex-plugin/plugin.json
     ;;
-  kiro | antigravity)
+  copilot)
+    harness_name='GitHub Copilot CLI'
+    data=${COPILOT_PLUGIN_DATA:-}
+    # The hook runs in the plugin's directory, not the project's.
+    project=${COPILOT_PROJECT_DIR:-}
+    manifest=$plugin_root/plugin.json
+    ;;
+  cursor | kiro | antigravity)
+    manifest=$plugin_root/plugin.json
     case $harness in
+      cursor)
+        harness_name='Cursor CLI'
+        manifest=$plugin_root/.cursor-plugin/plugin.json
+        ;;
       kiro) harness_name=Kiro ;;
       antigravity) harness_name=Antigravity ;;
     esac
-    # Both give hooks PLUGIN_DATA, but neither says where it is, and the skills record Brain declines here.
+    # Cursor has no plugin data directory. The others give hooks PLUGIN_DATA, but
+    # neither says where it is, and the skills record Brain declines here.
     state=${XDG_STATE_HOME:-${HOME:+$HOME/.local/state}}
     data=${state:+$state/hep-plugin/$harness-$plugin}
     project=''
-    manifest=$plugin_root/plugin.json
     ;;
   omp | pi | opencode)
     case $harness in
@@ -103,6 +115,13 @@ case $harness in
     install_entry='"harness":"codex"'
     update_command='codex plugin marketplace upgrade hepos, then restart Codex'
     ;;
+  copilot)
+    install_entry='"harness":"copilot"'
+    update_command="copilot plugin update $plugin@hepos, then restart Copilot CLI"
+    ;;
+  cursor)
+    update_command="cursor-agent plugin marketplace update hepos, then restart Cursor CLI and check $plugin in /plugin (for --plugin-dir, run git pull --ff-only in the checkout and restart instead)"
+    ;;
   kiro)
     update_command="Check for updates on the $plugin power in Kiro IDE's Powers panel (for a power installed from a clone: git pull in the clone, then kiro-cli powers uninstall $plugin && kiro-cli powers install <clone>/kiro/$plugin)"
     ;;
@@ -114,9 +133,10 @@ esac
 skill() { # skill <name>: how the user starts one of the plugin's skills
   case $harness in
     claude-code) printf '/%s:%s' "$plugin" "$1" ;;
+    copilot) printf '/%s:%s-%s' "$plugin" "$plugin" "$1" ;;
     codex) printf '$%s:%s' "$plugin" "$1" ;;
     opencode) printf '@%s-%s' "$plugin" "$1" ;;
-    kiro | antigravity) printf '/%s-%s' "$plugin" "$1" ;;
+    cursor | kiro | antigravity) printf '/%s-%s' "$plugin" "$1" ;;
     *) printf '/skill:%s-%s' "$plugin" "$1" ;;
   esac
 }
@@ -130,11 +150,11 @@ say() {
 }
 
 emit() {
-  # Antigravity's hooks answer a JSON object even when they have nothing to say.
-  [ -n "$context" ] || { [ "$harness" != antigravity ] || echo '{}'; return 0; }
+  # Antigravity's and Cursor's hooks answer a JSON object even when they have nothing to say.
+  [ -n "$context" ] || { case $harness in antigravity | cursor) echo '{}' ;; esac; return 0; }
   [ -z "$delivery" ] || printf '%s\n' "$delivery" > "$data/last-session"
   case $harness in
-    claude-code | codex | kiro | antigravity) ;;
+    claude-code | codex | copilot | cursor | kiro | antigravity) ;;
     *)
       printf '%s' "$context" | tr -d '\000-\011\013-\037'
       return 0
@@ -144,7 +164,8 @@ emit() {
     sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' |
     awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }')
   case $harness in
-    kiro) printf '{"additional_context":"%s"}\n' "$text" ;;
+    copilot) printf '{"additionalContext":"%s"}\n' "$text" ;;
+    cursor | kiro) printf '{"additional_context":"%s"}\n' "$text" ;;
     antigravity) printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s"}}]}\n' "$text" ;;
     *) printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}}\n' "$text" ;;
   esac
@@ -251,7 +272,8 @@ read_status() {
   session=$(printf '%s' "$gateway" | json_member session)
   signed_in=$(printf '%s' "$session" | json_member signed_in)
   case $harness in
-    kiro | antigravity)
+    # hep has no Gateway install for these.
+    cursor | kiro | antigravity)
       case $signed_in in true) state=configured ;; false) state=missing ;; esac
       ;;
     *)
@@ -332,12 +354,14 @@ updates() {
 
 # A models-only timeout can exit zero with a warning on stderr and no stdout.
 # Only a completed refresh has a success line. Never start a new install here.
+# The model lists hep writes (Claude Code, Copilot CLI) go stale; the other
+# harnesses list the Gateway's models themselves.
 refresh_models() {
   recent "$scope/models-refreshed" "$refresh_seconds" && return
   recent "$scope/refresh-attempt" "$job_seconds" && return
   stamp "$scope/refresh-attempt"
   (
-    if result=$(bounded "$hep" install gateway --harness claude-code --env "$env" --models-only) && [ -n "$result" ]; then
+    if result=$(bounded "$hep" install gateway --harness "$harness" --env "$env" --models-only) && [ -n "$result" ]; then
       stamp "$scope/models-refreshed"
     fi
   ) < /dev/null > /dev/null 2>&1 &
@@ -368,7 +392,7 @@ delivery=''
 # Native SessionStart hooks can also fire for /resume, /clear, compaction and
 # forks. The extension adapters filter these events before invoking the script.
 case $harness in
-  claude-code | codex | kiro | antigravity)
+  claude-code | codex | copilot | cursor | kiro | antigravity)
     if [ ! -t 0 ]; then
       exec 3<&0
       (
@@ -388,12 +412,18 @@ case $harness in
         case $(json_string "$key" < "$run/input") in '' | startup | new) ;; *) emit; exit 0 ;; esac
       done
       case $harness in
+        # Cursor sends no cwd: the first workspace is the primary one.
+        cursor)
+          project=$(json_member workspace_roots < "$run/input" | json_member '[]' |
+            sed -n -e '1!d' -e 's/^[[:space:]]*"\(.*\)"[[:space:]]*$/\1/' -e 's/\\"/"/g' -e 's/\\\\/\\/g' -e p)
+          ;;
         kiro | antigravity) project=$(json_string cwd < "$run/input" | head -n 1) ;;
       esac
       # A repeated event without a reason can follow a reload. Keep only a
       # fingerprint of the most recently notified session.
       case $harness in
         antigravity) session_id=$(json_string conversationId < "$run/input") ;;
+        copilot) session_id=$(json_string sessionId < "$run/input") ;;
         *) session_id=$(json_string session_id < "$run/input") ;;
       esac
       if [ -n "$session_id" ]; then
@@ -436,7 +466,7 @@ case $state in
     ;;
   missing)
     case $harness in
-      kiro | antigravity)
+      cursor | kiro | antigravity)
         say "hep is signed out in $harness_name ($env). Use $(skill setup) for optional CLI access; hepm signs in separately."
         ;;
       *)
@@ -447,9 +477,9 @@ case $state in
   configured)
     if [ "$there" = configured ]; then
       say "Claude Code has Gateway installs for both $env and $other_env ($other_plugin@hepos). Use $(skill doctor) to check which one is active before changing settings."
-    elif [ "$harness" = claude-code ] && [ "$signed_in" = false ] &&
+    elif { [ "$harness" = claude-code ] || [ "$harness" = copilot ]; } && [ "$signed_in" = false ] &&
       [ "$(printf '%s' "$entry" | json_member auth)" = '"login"' ]; then
-      say "Claude Code's hepos Gateway uses hep login, but hep is signed out ($env). Run hep login --env $env in your own terminal and complete sign-in there."
+      say "$harness_name's hepos Gateway uses hep login, but hep is signed out ($env). Run hep login --env $env in your own terminal and complete sign-in there."
     elif [ "$signed_in" = true ]; then
       # The CLI selection partitions advisory state; it does not prove which
       # grant the harness uses. An absent ID cannot safely share a cache.
@@ -458,13 +488,15 @@ case $state in
       if [ -n "$subject" ] && [ -n "$workspace" ] &&
         audience=$(scope_key "$harness" "$env" "$profile" "$HOME" "$XDG_CONFIG_HOME" "$CLAUDE_CONFIG_DIR" \
           "$OMP_CONFIG_DIR" "$PI_CODING_AGENT_DIR" "$OPENCODE_CONFIG_DIR" "$OPENCODE_CONFIG" "$CODEX_HOME" \
+          "$COPILOT_HOME" "$COPILOT_PROVIDERS_CONFIG" \
           "$subject" "$workspace") &&
         build=$(scope_key "$version" "$repository" "$(ls -idLn "$hep" 2>/dev/null)"); then
         # Include the installed binary's metadata, not just its path. An
         # in-flight version check must not survive a replacement at that path.
         scope=$data/startup-$audience-$build
         mkdir -p "$scope" 2>/dev/null || exit 0
-        if [ "$harness" = claude-code ] && [ "$there" = missing ] &&
+        # Claude Code has one Gateway configuration for both environments.
+        if { [ "$harness" = copilot ] || { [ "$harness" = claude-code ] && [ "$there" = missing ]; }; } &&
           [ "$(printf '%s' "$entry" | json_member auth)" = '"login"' ] &&
           [ "$(printf '%s' "$entry" | json_member found)" = true ] &&
           ! printf '%s' "$entry" | grep -Eq '"scope":"project"|"supported":false|"enabled":false|"drift":\[[^]]'; then
