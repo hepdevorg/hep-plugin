@@ -15,6 +15,7 @@ upgrade_command='untrusted program --secret'
 
 new_case update
 set_up prod
+set_manifest version 0.1.0
 make_remote hep--v0.1.0 hep--v0.2.0 hep--v0.10.0 hep--v1.0.0-rc.1 hep-qa--v9.9.9
 "$python" - "$case_dir/fake/version.json" "$upgrade_command" <<'EOF'
 import json, sys
@@ -37,6 +38,7 @@ check 'update check: at most once a day' eq "$(calls '^version')" 1
 
 new_case current
 set_up prod
+set_manifest version 0.1.0
 make_remote hep--v0.1.0 hep--v0.0.9
 run_hook
 check 'current: detached discovery' wait_for_update "$case_dir/data"
