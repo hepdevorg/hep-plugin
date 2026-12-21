@@ -278,6 +278,7 @@ The plugin's own skills, as Claude Code, omp or Pi, OpenCode, Codex, and Kiro or
 | `/hep:doctor` | `/skill:hep-doctor` | `@hep-doctor` | `$hep:doctor` | `/hep-doctor` | Compare local diagnostics with this session's provider, workspace and tool discovery. Give one next step without changing anything |
 | `/hep:reload-models` | | | | | Runs a Model refresh now (`hep install gateway --models-only`) |
 | `/hep:brain-init` | `/skill:hep-brain-init` | `@hep-brain-init` | `$hep:brain-init` | `/hep-brain-init` | Choose shared and personal scopes, review changes before sync, or explicitly remember a decline |
+| `/hep:hepos-todo` | `/skill:hep-todo` | `@hep-todo` | `$hep:hepos-todo` | `/hep-todo` | Run tracked work on hepos Todo with `hep todo`: publish a spec and its tickets as a plan, ask for approval, claim, hand off, finish, verify and triage |
 
 Built-in skills come from [hepdevorg/skills](https://github.com/hepdevorg/skills) at the commit pinned in
 [`src/skills.lock`](src/skills.lock), which lists them: `hepos-brain`, `hepos-workspace` (sign-in,
@@ -466,7 +467,7 @@ environment or `versioned` is one of the names; blocks nest, and each has at mos
 `harnesses: <harness>…` is written only for those (`reload-models` is Claude Code only). Built-in skills
 are copied as they are. In Claude Code and Codex, which prefix a plugin's skills with its name
 themselves, skills keep their names (`/hep:setup`, `$hep:setup`); elsewhere they are
-`<plugin>-<name>`, and a Built-in `hepos-<name>` becomes `<plugin>-<name>`; the folder name always
+`<plugin>-<name>`, and a `hepos-<name>` becomes `<plugin>-<name>`; the folder name always
 equals the frontmatter `name`.
 
 `make check` (and CI) fails when a generated file is not what `scripts/generate` makes from `src/`.

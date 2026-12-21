@@ -52,6 +52,10 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   check "$plugin_dir: Doctor checks the same scope" contains "$doctor" "$diagnosis"
   check "$plugin_dir: Doctor identifies the native server by name and endpoint" \
     contains "$doctor" "\`$server\` ($mcp)"
+  todo=$dir/skills/${prefix}todo/SKILL.md
+  [ -n "$prefix" ] || todo=$dir/skills/hepos-todo/SKILL.md
+  check "$plugin_dir: the Todo skill passes hep the $env environment in every command" \
+    eq "$(grep -oE 'hep (todo|login)( --env [a-z]+)?' "$todo" | sort -u | tr '\n' ',')" "hep login --env $env,hep todo --env $env,"
   check "$plugin_dir: Doctor reads workspace identity without executing a tool" \
     contains "$doctor" '{"uri":"hepm://workspace/identity"}'
   case $harness in
@@ -102,9 +106,9 @@ done
 
 skills_of() { for skill in "$tree/$1"/skills/*/; do basename "$skill"; done | LC_ALL=C sort | tr '\n' ' '; }
 # skill_names <prefix> [keep]: the names of the own skills (but reload-models) and the Built-in ones,
-# sorted: <prefix><name>, a Built-in hepos-<name> <prefix><name>; with keep, the names themselves.
+# sorted: <prefix><name>, a hepos-<name> <prefix><name>; with keep, the names themselves.
 skill_names() {
-  for skill in brain-init doctor setup $(sed -n "s/^skill //p" "$tree/src/skills.lock"); do
+  for skill in brain-init doctor hepos-todo setup $(sed -n "s/^skill //p" "$tree/src/skills.lock"); do
     if [ -n "${2:-}" ]; then echo "$skill"; else echo "$1${skill#hepos-}"; fi
   done | LC_ALL=C sort | tr "\n" " "
 }

@@ -67,6 +67,7 @@ Do not print raw subprocess output, credentials, private paths or sign-in links.
 | `hep install registry --harness codex --env <env> --skill <name>,… --agent <name>,… --yes` | `setup` (Codex) | exists. Skills with the skills CLI, agents with agnthub |
 | `hep install registry --harness <harness> --env <env>` (terminal picker) | printed by `setup` and `doctor` | exists |
 | `hep install gateway` or `hep install registry` with `--dry-run` instead of `--yes` | `setup` | preview before confirmation, with explicit `--omp-profile <profile>` for omp, including Registry picks |
+| `hep todo --env <env>` with `ready`, `claim`, `heartbeat`, `done`, `release`, `show`, `create`, `update`, `link`, `comment`, `ask`, `wait`, `search` | `hepos-todo` | exists. The skill's Stopgaps section lists what hep has no command for yet |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --dry-run --env <env>` | `brain-init` | previews changes without writing |
 | `hep brain sync --env <env>` | `brain-init` | exists |
