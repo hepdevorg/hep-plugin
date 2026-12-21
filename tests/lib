@@ -238,6 +238,7 @@ const [harness, extension, project, kind, hasUI, event, reason] = process.argv.s
 const { default: register } = await import(pathToFileURL(extension).href);
 const handlers = {}, execs = [], sent = [], notices = [], servers = [];
 const api = {
+  registerCommand() {},
   on(name, handler) { (handlers[name] ??= []).push(handler); },
   async exec(command, args, options) {
     execs.push([command, ...args]);
@@ -294,6 +295,7 @@ if (omp) ctx.agent = { kind: "main" };
 const handlers = {};
 // Also exercise Pi versions without native MCP registration.
 register({
+  registerCommand() {},
   on(type, handler) { (handlers[type] ??= []).push(handler); },
   async exec() { return { code: 0, stdout: "" }; },
   sendMessage() { assert.fail("task recall must not queue or persist messages"); },

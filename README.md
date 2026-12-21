@@ -77,6 +77,14 @@ profile. Check `/mcp list`, then `/mcp test hep:hepm` for a live check. If sign-
 `/mcp reauth hep:hepm`. `/skill:hep-setup` targets this profile for the Gateway and Registry agents.
 Restart the same profile after changing the Gateway extension; use `/login hep` and `/switch`.
 
+Open `/hep` or `/hep-qa` before choosing a model. Add `doctor`, `setup`, `workspace`, `registry`
+or `brain` to jump to a section. With a draft open, use Ctrl+Alt+H (QA: Ctrl+Alt+J) in a terminal
+that delivers the chord. Arrow keys move, Enter reviews a repair, Esc goes back and `r` refreshes
+local evidence. Select Workspace or press `v` to verify access with permission. Switching affects
+all CLI terminals in that environment, not independent Gateway or hepm grants. Preparing a native
+command never submits it or replaces an existing draft. Use the scoped terminal picker for Registry
+agents; only hep writes configuration. No panel opens in automation.
+
 The plugin never writes omp's configuration: `hep` does. omp upgrades a marketplace plugin when the
 catalog's version changes: run `omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
 (`omp --profile <name> plugin …` for a named profile) when the plugin tells you a release is out, or

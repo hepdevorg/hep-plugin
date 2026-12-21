@@ -350,6 +350,11 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     # OpenCode finds a local plugin directory's server part as server.ts, not through package.json.
     my ($module, $file) = $harness eq 'opencode' ? ('opencode.ts', 'server.ts') : ('extension.ts', "$plugin.ts");
     spew("$out/$file", render(slurp("$src/$module"), \%vars, \%conditions, \%skills, "src/$module"));
+    if ($harness eq 'omp') {
+      for my $part (qw(diagnostics panel panel-state panel-view), "$harness-live") {
+        spew("$out/scripts/$part.ts", slurp("$src/scripts/$part.ts"));
+      }
+    }
   }
 }
 

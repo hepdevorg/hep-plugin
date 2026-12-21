@@ -4,6 +4,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
+{{#if omp}}
+import { registerPanel, type PanelContext, type PanelHost } from "./scripts/panel.ts";
+import { readLive } from "./scripts/omp-live.ts";
+type CommandContext = PanelContext & Parameters<typeof readLive>[1];
+{{/if}}
 
 interface ExecResult {
   stdout: string;
@@ -32,7 +37,14 @@ interface Message {
 {{/if}}
 }
 
+{{#if omp}}
+interface HostAPI extends PanelHost<CommandContext> {
+  getAllTools?(): readonly { name: string; mcpServerName?: string }[];
+  getActiveTools?(): readonly string[];
+  on(event: "session_shutdown", handler: () => void): void;
+{{else}}
 interface HostAPI {
+{{/if}}
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: SessionContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
@@ -131,9 +143,20 @@ export default function hepSessionStart(host: HostAPI): void {
 
   // Notices are for the person at this start, not instructions for a later model turn.
   let session = 0;
+{{#if omp}}
+  const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
+  const resetPanel = registerPanel(host, "{{plugin}}", {
+    harness: "omp", environment: "{{env}}", profile, server: "{{hepm}}", provider: "{{provider}}",
+  }, ctx => readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", false),
+  async () => (s: string) => Bun.stringWidth(s));
+  host.on("session_shutdown", resetPanel);
+{{/if}}
   const start = async ({ reason }: { reason?: string }, ctx: SessionContext): Promise<void> => {
     reset();
     const active = ++session;
+{{#if omp}}
+    resetPanel();
+{{/if}}
     if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
     if (reason && reason !== "startup" && reason !== "new") return;
     // --continue can report startup rather than a switch to an existing conversation.

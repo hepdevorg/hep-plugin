@@ -13,6 +13,7 @@ validate:
 
 test:
 	tests/run
+	node --test tests/*.mjs
 
 lint:
 	perl -wc scripts/generate
