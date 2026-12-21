@@ -6,22 +6,14 @@
 # run it as a SessionStart hook; in omp and Pi the plugin's extension runs it,
 # in OpenCode the plugin.
 #
-# Tells the agent when Setup is missing, when to offer Brain for this
-# repository and when a newer plugin or hep release exists; in Claude Code also
-# when the other Plugin environment is set up too, and it starts a Model
-# refresh when one is due. In Kiro and Antigravity, which hep installs nothing
-# into, Setup means hep is installed and signed in. hep and git run in the
-# background, writing caches in the data directory (CLAUDE_PLUGIN_DATA in Claude
-# Code, PLUGIN_DATA in Codex, $XDG_STATE_HOME/hep-plugin/<harness>-<plugin> in
-# Kiro and Antigravity, whose hooks read the session's directory from stdin);
-# it waits about 2 s for them and otherwise reads what an earlier session
-# cached. Claude Code, Codex, Kiro and Antigravity get the JSON object their
-# SessionStart hooks take, other harnesses the plain lines. It never writes the
-# harness's settings and always exits 0; the timeout in hooks.json (or the
-# extension) is only a backstop.
+# Only this invocation's status can prompt a repair or Brain offer. Update
+# checks and Claude Code's Model refresh never delay input. SessionStart hooks
+# take JSON; the other harnesses get plain lines. Task recall is separate.
+umask 077
 
 plugin_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 harness=${1:-claude-code}
+profile=''
 env=$(head -n 1 "$plugin_root/env" 2>/dev/null)
 case $env in
   prod) plugin=hep other_env=qa other_plugin=hep-qa ;;
@@ -66,7 +58,7 @@ case $harness in
 esac
 { [ -n "$data" ] && mkdir -p "$data"; } 2>/dev/null || exit 0
 
-wait_ticks=20         # tenths of a second to wait for hep and git
+wait_ticks=16         # shared 50 ms ticks for hook input, status and local git
 job_seconds=20        # bound on a background hep or git run
 refresh_seconds=21600 # Model refresh: at most every 6 h
 day_seconds=86400     # update check and Update notice: at most once a day
@@ -86,12 +78,17 @@ case $harness in
     ;;
   omp)
     # As hep's ActiveOMPProfile: a set OMP_PROFILE wins even when empty.
-    profile=$(printf '%s' "${OMP_PROFILE-${PI_PROFILE:-}}" | tr -d '[:space:]')
+    profile=$(printf '%s' "${OMP_PROFILE-${PI_PROFILE:-}}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     [ -n "$profile" ] || profile=default
-    profile_pattern=$(printf '%s' "$profile" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
+    # Only interpolate a plain profile name into shell instructions.
+    case $profile in -* | *[!a-zA-Z0-9_.-]*) exit 0 ;; esac
+    profile_pattern=$(printf '%s' "$profile" | sed 's/\./\\./g')
     install_entry='"harness":"omp","name":"([^"\\]|\\.)*","profile":"'"$profile_pattern"'"'
     omp_command=omp
-    [ "$profile" = default ] || omp_command="omp --profile $profile"
+    if [ "$profile" != default ]; then
+      omp_command="omp --profile $profile"
+      harness_name="omp profile $profile"
+    fi
     update_command="$omp_command plugin marketplace update hepos && $omp_command plugin upgrade $plugin@hepos, then restart omp"
     ;;
   pi)
@@ -135,6 +132,7 @@ say() {
 emit() {
   # Antigravity's hooks answer a JSON object even when they have nothing to say.
   [ -n "$context" ] || { [ "$harness" != antigravity ] || echo '{}'; return 0; }
+  [ -z "$delivery" ] || printf '%s\n' "$delivery" > "$data/last-session"
   case $harness in
     claude-code | codex | kiro | antigravity) ;;
     *)
@@ -152,15 +150,19 @@ emit() {
   esac
 }
 
-due() { # due <stamp file> <seconds>
-  last=$(cat "$data/$1" 2>/dev/null)
-  case $last in '' | *[!0-9]*) return 0 ;; esac
-  [ $((now - last)) -ge "$2" ]
+fresh() { # fresh <epoch seconds> <lifetime>
+  case $1 in '' | *[!0-9]*) return 1 ;; esac
+  [ "$1" -le "$now" ] && [ "$1" -gt "$((now - $2))" ]
 }
 
-stamp() { printf '%s\n' "$now" > "$data/$1"; }
+recent() { # recent <stamp file> <lifetime>
+  [ -f "$1" ] && read -r last < "$1" && fresh "$last" "$2"
+}
 
-listed() { [ -f "$data/$2" ] && grep -Fqx -- "$1" "$data/$2"; }
+stamp() { printf '%s\n' "$now" > "$1"; }
+
+# Hash scope keys locally, without storing identity, project or config paths.
+scope_key() { printf '%s\0' "$@" | git hash-object --stdin 2>/dev/null; }
 
 # bounded <command...>: runs the command, stopping it after $job_seconds. A
 # watchdog rather than timeout(1), which macOS does not ship.
@@ -180,10 +182,10 @@ bounded() {
   return "$rc"
 }
 
-# json_member <key>: the object a top-level key of the JSON document on stdin
-# holds. hep prints compact JSON whose key order varies between runs.
+# json_member <key>: a top-level value in hep's compact JSON (product order
+# varies). With [] print one array element per line.
 json_member() {
-  awk -v want="\"$1\":" '
+  awk -v want="\"$1\":" -v items="$1" '
     { doc = doc $0 "\n" }
     END {
       n = length(doc)
@@ -195,6 +197,11 @@ json_member() {
           else if (c == "\"") in_string = 0
           continue
         }
+        if (depth == 1 && start && (c == "," || c == "}" || c == "]")) {
+          if (i > start) print substr(doc, start, i - start)
+          if (items != "[]" || c != ",") exit
+          start = i + 1
+        }
         if (c == "\"") {
           if (depth == 1 && !start && substr(doc, i, length(want)) == want) {
             start = i + length(want)
@@ -202,11 +209,9 @@ json_member() {
           } else in_string = 1
           continue
         }
+        if (c == "[" && !depth && items == "[]") start = i + 1
         if (c == "{" || c == "[") depth++
-        else if (c == "}" || c == "]") {
-          depth--
-          if (start && depth == 1) { print substr(doc, start, i - start + 1); exit }
-        }
+        else if (c == "}" || c == "]") depth--
       }
     }'
 }
@@ -216,14 +221,50 @@ json_string() {
   sed -nE 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' | sed -e 's/\\"/"/g' -e 's/\\\\/\\/g'
 }
 
-# set_up <status file>: 0 when `hep status --json` recorded a hepos Gateway
-# install for this harness (in Kiro and Antigravity: that hep is signed in), 1
-# when it did not, 2 when unknown.
-set_up() {
-  [ -s "$1" ] || return 2
+# The jobs publish only completed reads, never a partial or failed response.
+# A shared budget bounds *all* foreground waiting, including hook stdin.
+ticks=0
+await_file() {
+  while [ ! -f "$1" ]; do
+    [ "$ticks" -lt "$wait_ticks" ] || return 1
+    sleep 0.05
+    ticks=$((ticks + 1))
+  done
+}
+
+status_job() {
+  (
+    bounded "$hep" status --json --env "$1" > "$run/$1.tmp" && mv "$run/$1.tmp" "$run/$1"
+    : > "$run/$1.done"
+  ) < /dev/null > /dev/null 2>&1 &
+}
+
+# read_status <env>: distinguish absent from unobserved. Also retain the
+# session and matching install for this environment, not the other product.
+read_status() {
+  state=pending
+  await_file "$run/$1.done" || return
+  state=unknown
+  [ -s "$run/$1" ] || return
+  gateway=$(json_member gateway < "$run/$1")
+  [ "$(printf '%s' "$gateway" | json_member env)" = "\"$1\"" ] || return
+  session=$(printf '%s' "$gateway" | json_member session)
+  signed_in=$(printf '%s' "$session" | json_member signed_in)
   case $harness in
-    kiro | antigravity) json_member gateway < "$1" | json_member session | grep -q '"signed_in":true' ;;
-    *) json_member gateway < "$1" | grep -Eq "$install_entry" ;;
+    kiro | antigravity)
+      case $signed_in in true) state=configured ;; false) state=missing ;; esac
+      ;;
+    *)
+      installs=$(printf '%s' "$gateway" | json_member installs)
+      case $installs in null | '[]') state=missing; return ;; '['*']') ;; *) return ;; esac
+      entry=$(printf '%s' "$installs" | json_member '[]' | grep -E "$install_entry")
+      case $entry in
+        '') state=missing ;;
+        *'
+'*) state=unknown ;;
+        *) state=configured ;;
+      esac
+      ;;
   esac
 }
 
@@ -243,131 +284,198 @@ newer() { # newer <X.Y.Z> <X.Y.Z>: the first is the later release
   }'
 }
 
+# Publish only validated version numbers. In particular, never relay an
+# upgrade_command or error text from a subprocess to the model.
+release() { printf '%s\n' "$1" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+$'; }
+
+fetch_updates() {
+  candidate=''
+  latest_cli=-
+  latest_plugin=-
+  if result=$(bounded "$hep" version --json --check); then
+    candidate=$(printf '%s' "$result" | json_string latest)
+    if release "$candidate" && [ "$(printf '%s' "$result" | json_member update_available)" = true ]; then
+      latest_cli=$candidate
+    fi
+  fi
+  # hep-qa has no releases. Neither git nor ssh may prompt in the terminal.
+  if [ "$env" = prod ] && [ -n "$version" ] && [ -n "$repository" ]; then
+    if tags=$(bounded env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' SSH_ASKPASS_REQUIRE=never \
+      git -c credential.helper= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=10 ls-remote --tags "$repository" "refs/tags/$plugin--v*"); then
+      latest_plugin=$(printf '%s\n' "$tags" | newest_release)
+    fi
+  fi
+  # An offline attempt is not an observation. Do not re-date old results.
+  if release "$latest_plugin" || release "$candidate"; then
+    printf '%s %s %s\n' "$now" "${latest_plugin:--}" "$latest_cli" > "$scope/updates.$$" &&
+      mv -f "$scope/updates.$$" "$scope/updates"
+  fi
+}
+
+updates() {
+  if [ -s "$scope/updates" ] && read -r checked latest_plugin latest_cli < "$scope/updates" &&
+    fresh "$checked" "$day_seconds"; then
+    recent "$scope/update-sent" "$day_seconds" && return
+    if release "$latest_plugin" && newer "$latest_plugin" "$version"; then
+      say "A newer $plugin@hepos release, $latest_plugin, is available; this session runs $version. Suggest that the user run $update_command."
+      stamp "$scope/update-sent"
+    fi
+    if release "$latest_cli"; then
+      say "A newer hep release, $latest_cli, is available. See https://github.com/hepdevorg/hep-cli#install for upgrade instructions."
+      stamp "$scope/update-sent"
+    fi
+  elif ! recent "$scope/update-attempt" "$day_seconds"; then
+    stamp "$scope/update-attempt"
+    fetch_updates < /dev/null > /dev/null 2>&1 &
+  fi
+}
+
+# A models-only timeout can exit zero with a warning on stderr and no stdout.
+# Only a completed refresh has a success line. Never start a new install here.
+refresh_models() {
+  recent "$scope/models-refreshed" "$refresh_seconds" && return
+  recent "$scope/refresh-attempt" "$job_seconds" && return
+  stamp "$scope/refresh-attempt"
+  (
+    if result=$(bounded "$hep" install gateway --harness claude-code --env "$env" --models-only) && [ -n "$result" ]; then
+      stamp "$scope/models-refreshed"
+    fi
+  ) < /dev/null > /dev/null 2>&1 &
+}
+
+offer_brain() {
+  [ -n "$project" ] || return
+  (
+    bounded git -C "$project" rev-parse --show-toplevel > "$run/repo" || : > "$run/repo"
+    : > "$run/repo.done"
+  ) < /dev/null > /dev/null 2>&1 &
+  await_file "$run/repo.done" && read -r repo < "$run/repo" && [ -n "$repo" ] || return
+  [ ! -e "$repo/.brain.yaml" ] || return
+  # Explicit declines belong to the repository, independent of profile.
+  if [ -f "$data/brain-declined" ] && grep -Fqx -- "$repo" "$data/brain-declined"; then return; fi
+  # An upgrade alone isn't a new audience. Sending a notice to the harness
+  # records neither user acknowledgement nor refusal.
+  project_key=$(scope_key "$audience" "$repo") || return
+  mkdir "$data/brain-sent-$project_key" 2>/dev/null || return
+  say "This repository has no .brain.yaml. Offer $(skill brain-init) for optional shared instructions."
+}
+
+run=$data/run.$$
+mkdir "$run" 2>/dev/null || exit 0
+trap 'rm -rf "$run"' EXIT
+
+delivery=''
+# Native SessionStart hooks can also fire for /resume, /clear, compaction and
+# forks. The extension adapters filter these events before invoking the script.
+case $harness in
+  claude-code | codex | kiro | antigravity)
+    if [ ! -t 0 ]; then
+      exec 3<&0
+      (
+        cat <&3 > "$run/input" &
+        input_reader=$!
+        trap 'kill "$input_reader"; exit 0' TERM
+        wait "$input_reader" && : > "$run/input.done"
+      ) > /dev/null 2>&1 &
+      reader=$!
+      exec 3<&-
+      if ! await_file "$run/input.done"; then
+        kill "$reader" 2>/dev/null
+        emit
+        exit 0
+      fi
+      for key in source reason; do
+        case $(json_string "$key" < "$run/input") in '' | startup | new) ;; *) emit; exit 0 ;; esac
+      done
+      case $harness in
+        kiro | antigravity) project=$(json_string cwd < "$run/input" | head -n 1) ;;
+      esac
+      # A repeated event without a reason can follow a reload. Keep only a
+      # fingerprint of the most recently notified session.
+      case $harness in
+        antigravity) session_id=$(json_string conversationId < "$run/input") ;;
+        *) session_id=$(json_string session_id < "$run/input") ;;
+      esac
+      if [ -n "$session_id" ]; then
+        delivery=$(scope_key "$harness" "$env" "$profile" "$session_id")
+        if [ -n "$delivery" ] && [ -f "$data/last-session" ] && grep -Fqx "$delivery" "$data/last-session"; then
+          emit
+          exit 0
+        fi
+      fi
+    fi
+    ;;
+esac
+
 hep=$(command -v hep 2>/dev/null)
 [ -n "$hep" ] || { [ -x "$HOME/.local/bin/hep" ] && hep=$HOME/.local/bin/hep; }
 if [ -z "$hep" ]; then
-  say "hepos is not set up in $harness_name: the hep command is not installed. The $(skill setup) skill installs hep and sets up the $env environment; offer it to the user."
+  say "hep is unavailable in $harness_name ($env). Use $(skill setup) for optional CLI setup. Without a model, follow https://github.com/hepdevorg/hep-cli#install in a terminal."
   emit
   exit 0
 fi
 
-run=$data/run.$$
-mkdir -p "$run" 2>/dev/null || exit 0
-trap 'rm -rf "$run"' EXIT
-pending=''
-
-# Kiro's and Antigravity's hooks run in the plugin root and get the session's
-# directory as cwd in the JSON object on stdin, read in the background like hep.
-case $harness in
-  kiro | antigravity)
-    { exec 3<&0; } 2>/dev/null
-    (cat <&3 > "$run/input"; : > "$run/input.done") > /dev/null 2>&1 &
-    exec 3<&-
-    pending="$pending input"
-    ;;
-esac
-
-job() { # job <name> <cache file> <command...>: runs in the background, replacing the cache on success
-  name=$1 cache=$2
-  shift 2
-  (
-    bounded "$@" > "$cache.$$" && [ -s "$cache.$$" ] && mv -f "$cache.$$" "$cache"
-    rm -f "$cache.$$"
-    : > "$run/$name.done"
-  ) < /dev/null > /dev/null 2>&1 &
-  pending="$pending $name"
-}
-
-job status "$data/status-$env.json" "$hep" status --json --env "$env"
-# Only Claude Code has one Gateway setup that both environments would share.
-[ "$harness" != claude-code ] ||
-  job other-status "$data/status-$other_env.json" "$hep" status --json --env "$other_env"
-if due update-checked "$day_seconds"; then
-  stamp update-checked
-  job hep-version "$data/hep-version.json" "$hep" version --json --check
-  # hep-qa is never released, even where its manifest carries hep's version (Kiro, Antigravity).
-  if [ "$env" = prod ] && [ -n "$version" ] && [ -n "$repository" ]; then
-    # The hook shares the harness's terminal: neither git nor ssh may prompt in it.
-    job plugin-tags "$data/plugin-tags" \
-      env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' SSH_ASKPASS_REQUIRE=never \
-      git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=10 ls-remote --tags "$repository" "refs/tags/$plugin--v*"
-  fi
-fi
-
-ticks=0
-while [ "$ticks" -lt "$wait_ticks" ]; do
-  finished=1
-  for name in $pending; do
-    [ -e "$run/$name.done" ] || { finished=0; break; }
-  done
-  [ "$finished" = 1 ] && break
-  sleep 0.1
-  ticks=$((ticks + 1))
-done
-
-set_up "$data/status-$env.json"
-here=$?
-there=1
+status_job "$env"
+there=unknown
 if [ "$harness" = claude-code ]; then
-  set_up "$data/status-$other_env.json"
-  there=$?
+  status_job "$other_env"
+  read_status "$other_env"
+  there=$state
 fi
+read_status "$env"
 
-case $harness in
-  kiro | antigravity)
-    [ -s "$run/input" ] && project=$(json_string cwd < "$run/input" | head -n 1)
-    [ "$here" != 1 ] ||
-      say "hepos is not set up in $harness_name for the $env environment: hep is not signed in. The $(skill setup) skill signs in and sets it up; offer it to the user."
+# A failed session read is not evidence of sign-out or a usable session.
+if [ "$state" != pending ] && [ "$state" != unknown ]; then
+  case $(printf '%s' "$session" | json_member error) in '' | null | '""') ;; *) state=unknown ;; esac
+fi
+doctor="hep doctor --harness $harness --env $env"
+[ "$harness" != omp ] || doctor="$doctor --omp-profile $profile"
+case $state in
+  pending | unknown)
+    say "hepos status for $harness_name ($env) is $state. Check in a terminal with $doctor; on older CLIs run hep status --env $env there."
     ;;
-  *)
-    [ "$here" != 1 ] ||
-      say "hepos is not set up in $harness_name for the $env environment. The $(skill setup) skill sets it up; offer it to the user."
+  missing)
+    case $harness in
+      kiro | antigravity)
+        say "hep is signed out in $harness_name ($env). Use $(skill setup) for optional CLI access; hepm signs in separately."
+        ;;
+      *)
+        say "No hep Gateway install is recorded for $harness_name ($env). Use $(skill setup) if you want one."
+        ;;
+    esac
+    ;;
+  configured)
+    if [ "$there" = configured ]; then
+      say "Claude Code has Gateway installs for both $env and $other_env ($other_plugin@hepos). Use $(skill doctor) to check which one is active before changing settings."
+    elif [ "$harness" = claude-code ] && [ "$signed_in" = false ] &&
+      [ "$(printf '%s' "$entry" | json_member auth)" = '"login"' ]; then
+      say "Claude Code's hepos Gateway uses hep login, but hep is signed out ($env). Run hep login --env $env in your own terminal and complete sign-in there."
+    elif [ "$signed_in" = true ]; then
+      # The CLI selection partitions advisory state; it does not prove which
+      # grant the harness uses. An absent ID cannot safely share a cache.
+      subject=$(printf '%s' "$session" | json_string subject)
+      workspace=$(printf '%s' "$session" | json_string workspace)
+      if [ -n "$subject" ] && [ -n "$workspace" ] &&
+        audience=$(scope_key "$harness" "$env" "$profile" "$HOME" "$XDG_CONFIG_HOME" "$CLAUDE_CONFIG_DIR" \
+          "$OMP_CONFIG_DIR" "$PI_CODING_AGENT_DIR" "$OPENCODE_CONFIG_DIR" "$OPENCODE_CONFIG" "$CODEX_HOME" \
+          "$subject" "$workspace") &&
+        build=$(scope_key "$version" "$repository" "$(ls -idLn "$hep" 2>/dev/null)"); then
+        # Include the installed binary's metadata, not just its path. An
+        # in-flight version check must not survive a replacement at that path.
+        scope=$data/startup-$audience-$build
+        mkdir -p "$scope" 2>/dev/null || exit 0
+        if [ "$harness" = claude-code ] && [ "$there" = missing ] &&
+          [ "$(printf '%s' "$entry" | json_member auth)" = '"login"' ] &&
+          [ "$(printf '%s' "$entry" | json_member found)" = true ] &&
+          ! printf '%s' "$entry" | grep -Eq '"scope":"project"|"supported":false|"enabled":false|"drift":\[[^]]'; then
+          refresh_models
+        fi
+        offer_brain
+        updates
+      fi
+    fi
     ;;
 esac
-if [ "$there" = 0 ]; then
-  say "hep status reports a Claude Code setup for the $other_env environment as well as for $env: the $other_plugin@hepos plugin is set up too, and the last hep install decides which environment Claude Code uses. The $(skill doctor) skill explains how to disable one of the two plugins."
-fi
-# In login mode Claude Code's apiKeyHelper is `hep gateway token`: without hep's sign-in every Gateway
-# request fails. Key mode reads a stored key and needs no sign-in.
-if [ "$harness" = claude-code ] && [ "$here" = 0 ] &&
-  json_member gateway < "$data/status-$env.json" | grep -Eq '"harness":"claude-code","name":"([^"\\]|\\.)*","auth":"login"' &&
-  json_member gateway < "$data/status-$env.json" | json_member session | grep -q '"signed_in":false'; then
-  say "hep is no longer signed in to hepos ($env), so every Claude Code request through the hepos Gateway fails. Offer to sign in again: run hep login --env $env in the background and show the user the address and code it prints."
-fi
-
-if [ "$harness" = claude-code ] && [ "$here" = 0 ] && [ "$there" = 1 ] && due models-refreshed "$refresh_seconds"; then
-  stamp models-refreshed
-  (bounded "$hep" install gateway --harness claude-code --env "$env" --models-only) < /dev/null > /dev/null 2>&1 &
-fi
-
-if [ "$here" = 0 ] && [ -n "$project" ]; then
-  repo=$(git -C "$project" rev-parse --show-toplevel 2>/dev/null)
-  if [ -n "$repo" ] && [ ! -e "$repo/.brain.yaml" ] && ! listed "$repo" brain-offered && ! listed "$repo" brain-declined; then
-    say "The git repository $repo has no .brain.yaml, so hepos Brain does not manage its shared instructions. The $(skill brain-init) skill sets that up; offer it to the user once."
-    printf '%s\n' "$repo" >> "$data/brain-offered"
-  fi
-fi
-
-# omp installs plugins per profile, so each profile gets its own Update notice.
-noticed_stamp=update-noticed
-[ "$harness" != omp ] || noticed_stamp=update-noticed-$profile
-if due "$noticed_stamp" "$day_seconds"; then
-  noticed=0
-  if [ -n "$version" ] && [ -s "$data/plugin-tags" ]; then
-    latest=$(newest_release < "$data/plugin-tags")
-    if [ -n "$latest" ] && newer "$latest" "$version"; then
-      say "A newer $plugin@hepos release, $latest, is available; this session runs $version. Suggest that the user run $update_command."
-      noticed=1
-    fi
-  fi
-  if [ -s "$data/hep-version.json" ] && grep -q '"update_available":true' "$data/hep-version.json"; then
-    latest=$(json_string latest < "$data/hep-version.json")
-    upgrade=$(json_string upgrade_command < "$data/hep-version.json")
-    say "A newer hep release, $latest, is available. Suggest that the user upgrade it with: $upgrade"
-    noticed=1
-  fi
-  [ "$noticed" = 1 ] && stamp "$noticed_stamp"
-fi
 
 emit
 exit 0

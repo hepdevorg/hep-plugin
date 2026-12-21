@@ -1,6 +1,6 @@
 ---
 name: hep-qa-brain-init
-description: Offers hepos Brain for the current git repository - asks whether to initialize it and which Brain scopes to use, then runs hep brain init and hep brain sync, or remembers that the user declined. Use when the session-start note offers Brain for this repository or the user asks to set up hep brain here.
+description: Set up hepos Brain for this Git repository, choose shared and personal scopes, enable or disable automatic task recall, or respond to the session-start Brain offer.
 ---
 
 # Initialize hepos Brain in this repository
@@ -10,14 +10,15 @@ This plugin is built for hep's `qa` environment: pass `--env qa` to every `hep` 
 ## 1. Check the repository
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
-If the top level already has `.brain.yaml`, Brain is set up: offer `hep brain sync --env qa` to
-refresh its instructions and stop.
+For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
+If the top level already has `.brain.yaml`: for a task recall request go to step 5; for anything else
+offer `hep brain sync --env qa` to refresh its instructions and stop.
 
 ## 2. Ask
 
 Ask the user: "Initialize hep brain here?" (yes or no).
 
-On **no**, record it so this plugin never offers Brain for this repository again, and stop:
+On **no**, stop. Only if the person asks to remember that choice for this repository, run:
 
 ```sh
 repo=$(git rev-parse --show-toplevel) && data="${XDG_STATE_HOME:-$HOME/.local/state}/hep-plugin/pi-hep-qa" && mkdir -p "$data" &&
@@ -42,13 +43,18 @@ or team they pick.
 
 ## 4. Initialize and sync
 
+Check the current workspace with `hep workspaces list --json --env qa`. Pause on a mismatch
+or unknown destination. Show the workspace, repository, project and planned changes to `.brain.yaml`,
+`.gitignore` and any personal `.brain.local.yaml`. Preserve existing entries. Ask before writing.
+
 ```sh
 hep brain init --project <slug> --env qa
 ```
 
 `init` writes `.brain.yaml` with the project and `/company`, and ignores the personal files in Git.
-Exit 5 means hep is not signed in: run `hep login --env qa` (show the user the address and code it
-prints) and retry. On any other failure, show the message and stop.
+On exit 5 ask the person to run `hep login --env qa` in their own terminal. Keep codes,
+tokens and redirects out of chat. Stop on failure or cancellation; before resuming, recheck the
+workspace and existing files. Never replay an uncertain write.
 
 If the user picked division, team or person scopes, write them to `.brain.local.yaml` at the
 repository's top level (it stays out of Git; shared instructions never come from these scopes):
@@ -59,12 +65,26 @@ include:
   - scope: /me
 ```
 
-Then render the instructions:
+Preview with `hep brain sync --dry-run --env qa`. Review the affected paths and ask before
+rendering the instructions:
 
 ```sh
 hep brain sync --env qa
 ```
 
-Show the user which files changed, and remind them to commit `.brain.yaml`, the `.gitignore` change and
-the shared outputs (`AGENTS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or
-`CLAUDE.local.md`.
+Review the managed diff with the user. Treat entries under evaluation as claims to verify, not rules;
+stop affected work on a suspension. Use the built-in Brain skill to check or challenge a claim.
+Remind the user to commit `.brain.yaml`, the `.gitignore` change and shared outputs (`AGENTS.md`,
+`LEARNINGS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or `CLAUDE.local.md`.
+
+## 5. Optional task recall
+
+Offer this once after successful setup. Explain that the plugin requests project guidance on
+each task, matches the prompt locally and shares up to five company or project excerpts with
+the agent's model. Provisional entries are hypotheses to verify. The hook sends no prompt text
+to Brain. The setting covers all linked worktrees. Only enable it with the user's explicit consent.
+
+Confirm the workspace and `project` slug in `.brain.yaml`. Run
+`hep brain scope show /company --env qa --json`. Use the returned `id` and confirmed
+slug in `git config --local hep.brainRecall 'qa:<slug>:<company-id>'`. Stop if either
+is missing. Check the value with `git config --local --get hep.brainRecall`.
