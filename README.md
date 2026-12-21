@@ -108,6 +108,12 @@ for the Gateway, Registry skills or Brain. After an extension change use `/reloa
 then `/login` for the `hep` provider and `/model` for selection. As in omp, hep's Gateway
 extension lists the models live, so there is no Model refresh.
 
+Run `/hep` (`/hep-qa` on QA) for the same model-free panel and sections as omp. On the Gateway
+row, press Enter then `l` to review reloading Pi. After confirmation, an idle session reloads
+its extensions and reports the newly observed provider and hepm state. Check `/mcp` in the
+running session for disabled servers, file overrides, and authentication. Registry installs
+skills only, through hep's terminal picker.
+
 ### OpenCode
 
 OpenCode (2.1 or later) installs the plugin from the repository, following `main`:

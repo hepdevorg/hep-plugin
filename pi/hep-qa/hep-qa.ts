@@ -4,6 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
+import { registerPanel, type PanelContext, type PanelHost } from "./scripts/panel.ts";
+import { readLive } from "./scripts/pi-live.ts";
+type LiveContext = PanelContext & SessionContext & Parameters<typeof readLive>[1];
 
 interface ExecResult {
   stdout: string;
@@ -27,14 +30,15 @@ interface Message {
   display?: boolean;
 }
 
-interface HostAPI {
-  on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: SessionContext) => Promise<void>): void;
+type LiveHost = Parameters<typeof readLive>[0];
+interface HostAPI extends PanelHost<LiveContext>, LiveHost {
+  on(event: "session_shutdown", handler: () => void): void;
+  on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
   on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
   on(event: "input", handler: (event: { source: string }) => void): void;
-  getMcpServers?(): readonly { name: string }[];
   registerMcpServer?(name: string, config: { url: string }): void;
 }
 
@@ -101,10 +105,34 @@ export default function hepSessionStart(host: HostAPI): void {
 
   // Notices are for the person at this start, not instructions for a later model turn.
   let session = 0;
-  const start = async ({ reason }: { reason?: string }, ctx: SessionContext): Promise<void> => {
+  // Pi provides this virtual module only in its own runtime. Do not load it in headless modes.
+  const measure = async () => {
+    const tui = "@earendil-works/pi-tui";
+    return (await import(tui)).visibleWidth;
+  };
+  // Pi replaces the module on reload but retains the session manager. Carry only
+  // an opt-in bit across that boundary, never the old context or report.
+  const key = Symbol.for("hep-qa.pi.reload");
+  const runtime = globalThis as typeof globalThis & { [key]?: WeakSet<object> };
+  const reloads = runtime[key] ??= new WeakSet<object>();
+  const observe = (ctx: LiveContext) => readLive(host, ctx, "hep-qa-infra", "hepm-qa", "https://gw.mcp.qa.hep.dev/", conflict ?? false);
+  const panel = registerPanel(host, "hep-qa", {
+    harness: "pi", environment: "qa", server: "hepm-qa", provider: "hep-qa-infra",
+  }, observe, measure, ctx => reloads.add(ctx.sessionManager));
+  host.on("session_shutdown", () => { ++session; panel.reset(); });
+  const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();
     const active = ++session;
+    panel.reset();
     if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
+    if (reason === "reload" && reloads.delete(ctx.sessionManager)) {
+      // Pi restores focus and replaces the last status after session_start.
+      // Resume outside the event with only the new runtime's context.
+      setImmediate(() => {
+        if (session === active) void panel.open("doctor", ctx, true);
+      });
+      return;
+    }
     if (reason && reason !== "startup" && reason !== "new") return;
     // --continue can report startup rather than a switch to an existing conversation.
     if (reason !== "new" && ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) return;

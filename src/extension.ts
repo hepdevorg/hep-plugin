@@ -4,11 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
-{{#if omp}}
 import { registerPanel, type PanelContext, type PanelHost } from "./scripts/panel.ts";
-import { readLive } from "./scripts/omp-live.ts";
-type CommandContext = PanelContext & Parameters<typeof readLive>[1];
-{{/if}}
+import { readLive } from "./scripts/{{harness}}-live.ts";
+type LiveContext = PanelContext & SessionContext & Parameters<typeof readLive>[1];
 
 interface ExecResult {
   stdout: string;
@@ -37,22 +35,16 @@ interface Message {
 {{/if}}
 }
 
-{{#if omp}}
-interface HostAPI extends PanelHost<CommandContext> {
-  getAllTools?(): readonly { name: string; mcpServerName?: string }[];
-  getActiveTools?(): readonly string[];
+type LiveHost = Parameters<typeof readLive>[0];
+interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_shutdown", handler: () => void): void;
-{{else}}
-interface HostAPI {
-{{/if}}
-  on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: SessionContext) => Promise<void>): void;
+  on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
   on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
 {{#if pi}}
   on(event: "input", handler: (event: { source: string }) => void): void;
-  getMcpServers?(): readonly { name: string }[];
   registerMcpServer?(name: string, config: { url: string }): void;
 {{/if}}
 }
@@ -145,19 +137,45 @@ export default function hepSessionStart(host: HostAPI): void {
   let session = 0;
 {{#if omp}}
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
-  const resetPanel = registerPanel(host, "{{plugin}}", {
-    harness: "omp", environment: "{{env}}", profile, server: "{{hepm}}", provider: "{{provider}}",
-  }, ctx => readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", false),
-  async () => (s: string) => Bun.stringWidth(s));
-  host.on("session_shutdown", resetPanel);
+  const conflict = false;
+  const measure = async () => (s: string) => Bun.stringWidth(s);
+{{else}}
+  // Pi provides this virtual module only in its own runtime. Do not load it in headless modes.
+  const measure = async () => {
+    const tui = "@earendil-works/pi-tui";
+    return (await import(tui)).visibleWidth;
+  };
+  // Pi replaces the module on reload but retains the session manager. Carry only
+  // an opt-in bit across that boundary, never the old context or report.
+  const key = Symbol.for("{{plugin}}.pi.reload");
+  const runtime = globalThis as typeof globalThis & { [key]?: WeakSet<object> };
+  const reloads = runtime[key] ??= new WeakSet<object>();
 {{/if}}
-  const start = async ({ reason }: { reason?: string }, ctx: SessionContext): Promise<void> => {
+  const observe = (ctx: LiveContext) => readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict ?? false);
+  const panel = registerPanel(host, "{{plugin}}", {
+    harness: "{{harness}}", environment: "{{env}}", server: "{{hepm}}", provider: "{{provider}}",
+{{#if omp}}
+    profile,
+  }, observe, measure);
+{{else}}
+  }, observe, measure, ctx => reloads.add(ctx.sessionManager));
+{{/if}}
+  host.on("session_shutdown", () => { ++session; panel.reset(); });
+  const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();
     const active = ++session;
-{{#if omp}}
-    resetPanel();
-{{/if}}
+    panel.reset();
     if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
+{{#if pi}}
+    if (reason === "reload" && reloads.delete(ctx.sessionManager)) {
+      // Pi restores focus and replaces the last status after session_start.
+      // Resume outside the event with only the new runtime's context.
+      setImmediate(() => {
+        if (session === active) void panel.open("doctor", ctx, true);
+      });
+      return;
+    }
+{{/if}}
     if (reason && reason !== "startup" && reason !== "new") return;
     // --continue can report startup rather than a switch to an existing conversation.
     if (reason !== "new" && ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) return;

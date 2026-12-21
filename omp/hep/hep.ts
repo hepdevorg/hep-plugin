@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
 import { registerPanel, type PanelContext, type PanelHost } from "./scripts/panel.ts";
 import { readLive } from "./scripts/omp-live.ts";
-type CommandContext = PanelContext & Parameters<typeof readLive>[1];
+type LiveContext = PanelContext & SessionContext & Parameters<typeof readLive>[1];
 
 interface ExecResult {
   stdout: string;
@@ -33,11 +33,10 @@ interface Message {
   details?: { args?: string; prompt?: string };
 }
 
-interface HostAPI extends PanelHost<CommandContext> {
-  getAllTools?(): readonly { name: string; mcpServerName?: string }[];
-  getActiveTools?(): readonly string[];
+type LiveHost = Parameters<typeof readLive>[0];
+interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_shutdown", handler: () => void): void;
-  on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: SessionContext) => Promise<void>): void;
+  on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
   on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
@@ -100,15 +99,18 @@ export default function hepSessionStart(host: HostAPI): void {
   // Notices are for the person at this start, not instructions for a later model turn.
   let session = 0;
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
-  const resetPanel = registerPanel(host, "hep", {
-    harness: "omp", environment: "prod", profile, server: "hep:hepm", provider: "hep",
-  }, ctx => readLive(host, ctx, "hep", "hep:hepm", "https://gw.mcp.hep.dev/", false),
-  async () => (s: string) => Bun.stringWidth(s));
-  host.on("session_shutdown", resetPanel);
-  const start = async ({ reason }: { reason?: string }, ctx: SessionContext): Promise<void> => {
+  const conflict = false;
+  const measure = async () => (s: string) => Bun.stringWidth(s);
+  const observe = (ctx: LiveContext) => readLive(host, ctx, "hep", "hep:hepm", "https://gw.mcp.hep.dev/", conflict ?? false);
+  const panel = registerPanel(host, "hep", {
+    harness: "omp", environment: "prod", server: "hep:hepm", provider: "hep",
+    profile,
+  }, observe, measure);
+  host.on("session_shutdown", () => { ++session; panel.reset(); });
+  const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();
     const active = ++session;
-    resetPanel();
+    panel.reset();
     if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
     if (reason && reason !== "startup" && reason !== "new") return;
     // --continue can report startup rather than a switch to an existing conversation.

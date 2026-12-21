@@ -17,6 +17,7 @@ export interface PanelContext {
     getEditorText(): string;
     setEditorText(command: string): void;
     select(title: string, options: string[], dialog: Dialog): Promise<string | undefined>;
+    input(title: string, placeholder: string, dialog: Dialog): Promise<string | undefined>;
     searchSelect?(title: string, source: {
       noun: string; debounceMs: number;
       search(query: string): Promise<{ items: { label: string; value: string }[] }>;
@@ -38,14 +39,30 @@ async function choose(ctx: PanelContext, target: Target, values: Workspace[], si
   const current = values.find(w => w.current)!;
   const choices = values.filter(w => !w.current).map(w => ({ label: `${w.name} · ${w.id}`, value: w.id }));
   const title = `Switch CLI workspace · ${target.environment.toUpperCase()}`;
-  const selected = ctx.ui.searchSelect ? undefined : await ctx.ui.select(title, choices.map(item => item.label), { signal });
-  const id = ctx.ui.searchSelect ? await ctx.ui.searchSelect(title, {
-    noun: "workspaces", debounceMs: 0,
-    async search(query) {
-      const needle = query.toLowerCase();
-      return { items: choices.filter(item => item.label.toLowerCase().includes(needle)) };
-    },
-  }, { signal }) : choices.find(item => item.label === selected)?.value;
+  const search = async (query: string) => {
+    const needle = query.trim().toLowerCase();
+    return { items: choices.filter(item => item.label.toLowerCase().includes(needle)) };
+  };
+  let id: string | undefined;
+  if (ctx.ui.searchSelect) {
+    id = await ctx.ui.searchSelect(title, { noun: "workspaces", debounceMs: 0, search }, { signal });
+  } else {
+    // Pi's standard selector has no filter. Narrow a long list using its native input.
+    let items = choices;
+    while (!signal.aborted) {
+      const filter = "Search by name or ID…";
+      const labels = items.map(item => item.label);
+      if (choices.length > 6) labels.unshift(filter);
+      else if (choices.length > 1) labels.push(filter);
+      const selected = await ctx.ui.select(items.length ? title : "No matches", labels, { signal });
+      if (selected !== filter || signal.aborted) {
+        id = items.find(item => item.label === selected)?.value;
+        break;
+      }
+      const query = await ctx.ui.input(title, "Name or ID · empty shows all", { signal });
+      if (query !== undefined) items = (await search(query)).items;
+    }
+  }
   const next = values.find(w => w.id === id && !w.current);
   if (!next || signal.aborted) return;
   const confirmed = await ctx.ui.confirm(`${title}?`,
@@ -54,14 +71,14 @@ async function choose(ctx: PanelContext, target: Target, values: Workspace[], si
 }
 
 export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: string, target: Target,
-  live: (ctx: C) => Promise<Live>, measure: () => Promise<(s: string) => number>) {
+  live: (ctx: C) => Promise<Live>, measure: () => Promise<(s: string) => number>, beforeReload?: (ctx: C) => void) {
   let active: AbortController | undefined;
   function reset() {
     active?.abort();
     active = undefined;
   }
   const key = `${name}-doctor`;
-  async function open(args: string, ctx: C) {
+  async function open(args: string, ctx: C, reloaded = false) {
     if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub" || active) return;
     const { ui, cwd } = ctx;
     const section = args.trim().toLowerCase() || "doctor";
@@ -76,9 +93,12 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       const cells = await measure();
       if (signal.aborted) return;
       const focus = { index: 0 };
+      const overlay = target.harness === "pi"
+        ? { signal, overlay: true, overlayOptions: { width: "100%", anchor: "bottom-center" } }
+        : { signal, overlay: true };
       let screen: Screen | undefined, workspaces: Workspace[] | undefined;
       let probe = false, expected: string | undefined;
-      let notice: string | undefined;
+      let notice = reloaded ? "Pi reloaded · Session checked again" : undefined;
       const list = async () => {
         const result = await runHep(["workspaces", "list", "--json", "--env", target.environment], cwd, signal, 5000);
         return result.code === 0 ? directory(result.stdout, target.environment) : undefined;
@@ -93,7 +113,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
             const finish = () => { if (!signal.aborted) done("refresh"); };
             void request.then(finish, finish);
             return component;
-          }, { overlay: true, signal });
+          }, overlay);
           if (result !== "refresh") { controller.abort(); return; }
         }
         const [report, session, values] = await request;
@@ -112,7 +132,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         const next = summarize(target, report, session, workspaces);
         if (section === "setup") next.title = "hepos · Setup";
         if (!screen) {
-          const index = section === "workspace" ? 0 : section === "registry" ? 4 : section === "brain" ? 5 :
+          const index = reloaded ? 2 : section === "workspace" ? 0 : section === "registry" ? 4 : section === "brain" ? 5 :
             next.rows[1].warning ? 1 : !session.mcpReady ? 3 : !session.gatewayLoaded ? 2 : 0;
           focus.index = index;
         }
@@ -126,7 +146,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         notice = undefined;
         probe = false;
         for (;;) {
-          const intent = await ui.custom(view(screen, focus, cells, signal), { overlay: true, signal });
+          const intent = await ui.custom(view(screen, focus, cells, signal), overlay);
           if (!intent || intent === "close" || signal.aborted) return;
           if (intent === "refresh") break;
           if (intent === "probe") {
@@ -155,8 +175,10 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
             const consent = await ui.confirm("Reload Pi extensions?", "Reload all extensions and project context for this session.", { signal });
             if (signal.aborted) return;
             if (consent !== true) continue;
-            if (ctx.isIdle()) await ctx.reload();
-            else ui.notify("Pi is busy. Use /reload when idle.", "info");
+            if (ctx.isIdle()) {
+              beforeReload?.(ctx);
+              await ctx.reload();
+            } else ui.notify("Pi is busy. Use /reload when idle.", "info");
             return;
           }
           if (intent !== "switch" || !workspaces) continue;
@@ -195,5 +217,5 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
     handler: open,
   });
   host.registerShortcut?.(name === "hep" ? "ctrl+alt+h" : "ctrl+alt+j", { description, handler: ctx => open("", ctx) });
-  return reset;
+  return { reset, open };
 }

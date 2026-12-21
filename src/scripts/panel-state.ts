@@ -2,7 +2,7 @@ import type { Scope, Report } from "./diagnostics.ts";
 import { text, type Row, type Screen } from "./panel-view.ts";
 
 export type Live = {
-  mcp: string; mcpDetail: string; mcpReady: boolean; mcpBlocked: boolean;
+  mcp: string; mcpDetail: string; mcpReady: boolean; mcpBlocked: boolean; mcpDisabled?: boolean;
   model: string; modelDetail: string; gatewaySelected: boolean; gatewayLoaded: boolean; catalogSize: number;
   gatewayAction?: "models" | "login" | "inspect" | "setup";
 };
@@ -99,8 +99,9 @@ export function summarize(target: Target, report: Report, live: Live, workspaces
     },
     {
       label: "hepm", value: live.mcp, detail: live.mcpDetail, action: live.mcpBlocked ? "Inspect" : omp ? "Test" : "Inspect",
-      command, warning: live.mcpBlocked,
-      evidence: [command, `${server} · Tool discovery does not verify workspace access.`, live.mcpBlocked ? "Review disabled or competing entries before signing in." :
+      command: live.mcpDisabled ? undefined : command, warning: live.mcpBlocked,
+      evidence: live.mcpDisabled ? ["Terminal: pi", `Check ${server} in /mcp in the new session.`] :
+        [command, `${server} · Tool discovery does not verify workspace access.`, live.mcpBlocked ? "Review disabled or competing entries before signing in." :
         omp ? `Only if the live test requests sign-in: /mcp reauth ${server}` : `Only if authentication is required: /mcp login ${server}`],
     },
     {

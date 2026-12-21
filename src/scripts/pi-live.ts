@@ -113,7 +113,7 @@ function status(mcp: string, mcpDetail: string, state?: "ready" | "blocked") {
 
 async function hepm(host: Host, ctx: Context, server: string, url: string, conflict: boolean) {
   if (process.argv.includes("--no-mcp")) {
-    return status("MCP disabled", "This session started with --no-mcp. Start Pi without it to use hepm.", "blocked");
+    return { ...status("MCP disabled", "This session started with --no-mcp. Start Pi without it to use hepm.", "blocked"), mcpDisabled: true };
   }
   if (conflict) {
     return status("Namespace conflict", "Another extension owns this namespace. Review /mcp before signing in.", "blocked");

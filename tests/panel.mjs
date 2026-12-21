@@ -40,7 +40,7 @@ test("duplicate names, hostile labels and conflicting grants never turn into an 
   assert.match(panel.render(80).join("\n"), /> Gateway/);
 });
 
-function fixture(t, inputs) {
+function fixture(t, inputs, harness = target) {
   const cwd = mkdtempSync(join(tmpdir(), "hep-panel-"));
   const path = process.env.PATH;
   process.env.PATH = cwd;
@@ -48,14 +48,14 @@ function fixture(t, inputs) {
   writeFileSync(join(cwd, "hep"), `#!/bin/sh
 echo "$@" >> log
 if [ "$1" = doctor ]; then
-  echo '{"schema_version":1,"observed_at":"'$(/bin/date -u +%FT%TZ)'","harness":"omp","profile":"work","environment":"qa","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"}]}'
+  echo '{"schema_version":1,"observed_at":"'$(/bin/date -u +%FT%TZ)'","harness":"${harness.harness}",${harness.profile ? '"profile":"work",' : ''}"environment":"qa","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"}]}'
 elif [ "$2" = list ]; then
   if [ -f switched ]; then echo '${JSON.stringify({env: "qa", workspaces: spaces.map(w => ({ ...w, current: !w.current }))})}'; else echo '${JSON.stringify({ env: "qa", workspaces: spaces })}'; fi
 elif [ "$2" = use ]; then : > switched; fi\n`, { mode: 0o700 });
   let cmd, status, draft = "unsent text";
   const screens = [], notices = [], confirmations = [];
   const host = { registerCommand(_, config) { cmd = config; } };
-  const reset = registerPanel(host, "hep-qa", target, async () => live, async () => width);
+  const { reset } = registerPanel(host, "hep-qa", harness, async () => live, async () => width);
   const ui = {
     notify(msg) { notices.push(msg); }, setStatus(_, value) { status = value; },
     getEditorText: () => draft, setEditorText(s) { draft = s; },
@@ -102,6 +102,24 @@ test("native test preparation preserves a draft, headless modes make no calls", 
   assert.match(f.screens.at(-1), /Draft kept.*\/mcp test hep-qa:hepm/);
   assert.equal(f.draft, "unsent text");
   assert.equal(f.log().trim().split("\n").length, 1);
+});
+
+test("Pi rechecks idle after confirmation and never reloads on dismissal", async t => {
+  const pi = { harness: "pi", environment: "qa", provider: "hep-qa-infra", server: "hepm-qa" };
+  const keys = ["\x1b[A", "\r", "l"];
+  const f = fixture(t, [keys, ["\x1b"], keys, keys], pi);
+  let reloads = 0;
+  f.ctx.reload = async () => { reloads++; };
+  let idle = true;
+  f.ctx.isIdle = () => idle;
+  f.confirmations.push(false, { then(resolve) { idle = false; resolve(true); } }, true);
+  await f.cmd.handler("doctor", f.ctx);
+  await f.cmd.handler("doctor", f.ctx);
+  assert.equal(reloads, 0);
+  assert.match(f.notices[0], /busy/);
+  idle = true;
+  await f.cmd.handler("doctor", f.ctx);
+  assert.equal(reloads, 1);
 });
 
 test("a session switch invalidates a late confirmation", async t => {
