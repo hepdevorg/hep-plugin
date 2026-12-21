@@ -3,7 +3,7 @@ name: hep-qa-gateway
 description: hepos Gateway models in coding harnesses through the hep command. Use when a hepos model is missing, fails or should be picked, a harness should run on the workspace's models, the person wants a Claude Code session on their own Anthropic login, or provider credentials (BYOK) need connecting.
 ---
 
-In OpenClaw (qa), use `/skill hep-qa-setup` for connections and `/skill hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.
+In OpenClaw (qa), use `/skill hep-qa-setup` for connections and `/skill hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat.
 
 # hepos Gateway
 

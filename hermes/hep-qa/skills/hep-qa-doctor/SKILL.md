@@ -88,7 +88,10 @@ Check whether the native `hep-qa-infra` provider is loaded, which auth source it
 which full model ID is selected and whether a turn succeeded. A CLI install receipt is not expected.
 After a CLI workspace switch, reconnect CLI-backed services and refresh the catalog. A scoped key
 has its own binding. Never inspect its value. For setup use `hep-qa:hep-qa-setup`.
-Review approved Registry content through hepm; there is no local Registry installer for this harness.
+
+For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is incomplete,
+no selection is valid, and installed does not mean loaded. Registry agents are unsupported here;
+review approved ones through hepm. For a deliberate change of picks use `hep-qa:hep-qa-setup`.
 
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
 `hep brain sync --check --env qa` there (exit 4: out of date). Rendered instructions may be

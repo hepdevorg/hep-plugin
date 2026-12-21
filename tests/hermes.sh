@@ -4,7 +4,7 @@
 # shellcheck source=tests/lib disable=SC2329 # run_python is invoked by check
 . "$(dirname -- "$0")/lib"
 generated_tree
-mkdir -p "$work/home" "$work/bin" "$work/profile/plugins/model-providers"
+mkdir -p "$work/home" "$work/bin" "$work/profile/plugins"
 cat > "$work/bin/hep" <<'SH'
 #!/bin/sh
 printf '%s\n' "$*" >> "$HOME/calls"
@@ -66,6 +66,7 @@ if [ -n "${HERMES_PYTHON:-}" ]; then
   check 'Hermes Agent isolates environments, resolves skills, filters catalog and refreshes login' run_python "$HERMES_PYTHON" <<'PY'
 import json, os, sys
 from pathlib import Path
+from shutil import copytree
 from contextlib import contextmanager
 from unittest.mock import patch
 import httpx
@@ -75,20 +76,33 @@ root = Path(os.environ['HERMES_HOME'])
 (root / 'config.yaml').write_text('plugins:\n  enabled: [hep, hep-qa]\n')
 for plugin, name in [('hep', 'hep'), ('hep-qa', 'hep-qa-infra')]:
     src = Path(sys.argv[1]) / plugin
-    (root / 'plugins' / plugin).symlink_to(src)
-    (root / 'plugins/model-providers' / name).symlink_to(src / 'provider')
+    copytree(src, root / 'plugins' / plugin)
+    copytree(src / 'provider', root / 'plugins' / (name + '-gateway'))
+from providers import get_provider_profile
+
+# A fresh provider lookup must work before ordinary plugin discovery.
+qa = get_provider_profile('hep-qa-infra')
+assert qa.base_url == 'https://gw.llm.qa.hep.dev/v1'
 from hermes_cli.plugins import discover_plugins, get_plugin_command_handler
 from hermes_cli.models import provider_model_ids
 from hermes_cli.runtime_provider import resolve_runtime_provider
-from tools.skills_tool import skill_view
-from providers import get_provider_profile
+from tools.skills_tool import skill_view, skills_list
 
 discover_plugins()
 for plugin in ('hep', 'hep-qa'):
     assert 'private input' not in get_plugin_command_handler(plugin)('doctor private input')
-    assert json.loads(skill_view(f'{plugin}:{plugin}-setup'))['success']
+    qualified = f'{plugin}:{plugin}-setup'
+    bundled = json.loads(skill_view(qualified))
+    assert bundled['success']
+    # A Registry copy added during the session must not shadow the plugin.
+    bare = plugin + '-setup'
+    directory = root / 'skills' / bare
+    directory.mkdir(parents=True)
+    (directory / 'SKILL.md').write_text(f'---\nname: {bare}\ndescription: Registry fixture\n---\nregistry-test-content\n')
+    assert bare in [row['name'] for row in json.loads(skills_list())['skills']]
+    assert 'registry-test-content' in json.loads(skill_view(bare))['content']
+    assert json.loads(skill_view(qualified))['content'] == bundled['content']
 os.environ.update(HEPOS_GATEWAY_API_KEY='prod-key', HEPOS_QA_GATEWAY_API_KEY='qa-key')
-qa = get_provider_profile('hep-qa-infra')
 assert get_provider_profile('hep').resolve_api_key_secret()[0] == 'prod-key'
 assert qa.fetch_models(api_key='qa-key', base_url='https://gw.llm.hep.dev/v1') is None
 

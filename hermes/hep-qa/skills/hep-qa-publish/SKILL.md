@@ -3,7 +3,7 @@ name: hep-qa-publish
 description: Sharing Markdown, HTML or a folder of files as a web document with hepos Publish through the hep command. Use when the person wants a report, page or site shared by link, an already published document updated, restored, unpublished or found, or who can open it changed.
 ---
 
-In Hermes Agent (qa), use `hep-qa:hep-qa-setup` for connections and `hep-qa:hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.
+In Hermes Agent (qa), use `hep-qa:hep-qa-setup` for connections and `hep-qa:hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat.
 
 # hepos Publish
 

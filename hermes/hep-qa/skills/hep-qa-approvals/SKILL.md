@@ -3,7 +3,7 @@ name: hep-qa-approvals
 description: Asking people to approve a visual change, or to choose between designs, with hepos Approvals through the hep command. Use when a UI change needs reviewer approval before merging, reviewers should pick one of several designs, or an agent must know whether an approval still covers its code.
 ---
 
-In Hermes Agent (qa), use `hep-qa:hep-qa-setup` for connections and `hep-qa:hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.
+In Hermes Agent (qa), use `hep-qa:hep-qa-setup` for connections and `hep-qa:hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat.
 
 # hepos Approvals
 

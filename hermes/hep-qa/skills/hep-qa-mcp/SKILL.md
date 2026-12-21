@@ -3,7 +3,7 @@ name: hep-qa-mcp
 description: The workspace's MCP tools through hepm, the hepos MCP Gateway. Use when calling a tool served by hepm, a hepm tool is missing, renamed or refused, a tool asks the person to connect or reconnect an account, or hepm is not connected in the harness.
 ---
 
-In Hermes Agent (qa), use `hep-qa:hep-qa-setup` for connections and `hep-qa:hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.
+In Hermes Agent (qa), use `hep-qa:hep-qa-setup` for connections and `hep-qa:hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat.
 
 # hepos MCP Gateway (hepm)
 

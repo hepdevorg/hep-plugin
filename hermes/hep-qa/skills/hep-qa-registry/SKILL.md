@@ -3,7 +3,7 @@ name: hep-qa-registry
 description: Installing and publishing agent skills and agents through the hepos Registry with the hep command. Use when the person wants a skill or agent the workspace approved, a Registry install is pending, refused or should be removed, a project should pin a skill or agent for everyone, or a workspace owner or admin publishes a new skill version.
 ---
 
-In Hermes Agent (qa), use `hep-qa:hep-qa-setup` for connections and `hep-qa:hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.
+In Hermes Agent (qa), use `hep-qa:hep-qa-setup` for connections and `hep-qa:hep-qa-doctor` for checks. Use `hep-qa-infra` from the plugin, `hepm-qa` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat.
 
 # hepos Registry
 

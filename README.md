@@ -5,8 +5,7 @@ and [Cursor CLI](#cursor-cli), the `hep` package for Pi, the `hep`
 plugin for OpenCode, the `hep` power for Kiro and native plugins for Antigravity,
 [Hermes Agent](#hermes-agent) and [OpenClaw](#openclaw). All include skills and support hepm's
 tools, including Brain. All except Cursor CLI, Kiro and Antigravity support hepos Gateway models.
-Hermes and OpenClaw use explicit local commands instead of session-start notices and support
-Registry discovery through hepm, not `hep install registry`. Terms are defined in
+Hermes and OpenClaw use explicit local commands instead of session-start notices. Terms are defined in
 [GLOSSARY.md](GLOSSARY.md); the design is in the
 [spec](https://github.com/hepdevorg/planning/blob/main/products/hep-plugin/spec.md).
 
@@ -257,25 +256,30 @@ files in one plugin.
 
 ### Hermes Agent
 
-For [Nous Research Hermes Agent](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/)
-1.0.8, start in a trusted checkout of this repository. Hermes loads commands and
-[model providers](https://hermes-agent.nousresearch.com/docs/developer-guide/model-provider-plugin/)
-separately. In your intended profile, first check that neither destination exists. Use a checkout
-you control: Hermes runs the linked code.
+[Hermes Agent](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/) (1.0.8) installs from
+this repository in a terminal, in the profile you intend. It keeps commands and
+[model providers](https://hermes-agent.nousresearch.com/docs/developer-guide/model-provider-plugin/) in
+separate plugins, so there are two:
 
 ```sh
-plugins="${HERMES_HOME:-$HOME/.hermes}/plugins"
-mkdir -p "$plugins/model-providers"
-ln -s "$PWD/hermes/hep" "$plugins/hep"
-ln -s "$PWD/hermes/hep/provider" "$plugins/model-providers/hep"
-hermes plugins enable hep --no-allow-tool-override
+hermes plugins install hepdevorg/hep-plugin/hermes/hep
+hermes plugins install hepdevorg/hep-plugin/hermes/hep/provider
 hermes hep doctor
 ```
 
+Hermes warns about a source outside its own index and asks whether to enable the first one; **the
+provider is active as soon as it is installed**. Update both, then restart Hermes:
+
+```sh
+hermes plugins update hep && hermes plugins update hep-gateway
+```
+
+These installs **follow `main`, not hep's releases**: Hermes pins only 40-character commit IDs, and this
+repository's have 64. Remove them with `hermes plugins remove hep` and `hermes plugins remove hep-gateway`.
+
 `hermes hep setup` and `hermes hep workspace` work without a model in the default in-process
 plugin mode. In chat, `/hep` provides guidance only. Ask Hermes to load `hep:hep-setup` or
-`hep:hep-doctor` with `skill_view`. For an upgrade stop Hermes, update both links together to
-a reviewed checkout, then restart. Remove only your own links when uninstalling.
+`hep:hep-doctor` with `skill_view`.
 
 For models use a scoped `HEPOS_GATEWAY_API_KEY` in your private runtime or
 [opt in to CLI login](#private-provider-access) with `export HEPOS_HERMES_AUTH=login`.
@@ -286,21 +290,25 @@ For tools, inspect `hermes mcp list` first. Only if absent, in a private termina
 `hermes mcp add hepm https://gw.mcp.hep.dev/ --auth oauth` and complete consent.
 Don't continue without authentication. For an existing matching server use `hermes mcp login hepm`.
 Run `hermes mcp test hepm` and check the tools in a fresh session.
+`hep install registry --harness hermes` installs approved skills into the profile's `skills` directory.
 
 ### OpenClaw
 
-For [OpenClaw](https://docs.openclaw.ai/plugins/building-plugins) 2026.12.17, start in a trusted
-checkout. Inspect `openclaw plugins list` for conflicts. Review the source and capabilities
-before accepting installation:
+[OpenClaw](https://docs.openclaw.ai/plugins/building-plugins) (2026.12.17) installs a Git repository's
+root, so the branch `openclaw` carries `openclaw/hep`. It moves only when hep is released. In a terminal:
 
 ```sh
-openclaw plugins install "$PWD/openclaw/hep"
+openclaw plugins install git:github.com/hepdevorg/hep-plugin@openclaw
 openclaw hep doctor
 ```
 
-For noninteractive installation after review, add `--force --accept-capabilities`. This also
-authorizes replacing an existing plugin. Repeat installation from a reviewed checkout to upgrade;
-`openclaw plugins update` skips local path installations.
+OpenClaw asks you to trust a source outside ClawHub and to accept the plugin's capabilities. To update,
+stop the OpenClaw Gateway, run `openclaw plugins update hep` and start it again. Git must be able to
+read this repository without prompting. OpenClaw 2026.12.17 may report `provenance-invalid` for the
+plugin, because this repository's commit IDs have 64 characters; compare the installed commit with
+the branch if in doubt. If you installed a copy from a checkout before, the same install command
+replaces it and keeps your sign-ins and settings.
+
 Restart the OpenClaw Gateway after configuration changes. Use `openclaw hep setup` and
 `openclaw hep workspace` locally. On command-enabled Gateway channels `/hep` returns static
 guidance. **Use the terminal command for model-free checks:** `openclaw tui --local` and agent
@@ -322,6 +330,8 @@ openclaw mcp doctor hepm
 ```
 
 Check the intended agent's tool permissions. A configured server isn't proof of tool discovery.
+`hep install registry --harness openclaw` installs approved skills into `~/.openclaw/skills`, for every
+agent.
 
 ### Private provider access
 
@@ -333,8 +343,9 @@ A CLI workspace switch affects login-backed requests, not native hepm OAuth or i
 keys. Restart and verify destinations before combining services. Keep slashes inside model IDs.
 
 Do not connect a personal account on a shared bot. Limit who may use the agent and its
-tools **before** sign-in. The two plugins don't run coding-session hooks in chat. They
-offer Brain on request and approved Registry search and review via hepm. `mcp` alone
+tools **before** sign-in. An installed Registry skill is available on every surface of the
+profile or agent, channels included. The two plugins offer Brain on request only: they add no
+session notices and no [automatic task recall](#automatic-task-recall), which could reach a channel. `mcp` alone
 covers registered servers; product tools require `mcp.read` or `mcp.write`. Review these
 permissions at sign-in. Neither plugin requests `mcp.admin`.
 
@@ -365,10 +376,8 @@ pi install git:github.com/hepdevorg/hep-plugin@pi-qa
 ```
 
 Pi pins a ref, but `pi update --extensions` still moves a branch ref to its latest commit. `pi-qa` moves
-when hep is released (`scripts/release` runs `scripts/pi-qa`), or when someone runs `scripts/pi-qa` on an
-up-to-date `main` and pushes `pi-qa`. `scripts/pi-qa` runs on `main` only, builds on the newer of `pi-qa`
-and `origin/pi-qa`, records the `main` commit in a `Source:` trailer, and refuses a `main` that lacks the
-previous `Source`, so `pi-qa` never goes back to older content. Pi knows a git package by its URL without the ref, so `hep` and
+when hep is released, or when someone runs `scripts/package-branches` on an up-to-date `main` and pushes
+`pi-qa` ([package branches](#package-branches)). Pi knows a git package by its URL without the ref, so `hep` and
 `hep-qa` cannot be installed side by side in Pi: installing one replaces the other.
 
 In OpenCode, install `opencode/hep-qa` (skills `@hep-qa-setup` and so on, MCP server `hepm-qa`), which
@@ -394,11 +403,13 @@ In Copilot CLI, `copilot plugin install hep-qa@hepos` installs `copilot/hep-qa` 
 `hep-qa-infra-messages`); in Cursor CLI, install `hep-qa` from `/plugin` (skills `/hep-qa-setup` and so
 on, MCP server `hepm-qa`). Both carry hep's release version and can be installed next to `hep`.
 
-For Hermes and OpenClaw replace the plugin directory and command `hep` with `hep-qa` (not the
+In Hermes, install `hepdevorg/hep-plugin/hermes/hep-qa` and `hepdevorg/hep-plugin/hermes/hep-qa/provider`, and
+update `hep-qa` and `hep-qa-infra-gateway`. In OpenClaw, install
+`git:github.com/hepdevorg/hep-plugin@openclaw-qa` and update `hep-qa`. For both, replace the command `hep` with `hep-qa` (not the
 `hep` CLI executable), provider `hep` with `hep-qa-infra`, server `hepm` with `hepm-qa` and
 the URL with `https://gw.mcp.qa.hep.dev/`. Use `--env qa`, `HEPOS_QA_GATEWAY_API_KEY`,
 `HEPOS_QA_HERMES_AUTH=login` or `openclaw models auth login --provider hep-qa-infra --method hep-login --agent main` as applicable.
-Hermes's provider link must be named `hep-qa-infra`. Skills are `hep-qa:hep-qa-setup`
+Skills are `hep-qa:hep-qa-setup`
 in Hermes and `/skill hep-qa-setup` in OpenClaw.
 
 **In Claude Code, enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
@@ -584,7 +595,7 @@ antigravity/hep/, antigravity/hep-qa/  the Antigravity plugins (generated)
 hermes/hep/, hermes/hep-qa/       Hermes plugins with separate provider entry points (generated)
 openclaw/hep/, openclaw/hep-qa/   OpenClaw plugin packages (generated)
 scripts/generate                  generates every plugin from src/
-scripts/pi-qa                     moves branch pi-qa to HEAD's pi/hep-qa
+scripts/package-branches          moves the package branches to HEAD's packages
 scripts/release                   releases hep
 scripts/validate                  claude plugin validate --strict, allowing hep-qa no version
 scripts/vendor-skills             vendors the Built-in skills into src/
@@ -638,6 +649,15 @@ equals the frontmatter `name`.
 
 `make check` (and CI) fails when a generated file is not what `scripts/generate` makes from `src/`.
 
+## Package branches
+
+Pi and OpenClaw install a Git repository's root, so three branches carry one package each at their
+root: `pi-qa` (`pi/hep-qa`), `openclaw-qa` (`openclaw/hep-qa`) and `openclaw` (`openclaw/hep`).
+`scripts/release` moves all three. Between releases `scripts/package-branches`, on an up-to-date `main`,
+moves the two QA ones; push them after. Each commit builds on the newer of the branch and its `origin`
+branch, records the `main` commit it comes from in a `Source:` trailer, and refuses a `main` that lacks
+the previous `Source`, so a branch needs no force push and never goes back to older content.
+
 ## Releasing hep
 
 `hep` users get a release when `version` in `src/plugin.json` changes on `main` (it reaches
@@ -651,23 +671,25 @@ OpenCode, which follows `main` too and updates itself at server start and every 
 `opencode plugin update`), Codex, which follows `main` as well, at
 a start after it refreshed the marketplace in the background, or with `codex plugin marketplace upgrade
 hepos`, Kiro, which follows `main`, with **Check for updates** in the Powers panel, and Antigravity,
-which follows `main` too, when the user runs `agy plugin install` with the plugin's URL again. The
+which follows `main` too, when the user runs `agy plugin install` with the plugin's URL again. Hermes
+follows `main` with `hermes plugins update`; OpenClaw gets the release from the branch `openclaw` with
+`openclaw plugins update hep`. The
 tag `hep--vX.Y.Z` is
 what the session-start hook and `/hep:doctor` read to tell users a release is out. From a clean
 checkout of an up-to-date `main`:
 
 ```sh
 scripts/release 0.2.0                # or: scripts/release 0.2.0 <hepdevorg/skills commit>
-git push --atomic origin main hep--v0.2.0 pi-qa
+git push --atomic origin main hep--v0.2.0 pi-qa openclaw-qa openclaw
 ```
 
 `scripts/release <X.Y.Z> [<skills commit>]` refuses a dirty tree, a branch other than `main`, a
 version that is not `X.Y.Z` or is older than the current one, and an existing tag. It sets the
 version, re-vendors the Built-in skills at `<skills commit>` when given (`scripts/vendor-skills`),
-regenerates every plugin, commits `Release hep X.Y.Z`, moves the branch `pi-qa` to that commit's
-`pi/hep-qa` (`scripts/pi-qa`, on top of the previous `pi-qa`, so it needs no force push), and tags the
+regenerates every plugin, commits `Release hep X.Y.Z`, moves the [package branches](#package-branches) to
+that commit's packages, and tags the
 commit `hep--vX.Y.Z`. It pushes nothing: it prints the push command. A refused or failed release leaves
-the tree, `pi-qa` and the tags as they were. The first release keeps the version already in `plugin.json` and only tags it.
+the tree, the package branches and the tags as they were. The first release keeps the version already in `plugin.json` and only tags it.
 
 ## Development
 

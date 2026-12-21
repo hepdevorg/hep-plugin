@@ -24,7 +24,8 @@ the plugin package `opencode/hep` or `opencode/hep-qa`, installed from the repos
 it is `codex/hep` or `codex/hep-qa`, installed from the marketplace as `hep@hepos` or `hep-qa@hepos`. In
 Kiro it is the power `kiro/hep` or `kiro/hep-qa`, and in Antigravity the plugin `antigravity/hep` or
 `antigravity/hep-qa`, both installed from the directory's URL on `main`.
-Hermes Agent and OpenClaw use native plugins with a model provider for each **Plugin environment**.
+Hermes Agent and OpenClaw use native plugins with a model provider for each **Plugin environment**; OpenClaw's
+are the branches `openclaw` and `openclaw-qa`.
 _Avoid_: extension, add-on
 
 **Plugin source**:

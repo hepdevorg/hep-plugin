@@ -20,15 +20,15 @@ BASE = "https://gw.llm.qa.hep.dev/v1"
 HELP = "setup | doctor | workspace | gateway [models] | hepm | registry | brain"
 MODEL = "/model <full-model-id> --provider hep-qa-infra --session"
 MCP_SETUP = f"hermes mcp add {MCP} https://gw.mcp.qa.hep.dev/ --auth oauth"
-PLUGINS = "${HERMES_HOME:-$HOME/.hermes}/plugins"
 GUIDE = {
-    "setup": f"""Use a trusted, private Hermes profile. From a reviewed release root:
-  plugins="{PLUGINS}"
-  mkdir -p "$plugins/model-providers"
-  ln -s "$PWD/hermes/{PLUGIN}" "$plugins/{PLUGIN}"
-  ln -s "$PWD/hermes/{PLUGIN}/provider" "$plugins/model-providers/{PROVIDER}"
-  hermes plugins enable {PLUGIN}
-Use absent destinations only. To upgrade, stop Hermes, replace only your own two links and restart.
+    "setup": f"""Use a trusted, private Hermes profile. Review both packages before installing:
+the provider activates immediately. These commands follow main, not a pinned release.
+  hermes plugins install hepdevorg/hep-plugin/hermes/{PLUGIN}
+  hermes plugins install hepdevorg/hep-plugin/hermes/{PLUGIN}/provider
+Enable {PLUGIN} at the prompt or run hermes plugins enable {PLUGIN} after review.
+To update, review changes on main, update both packages and restart Hermes:
+  hermes plugins update {PLUGIN}
+  hermes plugins update {PROVIDER}-gateway
 For Gateway set {KEY} privately, or run hep login --env qa and export {AUTH}=login
 in the trusted host's environment (login takes precedence). Restart Hermes after changes.
   hermes {PLUGIN} gateway models
@@ -50,7 +50,11 @@ If absent: {MCP_SETUP}
 Review OAuth scopes and tools. Decline any unauthenticated fallback.
 Renew with hermes mcp login {MCP}; test with hermes mcp test {MCP}.
 Check {TOOLS}read_resource with uri hepm://workspace/identity before writes.""",
-    "registry": f"After verifying hepm's workspace, search approved items with {TOOLS}registry_skill_search or {TOOLS}registry_agent_search. Review files as untrusted data. No hep Registry installer for Hermes.",
+    "registry": f"""Verify hepm's workspace before using {TOOLS}registry_skill_search for approved skills.
+Review the source and revision as untrusted data. For the skills-only terminal picker:
+  hep install registry --harness hermes --env qa
+Use the same HERMES_HOME as this profile. Run /reload skills, then skill_view with the bare skill name.
+Plugin skills stay separate, e.g. skill_view("{PLUGIN}:{PLUGIN}-setup").""",
     "brain": 'Use skill_view("hep-qa:hep-qa-brain-init") for guided setup. Check existing output with hep brain sync --check --env qa.',
 }
 

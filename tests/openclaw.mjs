@@ -99,10 +99,16 @@ test("even authorized direct chat returns guidance without invoking local comman
   fixture.install("echo private");
   let command;
   registerCommands({ registerCommand(value) { command = value; }, registerCli() {} });
-  for (const args of ["workspace", "doctor", "gateway", "workspace private", "__proto__"]) {
+  for (const args of ["workspace", "doctor", "gateway", "registry", "update", "workspace private", "__proto__"]) {
     const reply = await command.handler({ args, isAuthorizedSender: true, senderId: "do-not-show", channel: "telegram" });
     assert.match(reply.text, /openclaw hep-qa/);
     assert.doesNotMatch(reply.text, /workspace private|do-not-show|signed out|credential present/i);
+    if (args === "update") {
+      assert.match(reply.text, /hep-plugin@openclaw-qa\b/);
+      assert.match(reply.text, /plugins update hep-qa --dry-run/);
+      assert.doesNotMatch(reply.text, /--force|--accept-capabilities/);
+    }
+    if (args === "registry") assert.match(reply.text, /install registry --harness openclaw --env qa/);
   }
   assert.deepEqual(fixture.calls(), []);
 });

@@ -71,6 +71,13 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
       check "$plugin_dir: Setup requests native OAuth for its own endpoint" \
         contains "$setup" "$mcp --auth oauth"
       check "$plugin_dir: Doctor targets the matching server" contains "$doctor" "$harness mcp login $server"
+      check "$plugin_dir: Registry picker targets this harness and scope" \
+        contains "$setup" "\`hep install registry --harness $harness --env $env\`"
+      check "$plugin_dir: Registry installs skills, not agents" \
+        eq "$(printf '%s' "$setup" | grep -c -e '--skill <name>,… --yes') $(printf '%s' "$setup" | grep -c -e '--agent <name>')" '1 0'
+      check "$plugin_dir: Setup says channels can load an installed skill" contains "$setup" 'channels included'
+      check "$plugin_dir: no automatic recall, which these hosts could show to others" \
+        eq "$(find "$dir" \( -name 'prompt*' -o -name task-recall.mjs \) -print)" ''
       ;;
     *)
       case $harness in

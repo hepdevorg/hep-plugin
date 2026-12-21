@@ -62,7 +62,12 @@ Do not infer model selection or a workspace from the helper or model list.
 The person adds `hepm` (`hepm-qa` in QA) with the native `mcp add` command and authorizes the
 HTTP endpoint with OAuth. `mcp` alone can list zero tools; first-party tools require `mcp.read`
 or `mcp.write`. No automatic client registration, sign-in, CLI stdio replacement or scope change
-at plugin load. Registry content can be discovered through hepm, not installed by this CLI.
+at plugin load.
+
+`hep install registry --harness hermes|openclaw` installs skills as real directories: into `skills`
+under `HERMES_HOME` (default `~/.hermes`) and into `~/.openclaw/skills`. It refuses (exit 6) when a
+saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW_HOME` or
+`OPENCLAW_PROFILE`, makes the host read another directory. It installs no agents.
 
 ## Finding hep
 
@@ -183,6 +188,14 @@ with exit 0 when offline. The hook also runs it at most once a day.
 - **Cursor CLI**: it has no setting for another model provider, so no hepos models. It reads user
   agents only in the editor, so no Registry agents. It runs a prompt hook only when the user's or
   project's own `hooks.json` declares one, so no automatic task recall.
+- **Hermes Agent and OpenClaw**: no automatic task recall or session notices. Hermes 1.0.8 and OpenClaw
+  2026.12.17 store the context a hook adds with the conversation and send it again when the
+  conversation continues on another surface, such as a Telegram group or a Gateway chat, and their
+  session events do not reliably tell a private session of the owner from others. Brain stays
+  available on request.
+- **Commit IDs in Hermes and OpenClaw**: this repository's have 64 characters. Hermes pins only
+  40-character ones, so an install follows `main`; OpenClaw installs and updates them but reports
+  `provenance-invalid`.
 - **Kiro and Antigravity**: their plugins bring hepm, the built-in skills and the session start,
   but no hepos models and no Registry skills or agents. Antigravity's CLI can add models through
   `customModelsConfig` only in Gemini API key mode, as `gemini-api://<base_url>/models/<model>`

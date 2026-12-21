@@ -70,6 +70,7 @@ my %harnesses = (
     name => 'Hermes Agent',
     dir => 'hermes',
     config => q{Hermes's plugins, model providers or profile configuration},
+    registry_kinds => 'skills',
     plugin_provider => 1,
     templates => 1,
   },
@@ -77,6 +78,7 @@ my %harnesses = (
     name => 'OpenClaw',
     dir => 'openclaw',
     config => q{OpenClaw's plugins, credentials, agent profiles or Gateway configuration},
+    registry_kinds => 'skills',
     plugin_provider => 1,
     templates => 1,
   },
@@ -263,6 +265,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     antigravity => "run `/plugin` in Antigravity CLI, expand `$plugin` under Installed and choose Sign in (`/mcp` shows hepm under Plugins, `[Authed]` once it is); in the Antigravity App, open `$plugin` under Plugins > Installed, which says Sign in required, and sign in",
   }->{$harness};
   if ($plugin_provider) {
+    $vars{registry_flag} = '--skill';
     $vars{gateway_url} = $env eq 'prod' ? 'https://gw.llm.hep.dev' : 'https://gw.llm.qa.hep.dev';
     $vars{gateway_key} = $env eq 'prod' ? 'HEPOS_GATEWAY_API_KEY' : 'HEPOS_QA_GATEWAY_API_KEY';
     $vars{realm} = $env eq 'prod' ? 'prod' : 'qa.hep.dev';
@@ -290,8 +293,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     omp => "`omp plugin marketplace update hepos && omp plugin upgrade $plugin\@hepos`, then restart omp",
     pi => '`pi update --extensions`, then restart Pi',
     opencode => '`opencode plugin update`',
-    hermes => 'stop Hermes, point only the plugin and provider links you installed at the same reviewed release, then restart Hermes',
-    openclaw => "review the source and capabilities, then repeat `openclaw plugins install /absolute/path/to/openclaw/$plugin` and restart the Gateway",
+    hermes => "`hermes plugins update $plugin && hermes plugins update $vars{provider}-gateway` (the commands and the model provider are two plugins), then restart Hermes",
+    openclaw => "stop the OpenClaw Gateway, run `openclaw plugins update $plugin`, review any capability it asks about, then start the Gateway",
     codex => '`codex plugin marketplace upgrade hepos`, then restart Codex',
     copilot => "`copilot plugin update $plugin\@hepos`, then restart Copilot CLI",
     cursor => "`cursor-agent plugin marketplace update hepos`, then restart Cursor CLI and check `$plugin` in `/plugin` "
@@ -330,7 +333,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
       # content intact but identify this host's connection and privacy boundary.
       my $note = "In $h->{name} ($env), use `$skills{setup}` for connections and `$skills{doctor}` for checks. "
         . "Use `$vars{provider}` from the plugin, `$hepm_name` via native OAuth, and Registry search through hepm. "
-        . "Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.";
+        . "`hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat.";
       $text =~ s/\A(---\n.*?^---\n)/$1\n$note\n/ms;
     }
     spew("$to/SKILL.md", $text);

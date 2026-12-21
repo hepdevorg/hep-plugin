@@ -88,7 +88,10 @@ Check whether the native `hep` provider is loaded, which auth source it uses, wh
 which full model ID is selected and whether a turn succeeded. A CLI install receipt is not expected.
 After a CLI workspace switch, reconnect CLI-backed services and refresh the catalog. A scoped key
 has its own binding. Never inspect its value. For setup use `hep:hep-setup`.
-Review approved Registry content through hepm; there is no local Registry installer for this harness.
+
+For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is incomplete,
+no selection is valid, and installed does not mean loaded. Registry agents are unsupported here;
+review approved ones through hepm. For a deliberate change of picks use `hep:hep-setup`.
 
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
 `hep brain sync --check --env prod` there (exit 4: out of date). Rendered instructions may be
@@ -97,7 +100,7 @@ shadowed; don't claim they loaded. For opt-in use the `hep:hep-brain-init` skill
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
 Compare 0.2.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
-If behind: stop Hermes, point only the plugin and provider links you installed at the same reviewed release, then restart Hermes.
+If behind: `hermes plugins update hep && hermes plugins update hep-gateway` (the commands and the model provider are two plugins), then restart Hermes.
 
 ## Report
 

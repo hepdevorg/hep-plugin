@@ -165,7 +165,15 @@ Check whether the native `{{provider}}` provider is loaded, which auth source it
 which full model ID is selected and whether a turn succeeded. A CLI install receipt is not expected.
 After a CLI workspace switch, reconnect CLI-backed services and refresh the catalog. A scoped key
 has its own binding. Never inspect its value. For setup use `{{skill:setup}}`.
-Review approved Registry content through hepm; there is no local Registry installer for this harness.
+{{#if openclaw}}
+OpenClaw can report `provenance-invalid` for this plugin because its repository uses 64-character
+commit IDs. That is not proof of tampering, nor to be suppressed: the owner can compare the
+installed commit with the head of the branch it was installed from.
+{{/if}}
+
+For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is incomplete,
+no selection is valid, and installed does not mean loaded. Registry agents are unsupported here;
+review approved ones through hepm. For a deliberate change of picks use `{{skill:setup}}`.
 {{else}}
 {{#if kiro,antigravity}}
 {{harness_name}} keeps its own models. Gateway and Registry installation are unsupported, not broken.

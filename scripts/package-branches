@@ -1,0 +1,71 @@
+#!/bin/sh
+# Usage: scripts/package-branches [--release]
+#
+# Moves the local package branches to commits whose root is one of HEAD's
+# packages, for harnesses that install a Git repository's root only:
+#
+#   pi-qa        pi/hep-qa        pi install git:…@pi-qa
+#   openclaw-qa  openclaw/hep-qa  openclaw plugins install git:…@openclaw-qa
+#   openclaw     openclaw/hep     with --release only (scripts/release): hep's
+#                                 own branch moves only when hep is released
+#
+# Runs on main only. Each commit builds on the newer of the branch and its
+# origin branch, so the branch moves forward without a force push, and records
+# the main commit it comes from in a `Source:` trailer; a main that lacks the
+# previous Source is refused, so a branch never goes back to older content.
+# When one branch is refused, none moves. It pushes nothing.
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+fail() {
+  echo "package-branches: $*" >&2
+  exit 1
+}
+
+branches='pi-qa:pi/hep-qa:Pi openclaw-qa:openclaw/hep-qa:OpenClaw'
+case $#:${1:-} in
+  0:) ;;
+  1:--release) branches="$branches openclaw:openclaw/hep:OpenClaw" ;;
+  *) fail 'usage: scripts/package-branches [--release]' ;;
+esac
+current=$(git symbolic-ref --quiet --short HEAD) || fail 'HEAD is detached; run it on main'
+[ "$current" = main ] || fail "on branch $current; run it on main"
+head=$(git rev-parse HEAD)
+short=$(git rev-parse --short "$head")
+
+updates=''
+report=''
+for entry in $branches; do
+  branch=${entry%%:*}
+  package=${entry#*:}
+  harness=${package#*:}
+  package=${package%%:*}
+  tree=$(git rev-parse --verify --quiet "HEAD:$package") || fail "HEAD has no $package; run scripts/generate and commit"
+  parent=$(git rev-parse --verify --quiet "refs/heads/$branch" || true)
+  remote=$(git rev-parse --verify --quiet "refs/remotes/origin/$branch" || true)
+  if [ -n "$remote" ] && { [ -z "$parent" ] || git merge-base --is-ancestor "$parent" "$remote"; }; then
+    parent=$remote
+  fi
+  if [ -n "$parent" ]; then
+    source=$(git log -1 --format='%(trailers:key=Source,valueonly)' "$parent")
+    [ -n "$source" ] ||
+      fail "$branch's commit $(git rev-parse --short "$parent") has no Source trailer; if it is a local $branch made without one, delete it (git branch -D $branch) and run scripts/package-branches again"
+    git merge-base --is-ancestor "$source" "$head" 2> /dev/null ||
+      fail "$branch comes from $(git rev-parse --short "$source"), which main at $short lacks; update main first"
+  fi
+  if [ -n "$parent" ] && [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
+    commit=$parent
+    report="$report$branch already has $package of $short.
+"
+  else
+    commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "${package#*/} for $harness from $short" -m "Source: $head")
+    report="$report$branch is at $(git rev-parse --short "$commit"), $package of $short.
+"
+  fi
+  updates="${updates}update refs/heads/$branch $commit
+"
+done
+printf '%s' "$updates" | git update-ref --stdin
+printf '%s' "$report"

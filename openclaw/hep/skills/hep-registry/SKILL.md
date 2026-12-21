@@ -3,7 +3,7 @@ name: hep-registry
 description: Installing and publishing agent skills and agents through the hepos Registry with the hep command. Use when the person wants a skill or agent the workspace approved, a Registry install is pending, refused or should be removed, a project should pin a skill or agent for everyone, or a workspace owner or admin publishes a new skill version.
 ---
 
-In OpenClaw (prod), use `/skill hep-setup` for connections and `/skill hep-doctor` for checks. Use `hep` from the plugin, `hepm` via native OAuth, and Registry search through hepm. Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.
+In OpenClaw (prod), use `/skill hep-setup` for connections and `/skill hep-doctor` for checks. Use `hep` from the plugin, `hepm` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat.
 
 # hepos Registry
 

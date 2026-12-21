@@ -3,7 +3,7 @@ name: hep-workspace
 description: hepos sign-in, workspaces and product access through the hep command. Use when a hep command needs a sign-in, the person wants another workspace, a hepos product is denied or not enabled, a script or CI needs a scoped workspace key, or a hep exit code needs explaining.
 ---
 
-In OpenClaw (prod), use `/skill hep-setup` for connections and `/skill hep-doctor` for checks. Use `hep` from the plugin, `hepm` via native OAuth, and Registry search through hepm. Do not run `hep install` for this harness. Never expose local state or perform owner actions from shared chat.
+In OpenClaw (prod), use `/skill hep-setup` for connections and `/skill hep-doctor` for checks. Use `hep` from the plugin, `hepm` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat.
 
 # hepos sign-in, workspaces and access
 

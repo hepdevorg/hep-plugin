@@ -1,13 +1,15 @@
 import { hep } from "./cli.js";
 
 const description = "Check hepos (prod) and show setup steps";
+const branch = "openclaw";
 const topics = {
   setup: "Run hep login --env prod privately for workspace access. Choose a Gateway credential separately. Never paste codes or keys into chat.",
   doctor: "Local checks: hep doctor --harness openclaw --env prod. Add --probe to verify access online.",
   workspace: "Review hep workspaces list --env prod. Switching affects all CLI sessions and login-backed services, not independent keys.",
   gateway: "List models: openclaw models list --all --provider hep --refresh\nSelect: /model hep/<exact-id> (keep nested slashes).",
   hepm: "Use hepm only on a private host. Check for overrides with openclaw mcp list before enabling tools.",
-  registry: "Inspect installed skills: openclaw skills list. Review sources and permissions before adding skills; hep registry installation does not target OpenClaw.",
+  registry: "Review sources before installing skills shared by all agents on the default profile: hep install registry --harness openclaw --env prod\nInspect a skill: openclaw skills info <name> --agent <agent>.",
+  update: `Git install: openclaw plugins install git:github.com/hepdevorg/hep-plugin@${branch}\nReview the source and capabilities. For Git updates, stop the Gateway, review openclaw plugins update hep --dry-run, then run openclaw plugins update hep.\nCheck install.gitCommit against the reviewed branch head with openclaw plugins inspect hep --json before restarting the Gateway.`,
   brain: "In the intended checkout, review hep brain sync --check --env prod. For a new project use /skill hep-brain-init.",
 };
 const choices = Object.keys(topics).join(" | ");
