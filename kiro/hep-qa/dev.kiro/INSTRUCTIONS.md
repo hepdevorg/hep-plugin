@@ -6,9 +6,10 @@ you hepos. Kiro keeps its own models: hep has no hepos Gateway or Registry insta
 
 ## Where to start
 
-- `/hep-qa-setup` installs the `hep` command when it is missing, signs in, confirms the workspace,
-  explains the hepm sign-in and offers Brain for this repository.
-- `/hep-qa-doctor` checks hep, its sign-in, the workspace's products, hepm and the versions.
+- `/hep-qa-setup` can connect hepm alone. Keep sign-in in Kiro. For CLI access or repository
+  setup, resume at the first incomplete step and confirm the workspace before changes.
+- `/hep-qa-doctor` checks power activation, trust and hepm discovery separately from CLI access.
+  Without a model, use `hep doctor --harness kiro --env qa` in a terminal if hep is installed.
 - `/hep-qa-brain-init` sets hepos Brain up for this git repository.
 
-Every `hep` command takes `--env qa`. Never edit Kiro's `~/.kiro/settings`, its powers or its MCP servers yourself.
+Use `--env qa` for environment-specific commands. Never edit Kiro's `~/.kiro/settings`, its powers or its MCP servers yourself.

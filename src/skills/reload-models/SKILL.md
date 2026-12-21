@@ -2,12 +2,12 @@
 name: reload-models
 harnesses: claude-code
 description: Runs a Model refresh - rewrites Claude Code's mapped models and workspace models from the hepos Gateway's current model list through hep. Use when the user asks to reload, refresh or update the hepos models, or a model the workspace enabled is missing from the model picker.
-allowed-tools: Bash(hep install gateway *) Bash(~/.local/bin/hep install gateway *)
 ---
 
 # Reload the hepos models
 
-Run:
+Check the active workspace, environment and Claude Code setup first. Pause on conflict. Explain
+which model settings will be rewritten and ask before applying:
 
 ```sh
 hep install gateway --harness claude-code --env {{env}} --models-only
@@ -24,7 +24,7 @@ result by its exit code:
 | 2 | This hep predates `--models-only` | Upgrade hep (`hep version --json --check` prints the command), then run this again |
 | 3 | The Gateway is not set up for Claude Code in this environment | Offer the `{{skill:setup}}` skill |
 | 4 | A model setting hep wrote was changed by hand; nothing changed | Show the message and ask the user before running the command again with `--force`, which overwrites their change |
-| 5 | Not signed in, or the sign-in was refused | Run `hep login --env {{env}}`, then this again |
+| 5 | Not signed in, or the sign-in was refused | Ask the user to sign in in their own terminal with `hep login --env {{env}}`. Keep codes out of chat. Recheck the workspace and settings before resuming |
 | other | Failure | Show hep's message |
 
 The session-start hook runs the same command at most every 6 hours, so a manual reload is only needed

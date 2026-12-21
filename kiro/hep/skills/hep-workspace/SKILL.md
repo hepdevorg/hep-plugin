@@ -5,16 +5,17 @@ description: hepos sign-in, workspaces and product access through the hep comman
 
 # hepos sign-in, workspaces and access
 
-Production is hep's default. When the person works in QA (the `hep-qa` plugin is installed, or they
-say so), pass `--env qa` to every `hep` command, and keep one environment for the whole task.
+Use the invoking plugin's environment (`--env prod` for `hep`, `--env qa` for `hep-qa`) throughout.
+Installation alone does not select an environment. If the request conflicts with the invoking
+plugin, resolve that before signing in or making changes.
 
 ## Sign in
 
 1. Run `hep status --json`. `gateway.session.signed_in` and `gateway.session.workspace_name` say
    whether hep is signed in and to which workspace.
-2. When it is not signed in, start `hep login` in the background (it waits for the person), and show
-   the address and code it prints exactly as printed: "Open `<address>`, confirm the code `<code>` and
-   choose your workspace." Wait for `Signed in to …`.
+2. When signed out, ask the person to run `hep login --env <env>` in their own terminal and
+   approve the request in their browser. Keep codes and redirect URLs out of chat and tool output.
+   On cancellation stop. After they finish, check the current workspace again.
 
 One sign-in serves every product and every terminal of the OS account, for up to 30 days, or 7 days
 idle. Use `hep login --replace` only to change accounts, or when a product asks for a fresh sign-in.
@@ -22,17 +23,19 @@ idle. Use `hep login --replace` only to change accounts, or when a product asks 
 ## Choose the workspace
 
 1. Run `hep workspaces list --json`: `workspaces[]` has `name`, `role`, `products` and `current`.
-2. Show the workspaces by name and let the person choose by name. Use the `id` only to tell apart two
-   workspaces with the same name; the person never types an ID.
-3. Tell them the switch applies to every terminal in this environment, then run
-   `hep workspaces use <name-or-id>`.
+2. Show the current workspace first. Keep it unless the person wants to switch. Offer alternatives
+   by name, disambiguating duplicate names with their IDs.
+3. Confirm the destination and that the switch affects every terminal in this environment.
+   Run `hep workspaces use <id>` for the selected entry and verify the new `current` ID.
 
 The switch does not move harnesses that sign in to the Gateway themselves (omp, Pi, OpenCode, Codex
 0.166 and later): sign in there again, choosing the new workspace (`/login <provider>` in omp and Pi,
 `/connect` in OpenCode; the provider is `hep`, in QA `hep-qa-infra`). hepm's sign-in is bound to one
-workspace too: sign in to hepm again in the harness (the hepos MCP skill says how), choosing the new
-workspace. Commands still running on the old workspace stop rather than retry in the new one; run them
-again.
+workspace too. Before combining a CLI action with a harness result, compare the actual grant IDs
+in the same environment (see the hepos MCP skill and the plugin's Doctor). A remembered browser
+choice, matching names or a cached model list prove nothing. If they disagree, pause the write
+and offer to reconnect just the affected service. If unknown, verify the destination separately.
+After a switch or reconnect start a fresh check. Never replay an uncertain write.
 
 ## A product is denied
 
@@ -76,7 +79,7 @@ deletes only the local copy; revoke the key itself in Accounts.
 | Code | Meaning | Next step |
 |---|---|---|
 | 0 | Done, including nothing to change | |
-| 1 | Unexpected or transient failure | Show the message; retry once if it says transient |
+| 1 | Unexpected or transient failure | Explain the failure; retry only a transient read |
 | 2 | Invalid flags or input; nothing changed | Fix the command (`hep <command> --help`) |
 | 3 | Not found | Check the name, the workspace and `--env` |
 | 4 | Conflict: the change would overwrite an edit or a newer revision | Show it; ask before `--force` or re-reading |

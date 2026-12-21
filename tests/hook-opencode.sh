@@ -12,13 +12,13 @@ new_case opencode-missing opencode/hep
 rm "$case_dir/bin/hep"
 run_harness_hook opencode
 check 'OpenCode, hep missing: one plain line offering @hep-setup' \
-  eq "$context" 'hepos is not set up in OpenCode: the hep command is not installed. The @hep-setup skill installs hep and sets up the prod environment; offer it to the user.'
+  contains "$context" 'hep is unavailable in OpenCode (prod). Use @hep-setup'
 
 new_case opencode-other-harnesses opencode/hep
 opencode_status prod "$claude_code_install,$pi_install"
 run_harness_hook opencode
 check 'OpenCode: Claude Code and Pi Gateway installs are not Setup for OpenCode' \
-  contains "$context" 'hepos is not set up in OpenCode for the prod environment. The @hep-setup skill'
+  contains "$context" 'No hep Gateway install is recorded for OpenCode (prod). Use @hep-setup'
 
 new_case opencode-set-up opencode/hep
 opencode_status prod "$opencode_install"
@@ -33,7 +33,7 @@ new_case opencode-qa opencode/hep-qa
 opencode_status qa "$pi_install"
 run_harness_hook opencode
 check 'OpenCode hep-qa: Setup line names qa and @hep-qa-setup' \
-  contains "$context" 'not set up in OpenCode for the qa environment. The @hep-qa-setup skill'
+  contains "$context" 'No hep Gateway install is recorded for OpenCode (qa). Use @hep-qa-setup'
 
 new_case opencode-update opencode/hep
 opencode_status prod "$opencode_install"
@@ -42,6 +42,8 @@ git -C "$case_dir/source" commit -q --allow-empty -m release
 git -C "$case_dir/source" tag hep--v9.0.0
 set_manifest version 0.1.0
 git clone -q --bare "$case_dir/source" "$case_dir/remote.git"
+run_harness_hook opencode
+check 'OpenCode: detached release check' wait_for_update "$case_dir/data"
 run_harness_hook opencode
 check 'OpenCode Update notice: tells how OpenCode updates the plugin' \
   contains "$context" 'A newer hep@hepos release, 9.0.0, is available; this session runs 0.1.0. Suggest that the user run opencode plugin update.'

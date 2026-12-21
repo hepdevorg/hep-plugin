@@ -15,6 +15,19 @@ hepos's own products come through it too, as `brain_*`, `todo_*`, `publish_*`, `
 `registry_*` tools (only the products the workspace has on). The hepos Brain, Publish, Approvals and
 Registry skills of this plugin say when to use them.
 
+## Check the destination
+
+Use the invoking plugin's server. Check that it is the expected HTTP server
+(`https://gw.mcp.hep.dev/`, QA `https://gw.mcp.qa.hep.dev/`) before sign-in. A disabled,
+stdio or differently addressed entry needs review, not a second server or copied credentials.
+
+Where supported, read `hepm://workspace/identity` with `resources/read` on that connection.
+Use only `workspace_id` from the JSON text of the matching resource. Compare with the current
+ID from `hep workspaces list --env <env> --json` before combining a hepm result with a CLI write.
+On a mismatch, stop and let the person choose which connection to change. If the resource is
+absent, inaccessible or unreadable, the binding is unknown. Use a single verified service instead.
+Recheck after sign-in or switching; ignore results from the previous session.
+
 ## Not connected
 
 When the harness shows hepm as needing authentication, the person signs in once, in the harness (with
@@ -26,12 +39,12 @@ the QA names above for `hep-qa`):
 | omp | `/mcp reauth hep:hepm` |
 | Pi | `/mcp login hepm` |
 | OpenCode | `/mcps`, or `opencode mcp auth hepm` |
-| Codex | `codex mcp login hepm`, in a terminal |
+| Codex | `/mcp verbose`, then `/mcp login hepm`; on older versions use `codex mcp login hepm` in a terminal |
 | Kiro | Kiro opens the browser sign-in when the power first connects hepm; `/mcp` shows its state |
-| Antigravity | `/plugin`, expand the hep plugin under Installed, Sign in…; open the address, sign in and paste the code the page shows |
+| Antigravity | `/plugin`, expand the hep plugin under Installed and choose Sign in. Enter the browser code only in the harness prompt, never chat |
 
-Access denied after signing in: the workspace lacks hepm or the person's role is too low (check
-`products` in `hep workspaces list --json`); the hepos workspace skill covers both.
+Access denied is distinct from signed out. Check the actual workspace, product entitlement,
+role and granted scopes. CLI login cannot expand a harness's OAuth grant.
 
 ## A tool call is refused
 
@@ -44,8 +57,12 @@ The error's `data.code` says what to do. In every case the call did not run.
 | `connection_refreshing` | Retry in a few seconds |
 | `tool_renamed` | Call the tool named in `data.tool` |
 
-A tool that is not listed is not available to this person now: it is off, held for review, or its
-server needs setup only an owner or admin can do. Tell the person which server and tool they need;
+If a tool is missing, first check activation, discovery and exposure. A connecting server is
+pending. In omp inspect `/mcp list` and `/mcp test hep:hepm` (QA `hep-qa:hepm`) and check
+namespaced tools. In Pi use in-session `/mcp` and Code Mode's `await api("hepm")` when available.
+In OpenCode inspect `/mcps` and the server's Code Mode group. In Claude Code check deferred tool
+search. A connected server may have hidden or restricted tools. If the tool is actually disabled,
+held for review or needs setup, tell the person which server and tool they need;
 on the server's page in the hepos MCP console (`https://app.mcp.hep.dev`, QA `app.mcp.qa.hep.dev`)
 they can ask an admin to finish setup or connect the shared account, or request a catalog server.
 Re-list tools after a change; most harnesses re-list on their own, Codex needs a new session.

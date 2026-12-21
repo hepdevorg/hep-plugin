@@ -11,8 +11,18 @@ the built-in skills and the notices). Terms are defined in [GLOSSARY.md](GLOSSAR
 
 ## Install
 
-You need a hepos workspace. In every harness, Setup is done by the `hep` command, which the plugin's
-setup skill installs when it is missing.
+You need a hepos workspace. For **hepm only**, install the plugin and use the harness's
+[own sign-in](#hepm). You do not need the CLI, a different model provider or a Registry install.
+For other services, run the Setup skill. It resumes at the first incomplete step, shows what
+would change and asks first. Sign in privately in the harness or your own terminal, never in chat.
+
+**No working model?** [Install hep](https://github.com/hepdevorg/hep-cli#install) if needed,
+then run `hep doctor --harness omp --env prod` in a terminal. Substitute `claude-code`, `pi`,
+`opencode`, `codex`, `kiro` or `antigravity` as appropriate, `qa` for `hep-qa`, and add
+`--omp-profile work` for a named omp profile. This is an offline check. Add `--probe` for
+bounded authenticated reads with existing CLI credentials, not a paid model turn. Older hep:
+use `hep status --json --env prod` for install details; it can contact services. Check live
+connections and the selected model in the harness. A listed model does not prove inference.
 
 ### Claude Code
 
@@ -26,10 +36,9 @@ Pick either door; both end in the same Setup.
 ```
 
 From a shell, the same is `claude plugin marketplace add hepdevorg/hep-plugin` and
-`claude plugin install hep@hepos`. In the next session the plugin offers `/hep:setup`, which installs
-`hep` when it is missing, signs you in, installs the Gateway and the Registry skills you pick, offers
-Brain for the current repository, and asks you to restart Claude Code. After the restart, open `/mcp`
-and authenticate `plugin:hep:hepm` once.
+`claude plugin install hep@hepos`. Open `/mcp` to authenticate `plugin:hep:hepm`. Use `/hep:setup`
+for CLI sign-in, the Gateway, approved Registry picks or Brain. Start a new session after changing
+Claude Code settings.
 
 **CLI first**, before Claude Code ever starts (no claude.ai login needed):
 
@@ -63,11 +72,10 @@ omp plugin install hep@hepos
 (`/marketplace add hepdevorg/hep-plugin` and `/marketplace install hep@hepos` inside omp). omp reads
 the marketplace's omp catalog, `.omp-plugin/marketplace.json`, which installs `omp/hep`: the skills
 named `hep-<skill>`, hepm and a session-start extension. Plugins are per omp profile: run both commands
-once in each profile (`omp --profile <name> plugin …`, or with `OMP_PROFILE` set). Restart omp; at the
-next start the plugin offers `/skill:hep-setup`, which installs `hep` when it is missing, signs you in,
-runs `hep install gateway --harness omp` for the profile omp runs, installs the Registry agents you
-pick, offers Brain, and asks you to restart omp. After the restart, sign in to the Gateway with
-`/login hep` and to hepm with `/mcp reauth hep:hepm`.
+once in each profile (`omp --profile <name> plugin …`, or with `OMP_PROFILE` set). Start omp in that
+profile. Check `/mcp list`, then `/mcp test hep:hepm` for a live check. If sign-in is required use
+`/mcp reauth hep:hepm`. `/skill:hep-setup` targets this profile for the Gateway and Registry agents.
+Restart the same profile after changing the Gateway extension; use `/login hep` and `/switch`.
 
 The plugin never writes omp's configuration: `hep` does. omp upgrades a marketplace plugin when the
 catalog's version changes: run `omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
@@ -86,11 +94,10 @@ pi install git:github.com/hepdevorg/hep-plugin
 ```
 
 The install follows `main`: `pi update --extensions` moves it to the latest commit, which
-is what you run when the plugin tells you a release is out. At the next start the plugin offers
-`/skill:hep-setup`, which installs `hep` when it is missing, signs you in, runs
-`hep install gateway --harness pi`, installs the Registry skills you pick, offers Brain, and asks you to
-restart Pi. After the restart, sign in to the Gateway with `/login hep` and to hepm with
-`/mcp login hepm`. The plugin never writes Pi's configuration: `hep` does. As in omp, hep's Gateway
+is what you run when the plugin tells you a release is out. Use `/mcp` in Pi (the standalone
+`pi mcp` command does not load extensions) and `/mcp login hepm` if needed. Use `/skill:hep-setup`
+for the Gateway, Registry skills or Brain. After an extension change use `/reload` when idle,
+then `/login` for the `hep` provider and `/model` for selection. As in omp, hep's Gateway
 extension lists the models live, so there is no Model refresh.
 
 ### OpenCode
@@ -106,11 +113,9 @@ It installs `opencode/hep`, whose server part (`server.ts`) adds the skills `hep
 `main`, OpenCode updates it on its own: it checks at server start and every 24 hours, installs the new
 commit and reloads the plugin, keeping the previous one if the new one fails to load.
 `opencode plugin update` does it now.
-At the next session the plugin offers `@hep-setup`, which installs `hep` when it is missing, signs you
-in, runs `hep install gateway --harness opencode`, installs the Registry skills and agents you pick,
-offers Brain, and asks you to restart OpenCode. After the restart, sign in to the Gateway with
-`/connect` and to hepm in `/mcps` (or `opencode mcp auth hepm`). The plugin never writes OpenCode's
-configuration: `hep` does, and `opencode plugin add` adds the plugin to it. As in omp, hep's Gateway
+Check `/mcps` for hepm before choosing Registry skills and agents in `@hep-setup`. Use a new server
+session if necessary to load a changed Gateway plugin, `/connect` for provider sign-in and `/models`
+for selection. As in omp, hep's Gateway
 plugin lists the models live, so there is no Model refresh.
 
 ### Codex
@@ -127,12 +132,10 @@ codex plugin add hep@hepos
 prefixes a plugin's skills with its name; mention one as `$hep:setup`), hepm and a SessionStart hook.
 Codex runs a plugin's hooks only once you trust them: at the next start it says hooks need review; open
 `/hooks` and trust `hep`'s SessionStart hook (Codex asks again after a plugin update changes it). The
-plugin then offers `$hep:setup`, which installs `hep` when it is missing, signs you in, asks whether
-hepos should be Codex's default model provider, runs `hep install gateway --harness codex` (with
-`--make-default` if so), installs the Registry skills and agents you pick, offers Brain, and asks you to
-restart Codex, as `codex --profile hep` unless hepos is the default. After the restart, Codex 0.166 and
-later sign in to the Gateway themselves in the browser (0.164 and 0.165 use hep's sign-in), and you sign
-in to hepm with `codex mcp login hepm` in a terminal.
+plugin's `$hep:setup` skill can also be invoked explicitly. Check `/mcp verbose` and sign in with
+`/mcp login hepm`. Gateway setup preserves the default provider unless you choose to change it.
+After changing settings start `codex --profile hep` (or plain `codex` if already the default).
+Codex 0.166+ handles Gateway login in the browser; 0.164 and 0.165 use hep's sign-in. Check `/status`.
 
 The plugin never writes Codex's configuration: `hep` does, and `codex plugin add` enables the plugin in
 it. Codex refreshes Git marketplaces in the background at start and reinstalls their installed plugins
@@ -156,9 +159,8 @@ and run `kiro-cli powers install <clone>/kiro/hep` (or `/powers install <clone>/
 The power brings the skills `/hep-setup` and so on, hepm as `power-hep-hepm` and a SessionStart hook,
 and Kiro activates it when you mention hepos, hep or hepm. Kiro runs a power's hooks only in Kiro CLI
 3.9.0 or later (V3 sessions), and not in a workspace an ACP client opens as untrusted. Where they run,
-the session start offers `/hep-setup`; elsewhere, Kiro IDE included, you start `/hep-setup` yourself. It installs `hep`
-when it is missing, signs you in, confirms the workspace, tells you how to sign in to hepm (Kiro opens
-the browser sign-in when the power first connects it) and offers Brain.
+the session start can offer `/hep-setup`; elsewhere, Kiro IDE included, start `/hep-setup` yourself.
+Kiro opens browser sign-in when the power first connects to hepm. CLI setup and Brain are optional.
 
 Kiro does **not** get hepos models or Registry installs: hep has no Gateway or Registry install for
 Kiro, so Kiro keeps its own models, and the workspace's Registry skills and agents do not reach it.
@@ -177,10 +179,9 @@ agy plugin install https://github.com/hepdevorg/hep-plugin/tree/main/antigravity
 
 It lands in `~/.gemini/config/plugins/hep`, where the Antigravity App, CLI and IDE all read it: the
 skills `/hep-setup` and so on, hepm (`mcp_config.json`, shown as `hep_hepm`) and a SessionStart hook
-(`hooks.json`), which runs in the App, the CLI and the IDE. At the next conversation the plugin offers
-`/hep-setup`, which installs `hep` when it is missing, signs you in, confirms the workspace, tells you
-how to sign in to hepm (`/plugin` in the CLI, expand `hep` under Installed and choose **Sign in**; in
-the App, the plugin's page under **Plugins > Installed**) and offers Brain.
+(`hooks.json`), which runs in the App, the CLI and the IDE. Use `/plugin` in the CLI, expand `hep`
+under Installed and choose **Sign in**. In the App use the plugin's page under **Plugins > Installed**.
+`/hep-setup` can also help with optional CLI access and Brain.
 
 Antigravity does **not** get hepos models or Registry installs either: hep has no Gateway or Registry
 install for Antigravity, so it keeps its own models. The plugin follows `main`: run the same
@@ -241,12 +242,9 @@ on, MCP server `hep-qa_hepm`). Kiro requires a version and Antigravity warns wit
 can be installed next to `hep`.
 
 **In Claude Code, enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
-decides whether it points at prod or QA, while both plugins would keep refreshing models and offering
-skills for their own environment. When `hep status` shows Claude Code set up for both, the session-start
-hook says so, and `/hep:doctor` (or `/hep-qa:doctor`) explains how to keep one: `claude plugin disable`
-the other plugin, `hep uninstall gateway --harness claude-code --env <other>` for its environment, then
-`hep install gateway --harness claude-code --env <env> --yes` for the one you keep, and restart Claude
-Code. omp, OpenCode and Codex keep the prod and QA Gateways apart (`hep` and `hep-qa-infra` are separate
+decides whether it points at prod or QA. When `hep status` shows Claude Code set up for both, the session-start
+hook says so, and `/hep:doctor` (or `/hep-qa:doctor`) helps identify which configuration is active before you
+choose what to keep. omp, OpenCode and Codex keep the prod and QA Gateways apart (`hep` and `hep-qa-infra` are separate
 providers), so there `hep` and `hep-qa` can be installed side by side; in Codex only one of the two can
 be the default provider (`--make-default`).
 
@@ -260,10 +258,10 @@ The plugin's own skills, as Claude Code, omp or Pi, OpenCode, Codex, and Kiro or
 
 | Claude Code | omp, Pi | OpenCode | Codex | Kiro, Antigravity | What it does |
 |---|---|---|---|---|---|
-| `/hep:setup` | `/skill:hep-setup` | `@hep-setup` | `$hep:setup` | `/hep-setup` | Installs `hep` with `install.sh` when it is missing, signs in (`hep login`, a device code you confirm in the browser), confirms the workspace and that it has the Gateway (`hep workspaces list`, `hep workspaces use`), runs `hep install gateway` and `hep install registry` for the harness, offers Brain for this repository, then asks for a restart. In Kiro and Antigravity it checks the workspace has hepm instead, skips the Gateway and the Registry (hep has no install for them) and explains the hepm sign-in; nothing needs a restart |
-| `/hep:doctor` | `/skill:hep-doctor` | `@hep-doctor` | `$hep:doctor` | `/hep-doctor` | Reads `hep status --json`, `hep workspaces list --json` and `hep version --json --check` and checks hep and its sign-in, the workspace's products, the Gateway install and its sign-in, the Gateway's model list, hepm, the Registry installs and the versions (in Claude Code also the apiKeyHelper path, the Mapped models and the Plugin environment; in omp, Pi, OpenCode and Codex that hep did not also add its own stdio hepm; in Kiro and Antigravity no Gateway or Registry rows, and in Antigravity that `agy plugin list --json` has the plugin enabled); prints the command that fixes each failure |
+| `/hep:setup` | `/skill:hep-setup` | `@hep-setup` | `$hep:setup` | `/hep-setup` | Resume requested connections, offer hepm before Registry picks and preview changes. Kiro and Antigravity retain their own models |
+| `/hep:doctor` | `/skill:hep-doctor` | `@hep-doctor` | `$hep:doctor` | `/hep-doctor` | Compare local diagnostics with this session's provider, workspace and tool discovery. Give one next step without changing anything |
 | `/hep:reload-models` | | | | | Runs a Model refresh now (`hep install gateway --models-only`) |
-| `/hep:brain-init` | `/skill:hep-brain-init` | `@hep-brain-init` | `$hep:brain-init` | `/hep-brain-init` | Asks whether to use Brain in this git repository and which scopes, then runs `hep brain init` and `hep brain sync`, or remembers that you declined |
+| `/hep:brain-init` | `/skill:hep-brain-init` | `@hep-brain-init` | `$hep:brain-init` | `/hep-brain-init` | Choose shared and personal scopes, review changes before sync, or explicitly remember a decline |
 
 Built-in skills come from [hepdevorg/skills](https://github.com/hepdevorg/skills) at the commit pinned in
 [`src/skills.lock`](src/skills.lock), which lists them: `hepos-brain`, `hepos-workspace` (sign-in,
@@ -290,8 +288,8 @@ with `/mcp reauth hep:hepm`; Pi reads no plugin `.mcp.json`, so the Pi extension
 (`pi.registerMcpServer`) as `hepm` (`hepm-qa` for `hep-qa`), signed in with `/mcp login hepm`; the
 OpenCode plugin adds it (`ctx.mcp.transform`) as the remote server `hepm` (`hepm-qa`), signed in in
 `/mcps` or with `opencode mcp auth hepm`; Codex, which does not prefix a plugin's MCP servers, shows the
-plugin's `.mcp.json` server as `hepm` (`hepm-qa`), signed in with `codex mcp login hepm` in a terminal
-(`codex mcp list` shows whether it is); Kiro names a power's server `power-<power>-<server>`, so the
+plugin's `.mcp.json` server as `hepm` (`hepm-qa`), signed in with `/mcp login hepm` (older versions:
+`codex mcp login hepm` in a terminal); Kiro names a power's server `power-<power>-<server>`, so the
 power's `mcp.json` server `hepm` is `power-hep-hepm` (`power-hep-qa-hepm`), and Kiro opens the browser
 sign-in itself when the power first connects it (`/mcp` in Kiro CLI shows it); Antigravity names a
 plugin's server `<plugin>_<server>`, so its `mcp_config.json` server `hepm` is `hep_hepm`
@@ -300,12 +298,16 @@ on the plugin's page in the App. Antigravity's OAuth client is a client ID metad
 (`https://antigravity.google/oauth/client-metadata.json`, redirect
 `https://antigravity.google/oauth-callback`): the CLI prints the sign-in address and asks for the
 authorization code the callback page shows.
-Brain's tools come through it. The plugin never runs
-`hep install hepm`, whose stdio server would show next to it in omp, in Pi and Codex, where it has the
-same name, take its place, and in OpenCode, where it has the same name too, be replaced by it while the
-plugin is installed; the doctor skill flags one in all four (hep never adds it to Claude Code). In OpenCode the
-plugin's `hepm` replaces any same-name entry of OpenCode's configuration whole, so that entry's
-`disabled`, `timeout`, `headers` and `oauth` are dropped.
+The plugin never runs `hep install hepm`. An existing stdio server can shadow the plugin's server
+or appear alongside it. OpenCode preserves existing entries, including disabled servers, timeouts,
+headers and OAuth settings. Review conflicts before signing in.
+
+The CLI, Gateway and hepm can each use a different workspace. A browser default is not proof.
+Doctor uses authenticated workspace IDs where available, including `hepm://workspace/identity`
+on the connected MCP server. If they differ, pause and reconnect only the affected service.
+`hep workspaces use` changes every CLI terminal in that environment, not independent grants.
+If a workspace cannot be verified, use a single verified connection rather than moving picks
+between services.
 
 ### Automatic task recall
 
@@ -351,39 +353,23 @@ git config --local --unset-all hep.brainRecall
 
 ### Session start
 
-At each session start `scripts/session-start` spends at most about 2 s (it never blocks the session and
-always exits successfully) and tells the agent:
+At a fresh start the plugin checks the current setup with a short time limit. A missing CLI or
+Gateway is optional. Pending or unknown status is not a sign-out. The plugin never reuses a saved
+status report to recommend a repair. An offer sent to a harness is not a decision: only an explicit
+request to remember a decline suppresses future Brain offers across profiles for that repository.
 
-| When | What |
-|---|---|
-| Setup is missing for this harness (in omp: for the profile omp runs; in Kiro and Antigravity, which hep installs nothing into: `hep status` reports hep signed out), or `hep` is not installed | to offer the setup skill |
-| Claude Code only: `hep status` shows Claude Code set up for both prod and QA (`hep@hepos` and `hep-qa@hepos`) | that the last `hep install` wins, and that `/hep:doctor` explains how to disable one |
-| Claude Code in login mode only: `hep status` reports hep signed out, which fails every Gateway request (`apiKeyHelper` is `hep gateway token`) | to offer `hep login` |
-| Claude Code only: a Model refresh is due (every 6 h) | nothing: it runs `hep install gateway --models-only` in the background |
-| This git repository has no `.brain.yaml` and was never offered Brain | to offer the brain-init skill, once |
-| A newer `hep@hepos` release or `hep` release exists (checked once a day) | to suggest the harness's plugin update command or hep's upgrade command |
+Update checks run in the background; a later start can report a newer release. In Claude Code a
+configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
+changes and incomplete checks prevent that refresh. A timeout does not count as success.
 
-In Claude Code it runs as a SessionStart hook and keeps its state (stamps, cached status, the
-repositories offered Brain or declined) in the plugin's data directory,
-`~/.claude/plugins/data/hep-hepos/`. omp ignores Claude Code hooks, so the omp plugin declares an
-extension (`omp/hep/hep.ts`, in `package.json` under `omp.extensions`) that runs the same script on
-omp's `session_start` (not in subagents), with a 5 s bound, and hands its lines to the agent as a hidden
-message and to you as a notice; it runs again on `session_switch` (`/new`, `/resume`), as Claude Code's
-hook does after `/clear`. Its state is in `$XDG_STATE_HOME/hep-plugin/omp-hep/` (`~/.local/state/…` when
-`XDG_STATE_HOME` is unset), shared by all omp profiles except the Update notice, which each profile gets.
-The Pi extension (`pi/hep/hep.ts`, in `package.json` under `pi.extensions`) does the same on Pi's
-`session_start`, which Pi fires again for `/new`, `/resume` and `/fork` (not for `/reload`), with its state in
-`$XDG_STATE_HOME/hep-plugin/pi-hep/`. The OpenCode plugin (`opencode/hep/server.ts`) runs it at a
-session's first model call (not in subagent sessions), with a 5 s bound, and adds its lines to the
-system instructions of every model call of that session (its `context` hook), prefixed "At this
-session's start (hep plugin): ", with its state in `$XDG_STATE_HOME/hep-plugin/opencode-hep/`;
-OpenCode's plugin server has no notice for the user. A plugin reload (after `opencode plugin update`,
-say) forgets the sessions, so each live session runs the script again at its next model call. In Codex
-it runs as the plugin's SessionStart hook (`codex/hep/hooks/hooks.json`, `session-start codex`, with a
-5 s bound) once you trusted it in `/hooks`, at every session start (startup, resume, `/clear`,
-compaction and fork; not in subagents), and hands the agent the same JSON object as in Claude Code. Its
-state is in the data directory Codex gives plugin hooks (`PLUGIN_DATA`),
-`$CODEX_HOME/plugins/data/hep-hepos/` (`~/.codex/…` when `CODEX_HOME` is unset).
+- **omp and Pi:** interactive startup and `/new` show notices to you, not as hidden messages for
+  a later turn. Resuming, forking or reloading does not repeat offers. State lives under
+  `$XDG_STATE_HOME/hep-plugin/<harness>-<plugin>/` (default `~/.local/state/…`).
+- **OpenCode:** the first request of a new top-level session can receive a setup note. Later
+  requests do not replay it. State uses the same layout as Pi.
+- **Claude Code and Codex:** SessionStart hooks use the plugin data directory, normally
+  `~/.claude/plugins/data/hep-hepos/` or `$CODEX_HOME/plugins/data/hep-hepos/` (`~/.codex/…`).
+  Trust the Codex hook in `/hooks` first. Resume and compaction are not new setups.
 
 In Kiro it runs as the power's Agent Plugins SessionStart hook (`kiro/hep/hooks.json`, `sh
 session-start kiro`), in Kiro CLI 3.9.0 and later, once per new session before the first model request
@@ -456,8 +442,7 @@ Own skills are templates. `{{name}}` is replaced by a value of the plugin being 
 Accounts' console origin), `provider` (the Gateway's
 model provider, `hep` or `hep-qa-infra`), `data` (the session start's
 data directory), `harness_config` and `plugin_update`, except in Kiro and Antigravity `registry_kinds`,
-outside Claude Code, Kiro and Antigravity `registry_entry`, `entry` and `Entry`, in omp, Pi and OpenCode
-`gateway_target`, `gateway_module`, `gateway_login` and `registry_flag` (omp and Pi), and in Kiro and
+in Pi and OpenCode `gateway_target` and `gateway_module`, in omp and Pi `registry_flag`, and in Kiro and
 Antigravity `install_command` (how the user installs the plugin from `main`). `{{skill:<name>}}` becomes
 how the user starts that skill in the harness (`/hep:setup`, `/skill:hep-setup`, `@hep-setup`,
 `$hep:setup`, `/hep-setup`), and fails when the harness does not get it. A line `{{#if <a>,<b>}}` keeps the lines up to `{{else}}` or `{{/if}}` when the plugin's harness,

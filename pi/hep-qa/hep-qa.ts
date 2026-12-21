@@ -11,7 +11,9 @@ interface ExecResult {
 }
 
 interface SessionContext {
+  mode: string;
   hasUI: boolean;
+  sessionManager: { getBranch(): readonly { type: string }[] };
   cwd: string;
   agent?: { kind: string };
   ui: { notify(message: string, level: "info" | "warning" | "error"): void };
@@ -26,16 +28,13 @@ interface Message {
 }
 
 interface HostAPI {
-  on(event: "session_start" | "session_switch", handler: (event: unknown, ctx: SessionContext) => Promise<void>): void;
+  on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: SessionContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
   on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
-  sendMessage(
-    message: { customType: string; content: string; display: boolean },
-    options: { deliverAs: "nextTurn" },
-  ): void;
   on(event: "input", handler: (event: { source: string }) => void): void;
+  getMcpServers?(): readonly { name: string }[];
   registerMcpServer?(name: string, config: { url: string }): void;
 }
 
@@ -44,8 +43,11 @@ const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state
 const dataDir = join(stateHome, "hep-plugin", "pi-hep-qa");
 
 export default function hepSessionStart(host: HostAPI): void {
-  // Pi versions with native MCP sign in to the registered server themselves (/mcp login).
-  host.registerMcpServer?.("hepm-qa", { url: "https://gw.mcp.qa.hep.dev/" });
+  // Pi reports an extension error if we register with MCP disabled. Registrations
+  // from other extensions also collide when only "-" and "_" differ.
+  const disabled = process.argv.includes("--no-mcp");
+  const conflict = !disabled && host.getMcpServers?.().some(({ name }) => name.replaceAll("_", "-") === "hepm-qa");
+  if (!disabled && !conflict) host.registerMcpServer?.("hepm-qa", { url: "https://gw.mcp.qa.hep.dev/" });
   // Only input distinguishes Pi's sendUserMessage from a real user prompt.
   let userInput = false;
   host.on("input", ({ source }) => { userInput = source !== "extension"; });
@@ -96,15 +98,24 @@ export default function hepSessionStart(host: HostAPI): void {
     };
     return { messages: messages.toSpliced(index + 1, 0, reference) };
   });
-  const start = async (event: unknown, ctx: SessionContext): Promise<void> => {
+
+  // Notices are for the person at this start, not instructions for a later model turn.
+  let session = 0;
+  const start = async ({ reason }: { reason?: string }, ctx: SessionContext): Promise<void> => {
     reset();
-    // /reload fires session_start again in the same conversation, which already has the context.
-    if ((event as { reason?: string }).reason === "reload") return;
-    const result = await host.exec("sh", [script, "pi", dataDir], { timeout: 5000, cwd: ctx.cwd });
+    const active = ++session;
+    if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
+    if (reason && reason !== "startup" && reason !== "new") return;
+    // --continue can report startup rather than a switch to an existing conversation.
+    if (reason !== "new" && ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) return;
+    if (conflict) {
+      ctx.ui.notify("hepos: Another extension registered hepm-qa or its namespace. Review /mcp before signing in.", "warning");
+      return;
+    }
+    const result = await host.exec("sh", [script, "pi", dataDir], { timeout: 3000, cwd: ctx.cwd }).catch(() => undefined);
+    if (session !== active || result?.code !== 0) return;
     const notes = result.stdout.trim();
-    if (result.code !== 0 || notes === "") return;
-    host.sendMessage({ customType: "hep-qa-session-start", content: notes, display: false }, { deliverAs: "nextTurn" });
-    if (ctx.hasUI) ctx.ui.notify(`hepos: ${notes}`, "info");
+    if (notes) ctx.ui.notify(`hepos: ${notes}`, "info");
   };
   host.on("session_start", start);
 }

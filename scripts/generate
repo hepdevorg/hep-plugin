@@ -207,10 +207,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
       : $codex ? "\${CODEX_HOME:-\$HOME/.codex}/plugins/data/$plugin-hepos"
       : "\${XDG_STATE_HOME:-\$HOME/.local/state}/hep-plugin/$harness-$plugin",
   );
-  # hepm is named like the stdio server `hep install hepm` adds to Pi, OpenCode and Codex, so a
-  # leftover one never shows next to it there: in Pi and Codex it shadows the plugin's, in OpenCode
-  # the plugin's replaces it. Kiro names a power's server power-<power>-<server>, Antigravity a
-  # plugin's <plugin>_<server>.
+  # Pi, OpenCode and Codex preserve an existing same-name server. Kiro and Antigravity
+  # namespace servers by the power or plugin name.
   my $hepm_name = $env eq 'prod' ? 'hepm' : 'hepm-qa';
   $vars{hepm} = {
     'claude-code' => "plugin:$plugin:hepm", omp => "$plugin:hepm", pi => $hepm_name, opencode => $hepm_name, codex => $hepm_name,
@@ -221,7 +219,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     omp => "run `/mcp reauth $vars{hepm}` in omp",
     pi => "run `/mcp login $vars{hepm}` in Pi",
     opencode => "run `/mcps` in OpenCode, select `$vars{hepm}` and sign in (or `opencode mcp auth $vars{hepm}` in a terminal)",
-    codex => "run `codex mcp login $vars{hepm}` in a terminal (`/mcp` in Codex shows whether it is signed in)",
+    codex => "check `/mcp verbose` and run `/mcp login $vars{hepm}` in Codex (older versions: `codex mcp login $vars{hepm}` in a terminal)",
     kiro => "Kiro opens the browser sign-in itself when the power first connects `$vars{hepm}`; `/mcp` in Kiro CLI (the MCP Servers view of the Kiro panel in Kiro IDE) shows whether it is connected",
     antigravity => "run `/plugin` in Antigravity CLI, expand `$plugin` under Installed and choose Sign in (`/mcp` shows hepm under Plugins, `[Authed]` once it is); in the Antigravity App, open `$plugin` under Plugins > Installed, which says Sign in required, and sign in",
   }->{$harness};
@@ -229,26 +227,14 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $vars{install_command} = $kiro
       ? "Import power from a repository URL with `$repository_tree/kiro/$plugin`"
       : "`agy plugin install $repository_tree/antigravity/$plugin`";
-  } elsif ($codex) {
-    $vars{registry_entry} = 'a `"kind": "skill"` or `"agent"` entry';
-    $vars{Entry} = 'The Codex entry';
-    $vars{entry} = 'the Codex entry';
-  } elsif (!$claude) {
-    $vars{gateway_target} = {
-      omp => 'the omp profile this session runs (`OMP_PROFILE`, or the default profile when it is unset)',
-      pi => q{Pi's agent directory (`$PI_CODING_AGENT_DIR`, or `~/.pi/agent`)},
-      opencode => q{OpenCode's configuration directory (`${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/opencode}`)},
-    }->{$harness};
-    $vars{gateway_module} = $harness eq 'opencode' ? 'plugin' : 'extension';
-    $vars{gateway_login} = $harness eq 'opencode' ? '`/connect`' : '`/login <provider>`';
+  } elsif (!$claude && !$codex) {
+    if ($harness ne 'omp') {
+      $vars{gateway_target} = $harness eq 'pi'
+        ? q{Pi's agent directory (`$PI_CODING_AGENT_DIR`, or `~/.pi/agent`)}
+        : q{OpenCode's configuration directory (`${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-~/.config}/opencode}`)};
+      $vars{gateway_module} = $harness eq 'opencode' ? 'plugin' : 'extension';
+    }
     $vars{registry_flag} = { omp => '--agent', pi => '--skill' }->{$harness} if $harness ne 'opencode';
-    $vars{registry_entry} = {
-      omp => 'a `"kind": "agent"` entry',
-      pi => 'a `"kind": "skill"` entry',
-      opencode => 'a `"kind": "skill"` or `"agent"` entry',
-    }->{$harness};
-    $vars{Entry} = "The $h->{name} entry";
-    $vars{entry} = "the $h->{name} entry";
   }
   $vars{plugin_update} = {
     'claude-code' => "`/plugin update $plugin\@hepos` (or `claude plugin update $plugin\@hepos`), then restart Claude Code",

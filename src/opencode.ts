@@ -33,9 +33,14 @@ interface ModelCall {
   messages: { readonly id?: string; readonly role: string; readonly content: readonly { type: string; text?: string }[] }[];
 }
 
+interface McpEditor {
+  get(name: string): { type: string; url?: string; disabled?: boolean } | undefined;
+  set(name: string, config: { type: "remote"; url: string }): void;
+}
+
 interface Context {
   skill: { transform(edit: (editor: { add(skill: Skill): void }) => void): Promise<unknown> };
-  mcp: { transform(edit: (editor: { set(name: string, config: { type: "remote"; url: string }): void }) => void): Promise<unknown> };
+  mcp: { transform(edit: (editor: McpEditor) => void): Promise<unknown> };
   session: {
     get(input: { sessionID: string }): Promise<Session>;
     hook(name: "prompt", callback: (event: Prompt) => void): Promise<unknown>;
@@ -66,7 +71,7 @@ function skills(): Skill[] {
 
 function sessionStart(cwd: string): Promise<string> {
   const { promise, resolve } = Promise.withResolvers<string>();
-  execFile("sh", [script, "{{harness}}", dataDir], { cwd, timeout: 5000 }, (error, stdout) =>
+  execFile("sh", [script, "{{harness}}", dataDir], { cwd, timeout: 3000 }, (error, stdout) =>
     resolve(error ? "" : stdout.trim()),
   );
   return promise;
@@ -77,8 +82,13 @@ export default {
   async setup(ctx: Context) {
     const found = skills();
     await ctx.skill.transform((editor) => found.forEach((skill) => editor.add(skill)));
-    // OpenCode signs in to a remote server itself (/mcps, `opencode mcp auth {{hepm}}`).
-    await ctx.mcp.transform((editor) => editor.set("{{hepm}}", { type: "remote", url: "{{hepm_url}}" }));
+    // Keep local overrides (including disabled servers, headers and OAuth settings) intact.
+    let conflict = false;
+    await ctx.mcp.transform((editor) => {
+      const server = editor.get("{{hepm}}");
+      conflict = !!server && (server.disabled === true || server.type !== "remote" || server.url !== "{{hepm_url}}");
+      if (!server) editor.set("{{hepm}}", { type: "remote", url: "{{hepm_url}}" });
+    });
 
     // Look up the current directory for each task: sessions can move. Never reject a host hook
     // (that would fail the request), and skip subagent sessions for both notices and recall.
@@ -97,16 +107,18 @@ export default {
       remember(tasks, messageID, { sessionID, result: inSession(sessionID, (cwd) => recall(cwd, text)) });
     });
 
-    // OpenCode rebuilds both system instructions and messages for every model call.
-    const notes = new Map<string, Promise<string>>();
+    // Context is rebuilt on each request, including after a plugin reload in a live session.
+    const started = new Map<string, boolean>();
     await ctx.session.hook("context", async (call) => {
-      let pending = notes.get(call.sessionID);
-      if (!pending) {
-        pending = inSession(call.sessionID, sessionStart);
-        remember(notes, call.sessionID, pending);
+      if (!started.has(call.sessionID)) {
+        remember(started, call.sessionID, true);
+        if (!call.messages.some((message) => message.role === "assistant")) {
+          const text = await inSession(call.sessionID, (cwd) => conflict
+            ? Promise.resolve("Existing {{hepm}} is disabled or points elsewhere. Review /mcps before using it. No settings changed.")
+            : sessionStart(cwd));
+          if (text) call.system.push({ type: "text", text: `At this session's start ({{plugin}} plugin): ${text}` });
+        }
       }
-      const text = await pending;
-      if (text !== "") call.system.push({ type: "text", text: `At this session's start (hep plugin): ${text}` });
 
       // Only the latest user message can receive references. Replace its read-only parts on
       // this request alone, keeping the user's words last and untrusted data out of the system.

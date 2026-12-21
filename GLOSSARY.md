@@ -7,8 +7,7 @@ hepos. The `hep` command's terms (Environment, Login mode, Key mode, Install tar
 ## Language
 
 **Harness**:
-A coding agent the plugin serves, named by its hep harness ID: `claude-code`, `omp`, `pi`, `opencode` or `codex`, or by
-the plugin's own ID for the harnesses hep does not know: `kiro` (Kiro) and `antigravity` (Antigravity).
+A coding agent the **Plugin** serves: Claude Code, omp, Pi, OpenCode, Codex, Kiro or Antigravity.
 _Avoid_: client, IDE, host
 
 **Marketplace** (`hepos`):
@@ -35,7 +34,7 @@ The hepos environment a plugin is built for: `prod` for `hep`, `qa` for `hep-qa`
 _Avoid_: mode, flavour
 
 **Setup**:
-Configuring a harness for hepos (gateway, Registry skills or agents, Brain prompt; in Claude Code also plugin registration), always done by `hep install`. In Kiro and Antigravity, which hep installs nothing into, Setup is `hep` installed and signed in.
+Connecting the requested hepos services to a **Harness**. A hepm connection alone can be a complete setup.
 _Avoid_: onboarding, bootstrap, configure
 
 **Gateway session**:
@@ -67,5 +66,5 @@ A skill the workspace governs in the hepos Registry, installed per user by Setup
 _Avoid_: workspace skill, marketplace skill
 
 **Update notice**:
-A line the session start gives the agent when a newer plugin release or `hep` release exists.
+A session-start message about a newer **Plugin** or `hep` release.
 _Avoid_: update alert, upgrade prompt

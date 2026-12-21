@@ -12,20 +12,39 @@ rm "$case_dir/bin/hep"
 run_codex_hook
 check 'Codex, hep missing: the hook exits 0' eq "$status" 0
 check 'Codex, hep missing: a SessionStart JSON object offering $hep:setup' \
-  eq "$context" 'hepos is not set up in Codex: the hep command is not installed. The $hep:setup skill installs hep and sets up the prod environment; offer it to the user.'
+  contains "$context" 'hep is unavailable in Codex (prod). Use $hep:setup'
+
+for source in resume compact fork clear; do
+  printf '{"source":"%s","session_id":"sample-session"}\n' "$source" |
+    env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" \
+      PLUGIN_DATA="$case_dir/data" sh "$case_dir/plugin/scripts/session-start" codex > "$case_dir/out"
+  check "Codex: no repeated CLI offer on $source" eq "$?:$(cat "$case_dir/out")" '0:'
+done
+
+for attempt in first repeated; do
+  printf '{"source":"startup","session_id":"sample-session"}\n' |
+    env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" \
+      PLUGIN_DATA="$case_dir/data" sh "$case_dir/plugin/scripts/session-start" codex > "$case_dir/out"
+  read_context
+  if [ "$attempt" = first ]; then
+    check 'Codex: the actual startup still gets CLI recovery' contains "$context" '$hep:setup'
+  else
+    check 'Codex: no CLI reminder when startup itself repeats' eq "$context" ''
+  fi
+done
 
 new_case codex-other-harnesses codex/hep
 codex_status prod "$claude_code_install,$pi_install"
 run_codex_hook
 check 'Codex: Claude Code and Pi Gateway installs are not Setup for Codex' \
-  contains "$context" 'hepos is not set up in Codex for the prod environment. The $hep:setup skill'
+  contains "$context" 'No hep Gateway install is recorded for Codex (prod). Use $hep:setup'
 
 new_case codex-set-up codex/hep
 codex_status prod "$codex_install"
 codex_status qa "$codex_install"
 run_codex_hook
 check 'Codex set up: says nothing' eq "$context" ''
-check 'Codex: keeps hep'"'"'s status in PLUGIN_DATA' [ -s "$case_dir/data/status-prod.json" ]
+check 'Codex: no private status retained in PLUGIN_DATA' [ ! -e "$case_dir/data/status-prod.json" ]
 sleep 0.3
 check 'Codex: never a Model refresh (Claude Code only)' eq "$(calls 'models-only')" 0
 check 'Codex: never reads the other environment'"'"'s status' eq "$(calls '^status --json --env qa$')" 0
@@ -41,15 +60,15 @@ new_case codex-qa codex/hep-qa
 codex_status qa "$pi_install"
 run_codex_hook
 check 'Codex hep-qa: Setup line names qa and $hep-qa:setup' \
-  contains "$context" 'not set up in Codex for the qa environment. The $hep-qa:setup skill'
+  contains "$context" 'No hep Gateway install is recorded for Codex (qa). Use $hep-qa:setup'
 
 new_case codex-brain codex/hep
 codex_status prod "$codex_install"
 git init -q "$case_dir/project"
 project=$(cd "$case_dir/project" && pwd -P)
 run_codex_hook
-check 'Codex Brain offer: names the session'"'"'s repository and $hep:brain-init' \
-  contains "$context" "The git repository $project has no .brain.yaml, so hepos Brain does not manage its shared instructions. The \$hep:brain-init skill"
+check 'Codex Brain offer: uses $hep:brain-init' contains "$context" 'Offer $hep:brain-init'
+check 'Codex Brain offer: omits the private repository path' lacks "$context" "$project"
 run_codex_hook
 check 'Codex Brain offer: once' eq "$context" ''
 
@@ -60,6 +79,8 @@ git -C "$case_dir/source" commit -q --allow-empty -m release
 git -C "$case_dir/source" tag hep--v9.0.0
 set_manifest version 0.1.0
 git clone -q --bare "$case_dir/source" "$case_dir/remote.git"
+run_codex_hook
+check 'Codex: detached release check' wait_for_update "$case_dir/data"
 run_codex_hook
 check 'Codex Update notice: reads .codex-plugin/plugin.json and tells how Codex upgrades the plugin' \
   contains "$context" 'A newer hep@hepos release, 9.0.0, is available; this session runs 0.1.0. Suggest that the user run codex plugin marketplace upgrade hepos, then restart Codex.'

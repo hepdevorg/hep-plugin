@@ -16,9 +16,16 @@ import { pathToFileURL } from "node:url";
 const [plugin, directory, subpath, parent, scenario] = process.argv.slice(2);
 const { default: definition } = await import(pathToFileURL(`${plugin}/server.ts`).href);
 const skills = [], servers = {}, hooks = {};
+const existing = {
+  disabled: { type: "remote", url: "https://gw.mcp.hep.dev/", disabled: true },
+  local: { type: "local", command: ["hep", "mcp"] },
+  other: { type: "remote", url: "https://private.invalid/" },
+  matching: { type: "remote", url: "https://gw.mcp.hep.dev/", headers: { Custom: "private" }, timeout: 123 },
+}[scenario];
+if (existing) servers.hepm = structuredClone(existing);
 const ctx = {
   skill: { async transform(edit) { edit({ add: (skill) => skills.push(skill) }); } },
-  mcp: { async transform(edit) { edit({ set: (name, config) => { servers[name] = config; } }); } },
+  mcp: { async transform(edit) { edit({ get: (name) => servers[name], set: (name, config) => { servers[name] = config; } }); } },
   session: {
     async get({ sessionID }) {
       if (parent === "fail") throw new Error(`no session ${sessionID}`);
@@ -28,6 +35,7 @@ const ctx = {
   },
 };
 await definition.setup(ctx);
+if (existing) deepStrictEqual(servers, { hepm: existing });
 const calls = [];
 const sessionID = "ses_1";
 async function dispatch(...messages) {
@@ -66,9 +74,18 @@ if (scenario === "tasks") {
   deepStrictEqual(await dispatch(next, synthetic), [next, synthetic]);
   const cwd = join(directory, subpath);
   deepStrictEqual(lookups, parent === "none" ? [[cwd, "A"], [cwd, "B"], [cwd, "miss"]] : []);
+} else if (scenario === "resumed") {
+  await dispatch({ role: "assistant", content: [] });
+  await dispatch();
+  deepStrictEqual(calls, [[], []]);
 } else {
   await dispatch();
   await dispatch();
+  if (existing) {
+    deepStrictEqual(calls[0].some(line => line.includes("/mcps")), scenario !== "matching");
+    deepStrictEqual(calls[1], []);
+    deepStrictEqual(JSON.stringify(calls).includes("private"), false);
+  }
 }
 console.log(JSON.stringify({ id: definition.id, skills, servers, hooks: Object.keys(hooks), calls }));
 EOF
@@ -78,7 +95,11 @@ EOF
 }
 opencode_install='{"harness":"opencode","name":"OpenCode","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
 
-missing_line="At this session's start (hep plugin): hepos is not set up in OpenCode: the hep command is not installed. The @hep-setup skill installs hep and sets up the prod environment; offer it to the user."
+for scenario in disabled local other matching resumed; do
+  new_case "opencode-$scenario" opencode/hep
+  rm "$case_dir/bin/hep"
+  check "OpenCode: preserves existing state ($scenario)" opencode "$case_dir/project" '' none "$scenario"
+done
 
 new_case opencode-plugin opencode/hep
 rm "$case_dir/bin/hep"
@@ -90,12 +111,12 @@ check 'OpenCode plugin: adds the plugin'"'"'s skills under their folder names' \
       echo "hep-${skill#hepos-}"
     done | LC_ALL=C sort | awk -v q="'" '{ printf "%s(%s%s%s, %s%s%s)", (NR > 1 ? ", " : "["), q, $0, q, q, $0, q } END { print "]" }')"
 check 'OpenCode plugin: a skill has its SKILL.md path, its description and the Markdown after the frontmatter' \
-  eq "$(field '[(s["path"], s["description"][:31], s["content"] == open(s["path"]).read().split("---\n", 2)[2]) for s in skills if s["id"] == "hep-setup"]')" \
-  "[('$case_dir/plugin/skills/hep-setup/SKILL.md', 'Sets OpenCode up for hepos with', True)]"
+  eq "$(field '[(s["path"], bool(s["description"]), s["content"] == open(s["path"]).read().split("---\n", 2)[2]) for s in skills if s["id"] == "hep-setup"]')" \
+  "[('$case_dir/plugin/skills/hep-setup/SKILL.md', True, True)]"
 check 'OpenCode plugin: registers hepm at the prod URL as a remote server' \
   eq "$(field 'servers')" "{'hepm': {'type': 'remote', 'url': 'https://gw.mcp.hep.dev/'}}"
-check 'OpenCode plugin: the script'"'"'s line goes into the system instructions of every model call of the session' \
-  eq "$(field 'calls')" "[[\"$missing_line\"], [\"$missing_line\"]]"
+check 'OpenCode plugin: setup appears on the first request only' \
+  eq "$(field '("@hep-setup" in str(calls[0]), any(calls[1:]))')" '(True, False)'
 
 new_case opencode-plugin-once opencode/hep
 opencode "$case_dir/project" '' none
@@ -121,7 +142,7 @@ status_json prod "$opencode_install" > "$case_dir/fake/status-prod.json"
 git init -q "$case_dir/project"
 opencode "$case_dir" project none
 check 'OpenCode plugin: runs the script in the session'"'"'s directory and subpath (Brain offer for that repository)' \
-  contains "$(field 'calls[0]')" "The git repository $case_dir/project has no .brain.yaml"
+  contains "$(field 'calls[0]')" '@hep-brain-init'
 
 new_case opencode-plugin-tasks opencode/hep
 rm "$case_dir/bin/hep"
@@ -136,8 +157,8 @@ export async function recall(cwd, prompt) {
 EOF
 check 'OpenCode tasks: recall once per submitted task in its cwd, only on the matching user message' \
   opencode "$case_dir" project none tasks
-check 'OpenCode tasks: only the session notice goes into the system instructions' \
-  eq "$(field 'calls')" "$(field "[[\"$missing_line\"]] * 6")"
+check 'OpenCode tasks: no stale session notice or recall in later system instructions' \
+  eq "$(field '("@hep-setup" in str(calls[0]), any(calls[1:]))')" '(True, False)'
 check 'OpenCode tasks: subagents never run recall' opencode "$case_dir" project ses_parent tasks
 check 'OpenCode tasks: session lookup failure skips recall without rejecting the turn' opencode "$case_dir" project fail tasks
 
@@ -148,7 +169,7 @@ check 'OpenCode plugin (hep-qa): its id is hepos.plugin.hep-qa' eq "$(field 'id'
 check 'OpenCode plugin (hep-qa): registers hepm-qa at the QA URL' \
   eq "$(field 'servers')" "{'hepm-qa': {'type': 'remote', 'url': 'https://gw.mcp.qa.hep.dev/'}}"
 check 'OpenCode plugin (hep-qa): set up, nothing to say' eq "$(field 'calls')" '[[], []]'
-check 'OpenCode plugin (hep-qa): keeps its data in $XDG_STATE_HOME/hep-plugin/opencode-hep-qa' \
-  [ -s "$case_dir/state/hep-plugin/opencode-hep-qa/status-qa.json" ]
+check 'OpenCode plugin (hep-qa): no persisted status document' \
+  [ ! -e "$case_dir/state/hep-plugin/opencode-hep-qa/status-qa.json" ]
 
 exit "$failed"

@@ -11,7 +11,9 @@ interface ExecResult {
 }
 
 interface SessionContext {
+  mode: string;
   hasUI: boolean;
+  sessionManager: { getBranch(): readonly { type: string }[] };
   cwd: string;
   agent?: { kind: string };
   ui: { notify(message: string, level: "info" | "warning" | "error"): void };
@@ -29,15 +31,11 @@ interface Message {
 }
 
 interface HostAPI {
-  on(event: "session_start" | "session_switch", handler: (event: unknown, ctx: SessionContext) => Promise<void>): void;
+  on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: SessionContext) => Promise<void>): void;
   on(event: "before_agent_start", handler: (event: { reason?: string; messageType?: string }, ctx: SessionContext) => void): void;
   on(event: "agent_end", handler: () => void): void;
   on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
-  sendMessage(
-    message: { customType: string; content: string; display: boolean },
-    options: { deliverAs: "nextTurn" },
-  ): void;
 }
 
 const script = fileURLToPath(new URL("./scripts/session-start", import.meta.url));
@@ -92,17 +90,21 @@ export default function hepSessionStart(host: HostAPI): void {
     const reference = { role: "user", content, attribution: "agent", timestamp: user.timestamp };
     return { messages: messages.toSpliced(index + 1, 0, reference) };
   });
-  const start = async (_event: unknown, ctx: SessionContext): Promise<void> => {
+
+  // Notices are for the person at this start, not instructions for a later model turn.
+  let session = 0;
+  const start = async ({ reason }: { reason?: string }, ctx: SessionContext): Promise<void> => {
     reset();
-    if (ctx.agent?.kind === "sub") return;
-    const result = await host.exec("sh", [script, "omp", dataDir], { timeout: 5000, cwd: ctx.cwd });
+    const active = ++session;
+    if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub") return;
+    if (reason && reason !== "startup" && reason !== "new") return;
+    // --continue can report startup rather than a switch to an existing conversation.
+    if (reason !== "new" && ctx.sessionManager.getBranch().some((entry) => entry.type === "message")) return;
+    const result = await host.exec("sh", [script, "omp", dataDir], { timeout: 3000, cwd: ctx.cwd }).catch(() => undefined);
+    if (session !== active || result?.code !== 0) return;
     const notes = result.stdout.trim();
-    if (result.code !== 0 || notes === "") return;
-    host.sendMessage({ customType: "hep-session-start", content: notes, display: false }, { deliverAs: "nextTurn" });
-    if (ctx.hasUI) ctx.ui.notify(`hepos: ${notes}`, "info");
+    if (notes) ctx.ui.notify(`hepos: ${notes}`, "info");
   };
   host.on("session_start", start);
-  // omp fires session_start once per process; /new and /resume fire session_switch, where Claude
-  // Code would run its SessionStart hook again.
   host.on("session_switch", start);
 }

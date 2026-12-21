@@ -34,6 +34,41 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
     */hep-qa) env=qa mcp=https://gw.mcp.qa.hep.dev/ ;;
   esac
   check "$plugin_dir: env is $env" eq "$(cat "$dir/env")" "$env"
+  harness=${plugin_dir%/*}
+  plugin=${plugin_dir#*/}
+  prefix=$plugin-
+  profile=''
+  case $harness in
+    plugins) harness=claude-code; prefix=''; server=plugin:$plugin:hepm ;;
+    omp) profile=' --omp-profile "<profile>"'; server=$plugin:hepm ;;
+    kiro) server=power-$plugin-hepm ;;
+    antigravity) server=${plugin}_hepm ;;
+    *) server=hepm${plugin#hep}; [ "$harness" != codex ] || prefix='' ;;
+  esac
+  setup=$(cat "$dir/skills/${prefix}setup/SKILL.md")
+  doctor=$(cat "$dir/skills/${prefix}doctor/SKILL.md")
+  diagnosis="hep doctor --harness $harness --env $env$profile --json"
+  check "$plugin_dir: Setup gives a model-free check for the invoking scope" contains "$setup" "$diagnosis"
+  check "$plugin_dir: Doctor checks the same scope" contains "$doctor" "$diagnosis"
+  check "$plugin_dir: Doctor identifies the native server by name and endpoint" \
+    contains "$doctor" "\`$server\` ($mcp)"
+  check "$plugin_dir: Doctor reads workspace identity without executing a tool" \
+    contains "$doctor" '{"uri":"hepm://workspace/identity"}'
+  case $harness in
+    kiro | antigravity) ;;
+    *)
+      case $harness in
+        claude-code) login="select \`$server\` and choose Authenticate" ;;
+        omp) login="/mcp reauth $server" ;;
+        pi | codex) login="/mcp login $server" ;;
+        opencode) login="opencode mcp auth $server" ;;
+      esac
+      check "$plugin_dir: offers native hepm sign-in before the Registry picker" \
+        contains "${setup%%hep install registry*}" "$login"
+      check "$plugin_dir: Registry picker targets this harness and scope" \
+        contains "$setup" "\`hep install registry --harness $harness --env $env$profile\`"
+      ;;
+  esac
   case $plugin_dir in
     pi/* | opencode/*) check "$plugin_dir: no .mcp.json (the harness reads none; the extension or plugin registers hepm)" [ ! -e "$dir/.mcp.json" ] ;;
     kiro/*) check "$plugin_dir: hepm is the only server of the 1.1 mcp.json, streamable HTTP at the $env URL, and no .mcp.json" \
@@ -99,8 +134,14 @@ check 'omp/hep-qa: a skill names the other skills as omp starts them' \
   contains "$(cat "$tree/omp/hep-qa/skills/hep-qa-setup/SKILL.md")" '`/skill:hep-qa-brain-init` skill'
 check 'plugins/hep-qa: a skill names the other skills as Claude Code starts them' \
   contains "$(cat "$tree/plugins/hep-qa/skills/setup/SKILL.md")" '`/hep-qa:brain-init` skill'
-check 'omp/hep-qa: the skills pass hep the qa environment and the omp harness' \
-  contains "$(cat "$tree/omp/hep-qa/skills/hep-qa-setup/SKILL.md")" 'hep install gateway --harness omp --env qa --yes'
+for plugin in hep hep-qa; do
+  env=$(cat "$tree/omp/$plugin/env")
+  setup=$(cat "$tree/omp/$plugin/skills/$plugin-setup/SKILL.md")
+  check "omp/$plugin: Gateway changes stay in the running profile" \
+    contains "$setup" "hep install gateway --harness omp --env $env --omp-profile \"<profile>\" --yes"
+  check "omp/$plugin: selected agents stay in the running profile" \
+    contains "$setup" "hep install registry --harness omp --env $env --omp-profile \"<profile>\" --agent <name>,… --yes"
+done
 
 check 'omp/hep: package.json loads the extension named after the plugin, with the release version' \
   eq "$(json_field "$tree/omp/hep/package.json" '(j["omp"]["extensions"], j["version"])')" "(['./hep.ts'], '$(json_field "$tree/src/plugin.json" 'j["version"]')')"

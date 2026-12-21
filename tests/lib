@@ -48,6 +48,20 @@ wait_for_calls() { # wait_for_calls <count> <pattern>: up to 3 s for the fake he
   return 1
 }
 
+wait_for_update() { # wait_for_update <data directory> [<completed checks>]
+  n=0
+  while [ "$n" -lt 30 ]; do
+    completed=0
+    for marker in "$1"/startup-*/updates; do
+      if [ -f "$marker" ]; then completed=$((completed + 1)); fi
+    done
+    [ "$completed" -ge "${2:-1}" ] && return 0
+    sleep 0.1
+    n=$((n + 1))
+  done
+  return 1
+}
+
 # --- Fixtures ----------------------------------------------------------------
 
 # status_json <env> <gateway installs>: `hep status --json` as hep prints it:
@@ -56,7 +70,7 @@ wait_for_calls() { # wait_for_calls <count> <pattern>: up to 3 s for the fake he
 status_json() {
   printf '{"registry":{"env":"%s","api":"https://api.registry.hep.dev","key":"unavailable","packages":[],"config":[],"drift":[]},' "$1"
   printf '"hepm":{"env":"%s","server":"hepm","endpoint":"https://gw.mcp.hep.dev/","key":"unavailable","installs":[{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","installed_at":"2026-12-14T18:10:21Z","files":["/home/u/.claude.json"],"drift":[],"found":true,"outdated":false}]},' "$1"
-  printf '"gateway":{"session":{"subject":"01a1","email":"a@example.com","workspace_name":"Founders \\"core\\" {team}","signed_in":true},"env":"%s","provider":"hep","key":"unavailable","installs":[%s],"models":0,"opencode_key_stale":false}}\n' "$1" "$2"
+  printf '"gateway":{"session":{"subject":"01a1","workspace":"workspace-a","email":"a@example.com","workspace_name":"Founders \\"core\\" {team}","signed_in":true},"env":"%s","provider":"hep","key":"unavailable","installs":[%s],"models":0,"opencode_key_stale":false}}\n' "$1" "$2"
 }
 claude_code_install='{"harness":"claude-code","name":"Claude Code","auth":"login","hep_version":"v0.1.4","harness_version":"2.1.309","files":["/home/u/.claude/settings.json"],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z","sign_in":{"by":"session","signed_in":true,"models":{"count":12,"ok":true,"live":true}}}'
 omp_install='{"harness":"omp","name":"omp","profile":"default","auth":"login","hep_version":"v0.1.4","files":[],"drift":[],"found":true,"supported":true,"outdated":false,"installed_at":"2026-12-14T18:10:21Z"}'
@@ -232,9 +246,17 @@ const api = {
   },
   sendMessage(message, options) { sent.push({ ...message, ...options }); },
 };
-if (harness === "pi") api.registerMcpServer = (name, config) => servers.push({ name, ...config });
+if (harness === "pi") {
+  api.registerMcpServer = (name, config) => servers.push({ name, ...config });
+  api.getMcpServers = () => kind === "collision" ? [{ name: "hepm_qa" }] : [];
+}
 register(api);
-const ctx = { hasUI: hasUI === "ui", cwd: project, ui: { notify: (text, level) => notices.push({ text, level }) } };
+const ctx = {
+  mode: hasUI === "rpc" ? "rpc" : hasUI === "no-ui" ? "print" : "tui",
+  hasUI: hasUI !== "no-ui", cwd: project,
+  sessionManager: { getBranch: () => hasUI === "continue" ? [{ type: "message" }] : [] },
+  ui: { notify: (text, level) => notices.push({ text, level }) },
+};
 if (kind !== "none") ctx.agent = { kind };
 for (const handler of handlers[event] ?? []) await handler({ type: event, reason }, ctx);
 const events = Object.keys(handlers).sort().map((name) => [name, handlers[name].length]);
@@ -242,7 +264,7 @@ console.log(JSON.stringify({ events, execs, sent, notices, servers }));
 EOF
   for extension in "$case_dir"/plugin/*.ts; do :; done
   result=$(env -i PATH="$case_dir/bin:$case_path:$(dirname "$node")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
-    XDG_STATE_HOME="$case_dir/state" "$node" "$work/host.mjs" "$1" "$extension" "$case_dir/project" "$2" "$3" "${4:-session_start}" "${5:-startup}" 2> "$case_dir/err")
+    XDG_STATE_HOME="$case_dir/state" "$node" "$work/host.mjs" "$1" "$extension" "$case_dir/project" "$2" "$3" "${4:-session_start}" "${5:-startup}" ${6:+"$6"} 2> "$case_dir/err")
 }
 field() { "$python" -c 'import json, sys; print(eval(sys.argv[1], {}, json.loads(sys.argv[2])))' "$1" "$result"; }
 

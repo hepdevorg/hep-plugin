@@ -8,22 +8,29 @@ new_case pi-extension pi/hep
 rm "$case_dir/bin/hep"
 start pi none ui
 check 'Pi extension: registers hepm at the prod URL' eq "$(field 'servers')" "[{'name': 'hepm', 'url': 'https://gw.mcp.hep.dev/'}]"
-check 'Pi extension: the hook'"'"'s line reaches the agent as a hidden next-turn message' \
-  eq "$(field '[(m["customType"], m["display"], m["deliverAs"], m["content"][:40]) for m in sent]')" \
-  "[('hep-session-start', False, 'nextTurn', 'hepos is not set up in Pi: the hep comma')]"
-check 'Pi extension: and the user as a notice' eq "$(field 'len(notices)')" 1
-check 'Pi extension: one handler per event, session_start only for the session note (Pi fires it again for /new, /resume and /fork)' \
-  eq "$(field events)" "[['agent_end', 1], ['before_agent_start', 1], ['context', 1], ['input', 1], ['session_start', 1]]"
-start pi none ui session_start reload
-check 'Pi extension: /reload, which fires session_start in the same conversation, sends nothing again' \
-  eq "$(field 'execs + sent + notices')" '[]'
+check 'Pi extension: offers setup once to the user, not to the model' \
+  eq "$(field '(len(notices), "/skill:hep-setup" in notices[0]["text"], sent)')" '(1, True, [])'
+for reason in reload resume fork; do
+  start pi none ui session_start "$reason"
+  check "Pi extension: no replay on $reason" eq "$(field 'execs + sent + notices')" '[]'
+done
+for mode in no-ui rpc continue; do
+  start pi none "$mode"
+  check "Pi extension: no setup notice on $mode" eq "$(field 'execs + sent + notices')" '[]'
+done
 
 new_case pi-extension-qa pi/hep-qa
 status_json qa "$pi_install" > "$case_dir/fake/status-qa.json"
-start pi none no-ui
+start pi none ui session_start new
 check 'Pi extension (hep-qa): registers hepm-qa at the QA URL' eq "$(field 'servers')" "[{'name': 'hepm-qa', 'url': 'https://gw.mcp.qa.hep.dev/'}]"
 check 'Pi extension (hep-qa): set up, nothing to say' eq "$(field 'sent + notices')" '[]'
-check 'Pi extension (hep-qa): keeps its data in $XDG_STATE_HOME/hep-plugin/pi-hep-qa' [ -s "$case_dir/state/hep-plugin/pi-hep-qa/status-qa.json" ]
+check 'Pi extension (hep-qa): no persisted status document' [ ! -e "$case_dir/state/hep-plugin/pi-hep-qa/status-qa.json" ]
+
+start pi none ui session_start startup --no-mcp
+check 'Pi extension: no server registration when MCP is disabled' eq "$(field 'servers')" '[]'
+start pi collision ui
+check 'Pi extension: preserve a conflicting namespace and offer inspection' \
+  eq "$(field '(servers, "/mcp" in str(notices))')" '([], True)'
 
 new_case pi-extension-task pi/hep-qa
 check 'Pi: recalls once per user task as a hidden reference, not for extension input or across sessions' recall_tasks pi hep-qa

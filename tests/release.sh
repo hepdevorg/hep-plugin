@@ -114,6 +114,8 @@ new_case released
 set_up prod
 set_manifest repository "file://$work/released.git"
 run_hook
+check 'released tag: discovery completes after cold start' wait_for_update "$case_dir/data"
+run_hook
 check 'released tag: the hook of an earlier hep sees the release' \
   contains "$context" "A newer hep@hepos release, 9.1.0, is available; this session runs $start_version."
 

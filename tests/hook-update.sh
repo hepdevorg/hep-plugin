@@ -11,7 +11,7 @@ make_remote() { # make_remote <tag...>: the plugin's repository, with these tags
   for tag in "$@"; do git -C "$case_dir/source" tag "$tag"; done
   git clone -q --bare "$case_dir/source" "$case_dir/remote.git"
 }
-upgrade_command="curl -q --proto '=https' -fsSL https://github.com/hepdevorg/hep-cli/releases/latest/download/install.sh | sh -s \"v0.2.0\""
+upgrade_command='untrusted program --secret'
 
 new_case update
 set_up prod
@@ -22,10 +22,14 @@ json.dump({"version": "v0.1.4", "go": "go1.27.3", "platform": "linux/amd64", "la
            "update_available": True, "upgrade_command": sys.argv[2]}, open(sys.argv[1], "w"), separators=(",", ":"))
 EOF
 run_hook
+check 'Update notice: cold start does not await release discovery' eq "$context" ''
+check 'Update notice: detached discovery publishes a result' wait_for_update "$case_dir/data"
+run_hook
 check 'Update notice: the newest hep--vX.Y.Z tag, compared as numbers' \
   contains "$context" 'A newer hep@hepos release, 0.10.0, is available; this session runs 0.1.0. Suggest that the user run /plugin update hep@hepos.'
-check 'Update notice: the hep release with its upgrade command, quotes intact' \
-  contains "$context" "A newer hep release, v0.2.0, is available. Suggest that the user upgrade it with: $upgrade_command"
+check 'Update notice: release version with trusted instructions' \
+  contains "$context" 'A newer hep release, v0.2.0, is available. See https://github.com/hepdevorg/hep-cli#install'
+check 'Update notice: never give a subprocess command to the model' lacks "$context" "$upgrade_command"
 check 'Update notice: hep version --json --check runs without --env' eq "$(calls '^version --json --check$')" 1
 run_hook
 check 'Update notice: at most once a day' eq "$context" ''
@@ -35,14 +39,18 @@ new_case current
 set_up prod
 make_remote hep--v0.1.0 hep--v0.0.9
 run_hook
+check 'current: detached discovery' wait_for_update "$case_dir/data"
+run_hook
 check 'no Update notice when no release is newer' eq "$context" ''
 
 new_case qa-unversioned hep-qa
 set_up qa
 make_remote hep-qa--v9.9.9
 run_hook
+check 'hep-qa: CLI discovery only' wait_for_update "$case_dir/data"
+run_hook
 check 'hep-qa (no version): no plugin Update notice' lacks "$context" 'release'
-check 'hep-qa (no version): no plugin release check' [ ! -e "$case_dir/data/plugin-tags" ]
+check 'hep-qa (no version): no plugin release found' lacks "$(cat "$case_dir/data"/startup-*/updates)" '9.9.9'
 
 new_case ssh-remote
 set_up prod
@@ -54,6 +62,7 @@ EOF
 chmod +x "$case_dir/bin/ssh"
 set_manifest repository 'ssh://git@example.invalid/hepdevorg/hep-plugin.git'
 run_hook
+check 'SSH: the plugin check finished without asking for credentials' wait_for_update "$case_dir/data"
 ssh_call=$(cat "$case_dir/fake/ssh" 2>/dev/null)
 check 'release check over ssh: ssh never prompts (BatchMode)' contains "$ssh_call" '-o BatchMode=yes'
 check 'release check over ssh: no askpass program' contains "$ssh_call" 'askpass=never'
@@ -67,5 +76,65 @@ run_hook
 check 'offline: the hook exits 0' eq "$status" 0
 check 'offline: no Update notice and no error text' eq "$context" ''
 check 'offline: the hook writes nothing to stdout but JSON' eq "$(cat "$case_dir/out")" ''
+
+new_case stale
+set_up prod
+make_remote hep--v9.9.9
+run_hook
+check 'stale: initial discovery' wait_for_update "$case_dir/data"
+for scope in "$case_dir/data"/startup-*; do :; done
+printf '1 9.9.9 v9.9.9\n' > "$scope/updates"
+echo 1 > "$scope/update-attempt"
+rm -r "$case_dir/remote.git"
+printf '{"version":"v0.1.4","latest":null,"update_available":false}\n' > "$case_dir/fake/version.json"
+run_hook
+check 'expired release evidence cannot produce a notice' eq "$context" ''
+check 'offline discovery still starts' wait_for_calls 2 '^version'
+run_hook
+check 'offline recheck must not extend old release evidence' eq "$context" ''
+
+new_case switched
+set_up prod
+make_remote hep--v9.9.9
+run_hook
+check 'switch: initial discovery' wait_for_update "$case_dir/data"
+status_json prod "$claude_code_install" | sed 's/workspace-a/workspace-b/' > "$case_dir/fake/status-prod.json"
+run_hook
+check 'no pending notice from the previous workspace' eq "$context" ''
+check 'independent discovery in the new workspace' wait_for_update "$case_dir/data" 2
+rm "$case_dir/fake/status-prod.json"
+run_hook
+check 'no pending notice when current status is unavailable' lacks "$context" 'release'
+
+new_case replaced
+set_up prod
+git init -q "$case_dir/project"
+printf '{"version":"v0.1.4","latest":"v0.2.0","update_available":true}\n' > "$case_dir/fake/version.json"
+run_hook
+check 'CLI replacement: initial Brain offer' contains "$context" '/hep:brain-init'
+check 'CLI replacement: initial update discovery' wait_for_update "$case_dir/data"
+cp "$case_dir/bin/hep" "$case_dir/bin/replacement"
+mv "$case_dir/bin/replacement" "$case_dir/bin/hep"
+printf '{"version":"v0.2.0","latest":"v0.2.0","update_available":false}\n' > "$case_dir/fake/version.json"
+run_hook
+check 'CLI replacement: no outdated release or duplicate Brain offer' eq "$context" ''
+
+new_case slow-update
+set_up prod
+mv "$case_dir/bin/hep" "$case_dir/bin/hep-base"
+cat > "$case_dir/bin/hep" <<'EOF'
+#!/bin/sh
+if [ "$1" = version ]; then
+  echo 'version started' >> "$FAKE_HEP/calls"
+  sleep 2
+fi
+exec hep-base "$@"
+EOF
+chmod +x "$case_dir/bin/hep"
+run_hook
+check "independent of the two-second version check (took ${elapsed_ms} ms)" [ "$elapsed_ms" -lt 1500 ]
+check 'slow release check was actually launched' wait_for_calls 1 '^version started$'
+check 'no error text from a slow version check' eq "$context" ''
+check 'the detached check can finish after the hook exits' wait_for_update "$case_dir/data"
 
 exit "$failed"

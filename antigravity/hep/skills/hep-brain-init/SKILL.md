@@ -18,7 +18,7 @@ hepos Brain skill recalls guidance on request.
 
 Ask the user: "Initialize hep brain here?" (yes or no).
 
-On **no**, record it so this plugin never offers Brain for this repository again, and stop:
+On **no**, stop. Only if the person asks to remember that choice for this repository, run:
 
 ```sh
 repo=$(git rev-parse --show-toplevel) && data="${XDG_STATE_HOME:-$HOME/.local/state}/hep-plugin/antigravity-hep" && mkdir -p "$data" &&
@@ -43,13 +43,18 @@ or team they pick.
 
 ## 4. Initialize and sync
 
+Check the current workspace with `hep workspaces list --json --env prod`. Pause on a mismatch
+or unknown destination. Show the workspace, repository, project and planned changes to `.brain.yaml`,
+`.gitignore` and any personal `.brain.local.yaml`. Preserve existing entries. Ask before writing.
+
 ```sh
 hep brain init --project <slug> --env prod
 ```
 
 `init` writes `.brain.yaml` with the project and `/company`, and ignores the personal files in Git.
-Exit 5 means hep is not signed in: run `hep login --env prod` (show the user the address and code it
-prints) and retry. On any other failure, show the message and stop.
+On exit 5 ask the person to run `hep login --env prod` in their own terminal. Keep codes,
+tokens and redirects out of chat. Stop on failure or cancellation; before resuming, recheck the
+workspace and existing files. Never replay an uncertain write.
 
 If the user picked division, team or person scopes, write them to `.brain.local.yaml` at the
 repository's top level (it stays out of Git; shared instructions never come from these scopes):
@@ -60,7 +65,8 @@ include:
   - scope: /me
 ```
 
-Then render the instructions:
+Preview with `hep brain sync --dry-run --env prod`. Review the affected paths and ask before
+rendering the instructions:
 
 ```sh
 hep brain sync --env prod
