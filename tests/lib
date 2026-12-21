@@ -245,6 +245,110 @@ EOF
     XDG_STATE_HOME="$case_dir/state" "$node" "$work/host.mjs" "$1" "$extension" "$case_dir/project" "$2" "$3" "${4:-session_start}" "${5:-startup}" 2> "$case_dir/err")
 }
 field() { "$python" -c 'import json, sys; print(eval(sys.argv[1], {}, json.loads(sys.argv[2])))' "$1" "$result"; }
+
+# Exercise a whole conversation in one extension instance. Replace only the copied
+# plugin's resolver; the host sees model context separately from saved messages.
+recall_tasks() { # recall_tasks <harness> <plugin>
+  node=$(command -v node) || return 1
+  cat > "$case_dir/plugin/scripts/task-recall.mjs" <<'EOF'
+export const calls = [];
+export let release;
+export async function recall(cwd, prompt) {
+  calls.push({ cwd, prompt });
+  if (prompt === "slow") return new Promise(resolve => { release = resolve; });
+  return prompt === "miss" ? "" : "reference data";
+}
+EOF
+  env -i PATH="$system_path" HOME="$case_dir/home" "$node" --input-type=module - \
+    "$case_dir/plugin" "$case_dir/project" "$1" "$2" <<'EOF'
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+const [dir, cwd, harness, plugin] = process.argv.slice(2);
+const { default: register } = await import(pathToFileURL(`${dir}/${plugin}.ts`));
+const resolver = await import(pathToFileURL(`${dir}/scripts/task-recall.mjs`));
+const omp = harness === "omp";
+const ctx = { cwd, hasUI: false };
+if (omp) ctx.agent = { kind: "main" };
+const handlers = {};
+// Also exercise Pi versions without native MCP registration.
+register({
+  on(type, handler) { (handlers[type] ??= []).push(handler); },
+  async exec() { return { code: 0, stdout: "" }; },
+  sendMessage() { assert.fail("task recall must not queue or persist messages"); },
+});
+async function emit(type, data, context = ctx) {
+  let result;
+  for (const handler of handlers[type] ?? []) {
+    result = await handler({ type, ...data }, context);
+    assert.ok(!result || type === "context", "must not override prompts or transform input");
+  }
+  return result?.messages;
+}
+async function begin(prompt, source = "interactive", context = ctx) {
+  await emit("input", { text: prompt, source }, context);
+  await emit("before_agent_start", { prompt, reason: "prompt" }, context);
+}
+const model = (messages, context) => emit("context", { messages }, context);
+const user = (content, timestamp = 1) => ({ role: "user", content, timestamp });
+const reference = omp
+  ? { role: "user", attribution: "agent", timestamp: 1, content: "reference data" }
+  : { role: "custom", customType: `${plugin}-task-recall`, display: false, timestamp: 1, content: "reference data" };
+const prompt = "Use repository policy";
+const question = user([{ type: "text", text: "Use repository " }, { type: "image" }, { type: "text", text: "policy" }]);
+const history = [{ role: "custom", customType: "session-note", content: "setup" }];
+const saved = Object.freeze([question, ...history]);
+const tools = [{ role: "assistant" }, { role: "toolResult" }];
+
+await begin("cancelled");
+await begin(prompt, "rpc");
+if (omp) await emit("before_agent_start", { prompt, reason: "prompt" }); // policy retry
+assert.deepEqual(await model(saved), [question, reference, ...history]);
+assert.deepEqual(await model([...saved, ...tools]), [question, reference, ...history, ...tools]);
+assert.equal(await model([...saved, ...tools, user("unrelated", 2)]), undefined);
+assert.deepEqual(resolver.calls, [{ cwd, prompt }]);
+await emit("agent_end");
+assert.equal(await model(saved), undefined);
+
+await begin("miss");
+assert.equal(await model([user("miss", 2)]), undefined);
+assert.equal(await model([user("miss", 2)]), undefined);
+assert.deepEqual(resolver.calls.splice(1), [{ cwd, prompt: "miss" }]);
+
+if (omp) {
+  const sub = { ...ctx, agent: { kind: "sub" } };
+  await begin(prompt, "interactive", sub);
+  assert.equal(await model(saved, sub), undefined);
+  await emit("before_agent_start", { reason: "revive", prompt: "" });
+  assert.equal(await model(saved), undefined);
+  await begin("synthetic");
+  assert.equal(await model([{ ...user("synthetic"), attribution: "agent", synthetic: true }]), undefined);
+} else {
+  await begin(prompt, "extension");
+  assert.equal(await model(saved), undefined);
+  await emit("input", { text: "cancelled", source: "interactive" });
+  await emit("before_agent_start", { messageType: "custom" });
+  assert.equal(await model(saved), undefined);
+}
+assert.deepEqual(resolver.calls, [{ cwd, prompt }]);
+
+await begin("slow");
+const pending = model([user("slow", 3)]);
+await emit(omp ? "session_switch" : "session_start", { reason: "new" });
+resolver.release("old workspace reference");
+assert.equal(await pending, undefined);
+assert.equal(await model(saved), undefined);
+await begin(prompt);
+assert.deepEqual(await model(saved), [question, reference, ...history]);
+assert.deepEqual(resolver.calls, [{ cwd, prompt }, { cwd, prompt: "slow" }, { cwd, prompt }]);
+if (omp) {
+  const skill = { role: "custom", customType: "skill-prompt", attribution: "user", timestamp: 1,
+    content: "Expanded skill body", details: { args: prompt } };
+  await begin(skill.content);
+  assert.deepEqual(await model([skill]), [skill, reference]);
+  assert.deepEqual(resolver.calls.at(-1), { cwd, prompt });
+}
+EOF
+}
 add_skill() { # add_skill <repository> <name> <text>: a skills/<name>/SKILL.md in a hepdevorg/skills-like repository
   mkdir -p "$1/skills/$2" && printf -- '---\nname: %s\n---\n%s\n' "$2" "$3" > "$1/skills/$2/SKILL.md"
 }

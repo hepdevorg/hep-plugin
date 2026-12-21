@@ -27,6 +27,8 @@ and stays silent; the skills explain the failure to the user.
 | Command | Used by | Status |
 |---|---|---|
 | `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists. Kiro and Antigravity read only `gateway.session.signed_in` from it |
+| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | hook (task recall) | exists. The request carries the project only, never task text; the hook reads `chain`, `items` (`scope.id`, `rendered_body`, `next_action`) and, when present, `under_evaluation` |
+| `hep --env <env> brain scope show /company --json` | `brain-init` (task recall) | exists. `id` is the company scope the recall setting pins |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | exists |
 | `hep login --env <env>` | `setup`, `brain-init` (every harness, Kiro and Antigravity included) | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
@@ -48,6 +50,9 @@ and stays silent; the skills explain the failure to the user.
 | `hep uninstall hepm --harness codex --env <env>` | printed by `doctor` (Codex), to remove the stdio `[mcp_servers.hepm]` (`hepm-qa`) an earlier `hep install hepm` added to `$CODEX_HOME/config.toml`, which takes the plugin's place (same name) | exists |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --env <env>` | `brain-init` | exists |
+| `hep brain sync --check --env <env>` | `hepos-brain` | exists. Exit 4: the committed output is out of date |
+| `hep brain context`, `recall`, `scope show /projects/<slug> --json` | `hepos-brain` | exists |
+| `hep brain search` (with `--state`, `--history` and the other filters), `related`, `compare`, `capture`, `promote`, `attest`, `challenge`, `findings`, `resolve-objection`, `activity`, `revert-preview`, `dream-history` | `hepos-brain` | hepdevorg/hep-cli#145, which merges at the Brain open-memory cutover; this plugin release ships with it |
 
 The plugin never runs `hep install hepm`: it ships hepm itself as the HTTP MCP server `hepm` in each
 plugin's `.mcp.json` (`https://gw.mcp.hep.dev/` for prod, `https://gw.mcp.qa.hep.dev/` for QA),

@@ -8,7 +8,8 @@ new_case extension-missing omp/hep
 rm "$case_dir/bin/hep"
 start omp main ui
 missing_line='hepos is not set up in omp: the hep command is not installed. The /skill:hep-setup skill installs hep and sets up the prod environment; offer it to the user.'
-check 'extension: handles session_start and session_switch, once each' eq "$(field events)" "[['session_start', 1], ['session_switch', 1]]"
+check 'extension: one handler per event, session_start and session_switch for the session note' \
+  eq "$(field events)" "[['agent_end', 1], ['before_agent_start', 1], ['context', 1], ['session_start', 1], ['session_switch', 1]]"
 check 'extension: the hook'"'"'s line reaches the agent as a hidden next-turn message' \
   eq "$(field 'sent')" "[{'customType': 'hep-session-start', 'content': '$missing_line', 'display': False, 'deliverAs': 'nextTurn'}]"
 check 'extension: and the user as one notice' eq "$(field 'notices')" "[{'text': 'hepos: $missing_line', 'level': 'info'}]"
@@ -52,5 +53,8 @@ decline=$(sed -n '/^On \*\*no\*\*/,/^```$/p' "$case_dir/plugin/skills/hep-brain-
 (cd "$case_dir/project/sub" && env -i PATH="$system_path" HOME="$case_dir/home" XDG_STATE_HOME="$case_dir/state" sh -c "$decline")
 start omp main no-ui
 check 'extension: no Brain offer after the hep-brain-init skill'"'"'s decline, run from a subdirectory' eq "$(field 'sent')" '[]'
+
+new_case extension-task omp/hep
+check 'omp: recalls once per user task in ephemeral user-role context, not in subagents or across sessions' recall_tasks omp hep
 
 exit "$failed"

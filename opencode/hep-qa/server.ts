@@ -1,12 +1,11 @@
-// The hep-qa plugin's server part in OpenCode (README "OpenCode"): adds the plugin's skills and
-// hepm, and gives each session the lines of scripts/session-start, as Claude Code's SessionStart hook
-// does, as system instructions of its model calls. Only the host API it calls is typed here, so the
-// plugin needs no host package.
+// OpenCode server plugin: skills, hepm, session notices and task-local Brain references.
+// Only the host API it calls is typed here, so the plugin needs no host package.
 import { execFile } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recall } from "./scripts/task-recall.mjs";
 
 interface Skill {
   id: string;
@@ -22,9 +21,16 @@ interface Session {
   subpath?: string;
 }
 
+interface Prompt {
+  readonly sessionID: string;
+  readonly messageID: string;
+  prompt: { text: string };
+}
+
 interface ModelCall {
   readonly sessionID: string;
   system: { type: "text"; text: string }[];
+  messages: { readonly id?: string; readonly role: string; readonly content: readonly { type: string; text?: string }[] }[];
 }
 
 interface Context {
@@ -32,6 +38,7 @@ interface Context {
   mcp: { transform(edit: (editor: { set(name: string, config: { type: "remote"; url: string }): void }) => void): Promise<unknown> };
   session: {
     get(input: { sessionID: string }): Promise<Session>;
+    hook(name: "prompt", callback: (event: Prompt) => void): Promise<unknown>;
     hook(name: "context", callback: (call: ModelCall) => Promise<void>): Promise<unknown>;
   };
 }
@@ -40,7 +47,11 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const script = join(root, "scripts", "session-start");
 const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
 const dataDir = join(stateHome, "hep-plugin", "opencode-hep-qa");
-const maxSessions = 1000;
+
+function remember<T>(cache: Map<string, T>, id: string, value: T) {
+  cache.set(id, value);
+  if (cache.size > 1000) cache.delete(cache.keys().next().value!);
+}
 
 // OpenCode finds no skills in a plugin: each skills/<id>/SKILL.md is added with its frontmatter's
 // description and the Markdown after the frontmatter as its content, as OpenCode reads a skill file.
@@ -69,23 +80,43 @@ export default {
     // OpenCode signs in to a remote server itself (/mcps, `opencode mcp auth hepm-qa`).
     await ctx.mcp.transform((editor) => editor.set("hepm-qa", { type: "remote", url: "https://gw.mcp.qa.hep.dev/" }));
 
-    // A session's lines are worked out once, at its first model call, and go into every model call
-    // of the session: OpenCode rebuilds the system instructions for each call. Subagent sessions get
-    // none. A failure adds nothing: a rejected hook would fail the model call. The newest sessions'
-    // lines are kept; an evicted session that calls again runs the script again.
+    // Look up the current directory for each task: sessions can move. Never reject a host hook
+    // (that would fail the request), and skip subagent sessions for both notices and recall.
+    function inSession(sessionID: string, run: (cwd: string) => Promise<string>) {
+      return ctx.session.get({ sessionID }).then((session) =>
+        session.parentID ? "" : run(join(session.location.directory, session.subpath ?? "")),
+      ).catch(() => "");
+    }
+
+    // Only "prompt" gives us the submitted text without skills, attachments or synthetic messages.
+    // Start the lookup once, without editing the stored prompt or blocking admission. Queued prompts
+    // can arrive before the current task finishes, so key results by the actual message ID.
+    const tasks = new Map<string, { sessionID: string; result: Promise<string> }>();
+    await ctx.session.hook("prompt", ({ sessionID, messageID, prompt: { text } }) => {
+      if (!text.trim() || tasks.has(messageID)) return;
+      remember(tasks, messageID, { sessionID, result: inSession(sessionID, (cwd) => recall(cwd, text)) });
+    });
+
+    // OpenCode rebuilds both system instructions and messages for every model call.
     const notes = new Map<string, Promise<string>>();
     await ctx.session.hook("context", async (call) => {
       let pending = notes.get(call.sessionID);
       if (!pending) {
-        pending = ctx.session.get({ sessionID: call.sessionID }).then(
-          (session) => (session.parentID ? "" : sessionStart(join(session.location.directory, session.subpath ?? ""))),
-          () => "",
-        );
-        notes.set(call.sessionID, pending);
-        if (notes.size > maxSessions) notes.delete(notes.keys().next().value!);
+        pending = inSession(call.sessionID, sessionStart);
+        remember(notes, call.sessionID, pending);
       }
       const text = await pending;
       if (text !== "") call.system.push({ type: "text", text: `At this session's start (hep plugin): ${text}` });
+
+      // Only the latest user message can receive references. Replace its read-only parts on
+      // this request alone, keeping the user's words last and untrusted data out of the system.
+      const index = call.messages.findLastIndex((message) => message.role === "user");
+      const user = call.messages[index];
+      if (!user?.id) return;
+      const task = tasks.get(user.id);
+      if (task?.sessionID !== call.sessionID) return;
+      const reference = await task.result;
+      if (reference) call.messages[index] = { ...user, content: [{ type: "text", text: reference }, ...user.content] };
     });
   },
 };
