@@ -97,7 +97,7 @@ subagent() { # subagent <JSON fields>: Claude Code's SubagentStart; sets context
   printf '{"session_id":"s-1","cwd":"%s","hook_event_name":"SubagentStart","agent_id":"a-1",%s}\n' "$case_dir/project" "$1" |
     env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
       CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" \
-      sh "$case_dir/plugin/scripts/session-start" > "$case_dir/out"
+      sh "$case_dir/plugin/scripts/subagent" > "$case_dir/out"
   context=$("$python" -c '
 import json, sys
 text = sys.stdin.read()
@@ -118,6 +118,11 @@ done
 check 'subagent: one fixed line without repository content' eq "$(lines "$context"):$(lacks "$context" private-canary && echo ok)" '1:ok'
 subagent '"agent_type":"fork"'
 check 'subagent: a fork has the conversation, and its Brain line, already' eq "$context" ''
+mkdir -p "$case_dir/project/packages/nested"
+mv "$case_dir/project" "$case_dir/repository" && ln -s "$case_dir/repository/packages/nested" "$case_dir/project"
+(cd -P "$case_dir/project" && printf '{"cwd":"%s","agent_type":"Explore"}' "$PWD" | PATH='' /bin/sh "$case_dir/plugin/scripts/subagent" 2>&1) > "$case_dir/out"
+check 'subagent: starts nothing but cat' contains "$(cat "$case_dir/out")" 'cat'
+subagent '"agent_type":"Explore","x":"\"cwd\":\"/nowhere\""'
 check 'subagent: starts no hep' test ! -e "$case_dir/fake/calls"
 
 new_case brain-codex codex/hep

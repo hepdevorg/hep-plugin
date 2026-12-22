@@ -85,6 +85,11 @@ project excerpts with the model that does the task.
 Provisional entries are hypotheses to verify. The hook sends no prompt text
 to Brain. The setting covers all linked worktrees. Only enable it with the user's explicit consent.
 
+Before asking, say how subagents are covered, and that they can be left out while prompts keep their excerpts:
+
+`git config --local hep.brainRecallSubagents false` leaves subagents out;
+`git config --local --unset-all hep.brainRecallSubagents` includes them again.
+
 Confirm the workspace and `project` slug in `.brain.yaml`. Run
 `hep brain scope show /company --env prod --json`. Use the returned `id` and confirmed
 slug in `git config --local hep.brainRecall 'prod:<slug>:<company-id>'`. Stop if either

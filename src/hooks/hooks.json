@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "sh",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/prompt"],
+            "args": ["-c", "[ ! -r \"$1\" ] || sh \"$@\" || :", "sh", "${CLAUDE_PLUGIN_ROOT}/scripts/prompt"],
             "timeout": 5
           }
         ]
@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "sh",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/prompt"],
+            "args": ["-c", "[ ! -r \"$1\" ] || sh \"$@\" || :", "sh", "${CLAUDE_PLUGIN_ROOT}/scripts/prompt"],
             "timeout": 5
           }
         ]
@@ -32,7 +32,7 @@
           {
             "type": "command",
             "command": "sh",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/prompt"],
+            "args": ["-c", "[ ! -r \"$1\" ] || sh \"$@\" || :", "sh", "${CLAUDE_PLUGIN_ROOT}/scripts/prompt"],
             "timeout": 5
           }
         ]
@@ -44,21 +44,21 @@
             "type": "command",
             "if": "Bash(git commit *)",
             "command": "sh",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/commit"],
+            "args": ["-c", "[ ! -r \"$1\" ] || sh \"$@\" || :", "sh", "${CLAUDE_PLUGIN_ROOT}/scripts/commit"],
             "timeout": 5
           },
           {
             "type": "command",
             "if": "Bash(git -C * commit *)",
             "command": "sh",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/commit"],
+            "args": ["-c", "[ ! -r \"$1\" ] || sh \"$@\" || :", "sh", "${CLAUDE_PLUGIN_ROOT}/scripts/commit"],
             "timeout": 5
           },
           {
             "type": "command",
             "if": "Bash(git -c * commit *)",
             "command": "sh",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/commit"],
+            "args": ["-c", "[ ! -r \"$1\" ] || sh \"$@\" || :", "sh", "${CLAUDE_PLUGIN_ROOT}/scripts/commit"],
             "timeout": 5
           }
         ]
@@ -70,7 +70,7 @@
           {
             "type": "command",
             "command": "sh",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/session-start"],
+            "args": ["-c", "[ ! -r \"$1\" ] || sh \"$@\" || :", "sh", "${CLAUDE_PLUGIN_ROOT}/scripts/session-start"],
             "timeout": 5
           }
         ]
@@ -82,7 +82,7 @@
           {
             "type": "command",
             "command": "sh",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/session-start"],
+            "args": ["-c", "[ ! -r \"$1\" ] || sh \"$@\" || :", "sh", "${CLAUDE_PLUGIN_ROOT}/scripts/subagent"],
             "timeout": 5
           }
         ]

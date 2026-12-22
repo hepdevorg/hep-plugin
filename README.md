@@ -536,17 +536,29 @@ Task recall runs in these harnesses; in every other one the agent recalls guidan
 
 | Harness | Runs for | Does not run for |
 |---|---|---|
-| Claude Code | each prompt you type or pass to `claude -p`, and each task given to a subagent | slash commands, reports from background agents, `/loop` and other scheduled prompts, messages from other sessions; subagents in auto mode, which denies a call that a hook changed, and forks |
+| Claude Code | each prompt you type or pass to `claude -p`, and each task given to a subagent | commands and skills, reports from background agents, `/loop` and other scheduled prompts, messages from other sessions; forks, and subagents in **auto mode, the default in interactive sessions**, which can deny a call that a hook changed. Those subagents still get the [Brain line](#session-start) |
 | omp | each prompt or skill you submit, and each subagent's task | messages the agent or omp writes itself; subagents that omp starts without extensions, as in plan mode |
 | Pi | each prompt you submit | messages from extensions. A separately launched Pi process is a session of its own |
 | OpenCode | each prompt you submit | subagents |
 | Copilot CLI | each prompt you submit | prompts that start a skill, subagents |
 
-In Claude Code the references stay in the conversation, so a session gets each path and revision once, and
-again after compaction. To know that, the plugin keeps hashes of them, and of scheduled prompts, in its data
-directory for a week. A subagent's references follow its unchanged task; the hook makes no permission
-decision. In omp and Pi references live in model context only, from your prompt until the next one, through
-compaction and background results. In omp a burst of subagents shares one Brain read for up to 30 seconds;
+Every matching prompt gets its references again, so a rule that changed, stopped or applies again shows
+with it. In Claude Code a text such as `/name …` counts as a command only when its name has a colon, a
+command or skill file, or is one of Claude Code's own; anything else, such as `/tmp is full`, gets recall. To
+recognize scheduled prompts the plugin reads the project's `.claude/scheduled_tasks.json` and, where recall
+is on, keeps keyed hashes of the prompts Claude schedules in its data directory for a week.
+
+A subagent's references follow its unchanged task; the hook makes no permission decision. **In Claude Code
+this rewrites the Agent call. If another hook rewrites the same call, for example to set its model or
+restrict its prompt, Claude Code keeps only one of the two changes, whichever finishes last.** With such a
+hook, leave subagents out. This keeps recall for your own prompts, in Claude Code and omp:
+
+```sh
+git config --local hep.brainRecallSubagents false
+```
+
+In omp and Pi references live in model context only, from your prompt until the next one, through
+compaction and background results. In omp a burst of subagents shares one successful Brain read for up to 30 seconds;
 your own prompt always reads again. In OpenCode, the prompt hook starts the lookup and the context
 hook adds the result only to the corresponding user message. Pi builds without native MCP registration
 can still use `hep` for search.
@@ -577,7 +589,8 @@ nothing to see. Subagents get it in Claude Code, omp, Codex and Copilot CLI (not
 
 After the first successful `git commit` of a session in such a repository, Claude Code, Codex and Copilot CLI
 add one note beside the command's result: if the commit holds a verified reusable fix, the agent can offer to
-capture it. It makes no model request, and nothing is captured unless you agree.
+capture it. It makes no model request, and nothing is captured unless you agree. In Codex and Copilot CLI a
+quiet commit (`git commit -q`) gets no note: its output does not show that it succeeded.
 
 Update checks run in the background; a later start can report a newer release. In Claude Code and
 Copilot CLI a configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
@@ -622,7 +635,7 @@ src/                              the Plugin source; edit only here
   plugin.json                       hep's Claude Code manifest: name and version
   omp-marketplace.json              the omp catalog, without sources and versions
   hooks/hooks.json                  Claude Code's hooks
-  scripts/                          session-start, task recall, the commit note, brain-decline (Claude Code only)
+  scripts/                          session-start, the subagent's Brain line, task recall, the commit note, brain-decline (Claude Code only)
   extension.ts                      the omp and Pi extension (a template)
   opencode.ts                       the OpenCode plugin's server part (a template)
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)
@@ -668,7 +681,7 @@ Claude Code follows `main` by commit SHA), `hooks/hooks.json` and `brain-decline
 from `src/kiro-instructions.md`; for Antigravity the native `plugin.json` (with the release version in
 both plugins), `mcp_config.json` and `hooks.json`.
 Copilot CLI and Cursor CLI get the rendered `src/<harness>/` tree (manifest, `mcp.json` and hooks),
-`env`, `session-start` and the skills, and in Copilot CLI the task recall and commit scripts.
+`env`, `session-start` and the skills, and in Copilot CLI the subagent, task recall and commit scripts.
 Hermes and OpenClaw get the same without `session-start`, hooks or `mcp.json`. Both environments carry the release version. `plugin_provider`
 selects their template blocks; `gateway_url`, `gateway_key` and `realm` identify the compiled
 origin, environment variable name and CLI credential realm.

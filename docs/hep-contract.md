@@ -89,7 +89,7 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | Command | Used by | Status |
 |---|---|---|
 | `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists. Cursor, Kiro and Antigravity read only `gateway.session.signed_in` from it |
-| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | hook (task recall): each typed prompt; in Claude Code also each subagent; in omp a burst of subagents shares one read for 30 s | exists. The request carries the project only, never task text; the hook reads `chain`, `items` (`scope.id`, `rendered_body`, `next_action`) and, when present, `under_evaluation` |
+| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | hook (task recall): each typed prompt; in Claude Code also each subagent, except in auto mode (the interactive default), where it gets only the fixed Brain line; in omp a burst of subagents shares one successful read for 30 s. `git config --local hep.brainRecallSubagents false` leaves subagents out in both | exists. The request carries the project only, never task text; the hook reads `chain`, `items` (`scope.id`, `rendered_body`, `next_action`) and, when present, `under_evaluation` |
 | `hep --env <env> brain scope show /company --json` | `brain-init` (task recall) | exists. `id` is the company scope the recall setting pins |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | exists |

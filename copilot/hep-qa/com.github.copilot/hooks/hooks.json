@@ -4,21 +4,21 @@
     "sessionStart": [
       {
         "type": "command",
-        "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/session-start\" copilot",
+        "bash": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"$COPILOT_PLUGIN_ROOT/scripts/session-start\" copilot",
         "timeoutSec": 5
       }
     ],
     "userPromptSubmitted": [
       {
         "type": "command",
-        "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/prompt\" copilot",
+        "bash": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"$COPILOT_PLUGIN_ROOT/scripts/prompt\" copilot",
         "timeoutSec": 5
       }
     ],
     "subagentStart": [
       {
         "type": "command",
-        "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/session-start\" copilot",
+        "bash": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"$COPILOT_PLUGIN_ROOT/scripts/subagent\" copilot",
         "timeoutSec": 5
       }
     ],
@@ -26,7 +26,7 @@
       {
         "type": "command",
         "matcher": "bash",
-        "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/commit\" copilot",
+        "bash": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"$COPILOT_PLUGIN_ROOT/scripts/commit\" copilot",
         "timeoutSec": 5
       }
     ]

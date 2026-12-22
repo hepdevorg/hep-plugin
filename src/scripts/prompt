@@ -2,4 +2,16 @@
 # Task recall: Claude Code runs this on every prompt, Agent call and scheduled prompt,
 # Copilot CLI on every prompt. Without Node they go on unchanged instead of failing the hook.
 command -v node > /dev/null 2>&1 || exit 0
-exec node "$(dirname -- "$0")/prompt.mjs" "$@"
+input=$(cat)
+# Most repositories never opted in: ask Git before starting Node, which checks the binding itself.
+cwd=${input#*\"cwd\":}
+cwd=${cwd#*\"}
+cwd=${cwd%%\"*}
+case $cwd in
+  *\\*) ;; # an escaped path is for Node to read
+  *)
+    read -r env < "${0%/*}/../env" || exit 0
+    case $(git -C "$cwd" config --local --no-includes --get hep.brainRecall 2> /dev/null) in "$env":*) ;; *) exit 0 ;; esac
+    ;;
+esac
+printf '%s' "$input" | node "${0%/*}/prompt.mjs" "$@"

@@ -122,7 +122,7 @@ export default function hepSessionStart(host: HostAPI): void {
       // A burst of subagents shares one Brain read, and gets references only on a match.
       task = {
         cwd: ctx.cwd, timestamp: messages[index].timestamp, prompt,
-        result: recall(ctx.cwd, prompt, { reuse: sub, quiet: sub }),
+        result: recall(ctx.cwd, prompt, { subagent: sub }),
       };
     }
     const current = task;

@@ -74,7 +74,7 @@ copilot_prompt() ( # copilot_prompt <prompt JSON fields> [<PATH>]: run the packa
       COPILOT_PLUGIN_ROOT="$PWD" FAKE_HEP="$case_dir/fake" "$(command -v bash)" -c "$copilot_command"
 )
 pin() { git -C "$case_dir/project" config --local hep.brainRecall "$1"; }
-mkdir "$case_dir/no-node" && for tool in git sh dirname; do ln -s "$(command -v "$tool")" "$case_dir/no-node/$tool"; done
+mkdir "$case_dir/no-node" && for tool in git sh cat; do ln -s "$(command -v "$tool")" "$case_dir/no-node/$tool"; done
 pin "qa:shop:$company"
 check 'without Node.js the prompt hook exits 0 and adds nothing' \
   eq "$(prompt retry "$case_dir/bin:$case_dir/no-node"; echo "exit=$?")" 'exit=0'
@@ -136,48 +136,70 @@ assert {i['path'] for i in items[:2]}=={'/company/decisions/retry.md','/projects
 PY
 check 'no local match still prompts deliberate search' contains "$(prompt unrelated)" 'brain_search'
 
-# --- What Claude Code recalls for, and once ------------------------------------------------
+# --- What Claude Code recalls for -----------------------------------------------------------
 event() { # event <JSON fields>: runs the hook as Claude Code does, in session $session
   printf '{"session_id":"%s","cwd":"%s",%s}\n' "$session" "$case_dir/project" "$1" |
     env -i PATH="$case_dir/bin:$system_path:$(dirname "$(command -v node)")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
-      CLAUDE_PLUGIN_DATA="$case_dir/data" sh "$case_dir/plugin/scripts/prompt" 2> "$case_dir/err"
+      CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" sh "$case_dir/plugin/scripts/prompt" 2> "$case_dir/err"
 }
 typed() { event "\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"$1\"${2:+,\"source\":\"$2\"}"; }
 session=skipped
 rm -f "$case_dir/fake/calls"
+mkdir -p "$case_dir/project/.claude/commands" "$case_dir/home/.claude/skills/polish"
+: > "$case_dir/project/.claude/commands/deploy.md"
+: > "$case_dir/home/.claude/skills/polish/SKILL.md"
 for text in '<task-notification>\n<task-id>1</task-id> retry delivery' '<cross-session-message from=\"x\">retry delivery' \
-  '<teammate-message teammate_id=\"x\">retry delivery' '/hep-qa:setup retry delivery' '/deploy' \
-  '<ide_opened_file>src/retry.ts</ide_opened_file>\n/fix retry delivery'; do
+  '<teammate-message teammate_id=\"x\">retry delivery' '/hep-qa:setup retry delivery' '/deploy retry delivery' \
+  '/polish retry delivery' '/loop 5m retry delivery' '<ide_opened_file>src/retry.ts</ide_opened_file>\n/simplify retry delivery'; do
   check "no recall for ${text%%[\\ ]*}…" eq "$(typed "$text")" ''
 done
 for source in system loop_wakeup schedule_wakeup poll_event; do
   check "no recall for a prompt from $source" eq "$(typed 'retry delivery' "$source")" ''
 done
-event '"hook_event_name":"PostToolUse","tool_name":"CronCreate","tool_input":{"cron":"* * * * *","prompt":"retry delivery"}'
-check 'no recall when a scheduled prompt fires' eq "$(typed 'retry delivery')" ''
+schedule='"hook_event_name":"PostToolUse","tool_name":"CronCreate","tool_input":{"cron":"* * * * *","prompt":"retry delivery"}'
+event "$schedule"
+check 'no recall when a prompt scheduled in this session fires' eq "$(typed 'retry delivery')" ''
 check 'skipped prompts start no hep' test ! -e "$case_dir/fake/calls"
 check 'a person repeating that prompt still gets it where Claude Code says who wrote it' contains "$(typed 'retry delivery' user)" '/company/decisions/retry.md'
-session=paths
-check 'a path is not a slash command' contains "$(typed '/etc/retry.conf breaks retry delivery')" '/company/decisions/retry.md'
+state=$case_dir/data/sessions/skipped.scheduled
+check 'the state is a private keyed hash' eq "$(grep -c "retry\|$(printf 'retry delivery' | sha256sum | cut -c1-32)" "$state"):$(find "$state" -perm 600 | wc -l | tr -d ' ')" '0:1'
+"$python" -c 'print("key\n" + "\n".join("%032d" % n for n in range(400)))' > "$state"
+event "$schedule"
+check 'the state is bounded' eq "$(grep -c . "$state")" 257
+session=not-opted-in
+git -C "$case_dir/project" config --local --unset-all hep.brainRecall
+event "$schedule"
+check 'without opt-in no scheduled prompt is recorded' test ! -e "$case_dir/data/sessions/not-opted-in.scheduled"
+pin "prod:shop:$company"
+event "$schedule"
+check 'nor with a binding for the other environment' test ! -e "$case_dir/data/sessions/not-opted-in.scheduled"
+pin "qa:shop:$company"
+session=later
+jobs=$case_dir/project/.claude/scheduled_tasks.json
+echo '{"tasks":[{"id":"1","cron":"* * * * *"},{"id":"2","cron":"* * * * *","prompt":"retry delivery","recurring":true}]}' > "$jobs"
+check 'no recall when a job saved by an earlier session fires' eq "$(typed 'retry delivery')" ''
+check 'other prompts get recall beside saved jobs' contains "$(typed 'retry delivery now')" '/company/decisions/retry.md'
+"$python" -c 'import json; print(json.dumps({"tasks": [{"prompt": "retry delivery"}, {"prompt": "x" * 300000}]}))' > "$jobs"
+check 'an oversized jobs file is not read' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
+echo '{' > "$jobs"
+check 'a broken jobs file does not stop recall' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
+for text in '/tmp is full because of retry delivery' '/etc/retry.conf breaks retry delivery' '/var: retry delivery'; do
+  check "a typed path gets recall: ${text%% *}" contains "$(typed "$text")" '/company/decisions/retry.md'
+done
 
-session=once
-check 'a new session gets the references' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
-check 'unchanged references are not repeated' eq "$(typed 'retry delivery again')" ''
-check 'the state holds no Brain content and is private' eq \
-  "$(grep -c retry "$case_dir/data/sessions/once"):$(find "$case_dir/data/sessions" -type f ! -perm 600 | wc -l | tr -d ' ')" '0:0'
-cp "$case_dir/fake/response" "$case_dir/fake/unchanged"
-sed 's#"revision": 3#"revision": 4#g' "$case_dir/fake/unchanged" > "$case_dir/fake/response"
-check 'a new revision is' contains "$(typed 'retry delivery')" '\"revision\":4'
-mv "$case_dir/fake/unchanged" "$case_dir/fake/response"
-"$python" -c 'print("\n".join("%032d" % n for n in range(400)))' > "$case_dir/data/sessions/once"
-typed 'retry delivery' > /dev/null
-check 'the state is bounded' eq "$(grep -c . "$case_dir/data/sessions/once")" 256
+session=repeated
+check 'a prompt gets the references' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
+check 'submitted again after a cancel, it gets them again' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
+cp "$case_dir/fake/response" "$case_dir/fake/accepted"
+cp "$case_dir/fake/suspension" "$case_dir/fake/response"
+check 'a suspension stops the work' contains "$(typed 'retry delivery')" 'STOP affected work'
+mv "$case_dir/fake/accepted" "$case_dir/fake/response"
+check 'once it is lifted, the same revision applies again' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
 : > "$case_dir/data/sessions/old"
 touch -t 202001010000 "$case_dir/data/sessions/old"
-printf '{"session_id":"once","source":"compact","hook_event_name":"SessionStart"}' |
+printf '{"session_id":"repeated","source":"compact","hook_event_name":"SessionStart"}' |
   env -i PATH="$case_dir/bin:$system_path" HOME="$case_dir/home" CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" \
     sh "$case_dir/plugin/scripts/session-start" > /dev/null
-check 'after compaction the references come again' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
 sleep 0.2
 check 'week-old state is removed' test ! -e "$case_dir/data/sessions/old"
 
@@ -205,6 +227,23 @@ check 'a failing hep lets the subagent start' eq "$(agent '{"prompt":"retry deli
 rm "$case_dir/fake/deny"
 check 'without opt-in the subagent starts unchanged' eq "$(git -C "$case_dir/project" config --local --unset-all hep.brainRecall; agent '{"prompt":"retry delivery"}')" ''
 pin "qa:shop:$company"
+for off in false no off 0; do
+  git -C "$case_dir/project" config --local hep.brainRecallSubagents "$off"
+  check "hep.brainRecallSubagents $off leaves subagents out" eq "$(agent '{"prompt":"retry delivery"}')" ''
+done
+check 'and keeps recall for prompts' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
+git -C "$case_dir/project" config --local hep.brainRecallSubagents true
+check 'hep.brainRecallSubagents true includes them' contains "$(agent '{"prompt":"retry delivery"}')" '/company/decisions/retry.md'
+git -C "$case_dir/project" config --local --unset-all hep.brainRecallSubagents
+
+# Repositories that never opted in pay for a shell and Git, not for Node.
+mkdir "$case_dir/spy"
+printf '#!/bin/sh\n: > "%s/node-started"\n' "$case_dir" > "$case_dir/spy/node"
+chmod +x "$case_dir/spy/node"
+git init -q "$case_dir/plain"
+printf '{"hook_event_name":"UserPromptSubmit","cwd":"%s","prompt":"retry"}' "$case_dir/plain" |
+  env -i PATH="$case_dir/spy:$system_path" HOME="$case_dir/home" sh "$case_dir/plugin/scripts/prompt"
+check 'without opt-in Node does not start' test ! -e "$case_dir/node-started"
 
 # omp evaluates the module again for every subagent of the process.
 rm -f "$case_dir/fake/calls"
@@ -212,12 +251,13 @@ check 'a burst of subagents shares the last Brain read, and a person gets a new 
   env -i PATH="$case_dir/bin:$system_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" "$(command -v node)" --input-type=module - \
     "$case_dir/plugin/scripts/task-recall.mjs" "$case_dir/project" "$case_dir/fake/calls" <<'EOF'
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { mock } from 'node:test';
 const [module, cwd, log] = process.argv.slice(2);
 const calls = () => readFileSync(log, 'utf8').trim().split('\n').length;
 const agents = await Promise.all([1, 2, 3, 4, 5].map(n => import(`${module}?load=${n}`)));
-const sub = { reuse: true, quiet: true };
+const sub = { subagent: true };
 const burst = await Promise.all(agents.map(({ recall }) => recall(cwd, 'retry delivery', sub)));
 assert.ok(burst.every(text => text.includes('/company/decisions/retry.md')));
 assert.equal(calls(), 1);
@@ -230,6 +270,14 @@ await agents[0].recall(cwd, 'retry delivery');
 mock.timers.tick(30_000);
 await agents[1].recall(cwd, 'retry delivery', sub);
 assert.equal(calls(), 4);
+mock.timers.reset();
+
+// A failure is no answer to keep for the next subagent.
+globalThis[Symbol.for('hepos.brain.reads')].clear();
+writeFileSync(`${dirname(log)}/deny`, '');
+assert.equal(await agents[0].recall(cwd, 'retry delivery', sub), '');
+unlinkSync(`${dirname(log)}/deny`);
+assert.ok((await agents[1].recall(cwd, 'retry delivery', sub)).includes('/company/decisions/retry.md'));
 EOF
 
 response() { mv "$case_dir/fake/$1" "$case_dir/fake/response"; }

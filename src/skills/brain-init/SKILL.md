@@ -117,6 +117,21 @@ the agent's model.
 {{/if}}
 Provisional entries are hypotheses to verify. The hook sends no prompt text
 to Brain. The setting covers all linked worktrees. Only enable it with the user's explicit consent.
+{{#if claude-code,omp}}
+
+Before asking, say how subagents are covered, and that they can be left out while prompts keep their excerpts:
+{{#if claude-code}}
+
+- Subagents get excerpts only in a permission mode other than auto, which is Claude Code's default in
+  interactive sessions. In auto mode they still get the fixed line that this repository uses Brain.
+- The excerpts are added by rewriting the Agent call. If another plugin's or the user's own hook rewrites the
+  same call, for example to set its model or restrict its prompt, Claude Code keeps only one of the two
+  changes. Ask whether they have such a hook; if so, leave subagents out.
+{{/if}}
+
+`git config --local hep.brainRecallSubagents false` leaves subagents out;
+`git config --local --unset-all hep.brainRecallSubagents` includes them again.
+{{/if}}
 
 Confirm the workspace and `project` slug in `.brain.yaml`. Run
 `hep brain scope show /company --env {{env}} --json`. Use the returned `id` and confirmed

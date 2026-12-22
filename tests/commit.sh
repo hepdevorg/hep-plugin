@@ -58,6 +58,8 @@ for harness in codex copilot; do
   commit one
   check "commit ($harness): nothing when the output names no new commit, as after a failure" \
     eq "$(committed "$harness" "$session,$command,\"tool_response\":\"nothing to commit\"")" ''
+  check "commit ($harness): nothing after a quiet commit, which a quiet failure looks like" \
+    eq "$(committed "$harness" "$session,\"tool_input\":{\"command\":\"git commit -qm one\"},\"tool_response\":\"\"")" ''
   sha=$(git -C "$case_dir/project" rev-parse --short HEAD)
   text=$(committed "$harness" "$session,$command,\"tool_response\":\"[main (root-commit) $sha] one\\\\n\"")
   check "commit ($harness): suggests its own skill" contains "$text" "capture it with $skill"

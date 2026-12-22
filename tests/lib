@@ -343,7 +343,7 @@ assert.deepEqual(await model(saved), [question, reference, ...history]);
 assert.deepEqual(await model([...saved, ...tools]), [question, reference, ...history, ...tools]);
 assert.equal(await model([...saved, ...tools, user("unrelated", 2)]), undefined);
 assert.deepEqual(resolver.calls, [{ cwd, prompt }]);
-assert.deepEqual(resolver.options, [{ reuse: false, quiet: false }], "a person's prompt reads Brain afresh");
+assert.deepEqual(resolver.options, [{ subagent: false }], "a person's prompt reads Brain afresh");
 
 // A background result wakes the agent after its turn ended, and compaction can summarize the prompt.
 await emit("agent_end");
@@ -406,7 +406,7 @@ if (omp) {
   await begin("assignment", "interactive", sub);
   assert.deepEqual(await model([assignment], sub), [assignment, taskReference]);
   assert.deepEqual(resolver.calls.at(-1), { cwd, prompt: "assignment" });
-  assert.deepEqual(resolver.options.at(-1), { reuse: true, quiet: true });
+  assert.deepEqual(resolver.options.at(-1), { subagent: true });
   const count = resolver.calls.length;
   const later = { ...user("one more thing", 8), attribution: "agent" };
   await begin("one more thing", "interactive", sub);

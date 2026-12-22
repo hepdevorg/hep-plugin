@@ -355,7 +355,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   }
 
   spew("$out/env", "$env\n");
-  copy_executable("$src/scripts/commit", "$out/scripts/commit") if $claude || $codex || $copilot;
+  if ($claude || $codex || $copilot) {
+    copy_executable("$src/scripts/$_", "$out/scripts/$_") for qw(commit subagent);
+  }
   if ($claude || $copilot) {
     spew("$out/scripts/prompt.mjs", slurp("$src/scripts/prompt.mjs"));
     copy_executable("$src/scripts/prompt", "$out/scripts/prompt");
@@ -435,10 +437,11 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
         websiteURL => $manifest->{homepage},
       },
     }));
-    my $hook = sub { { hooks => [{ type => 'command', command => qq{sh "\${PLUGIN_ROOT}/scripts/$_[0]" codex}, timeout => 5 }] } };
+    # As in every hooks.json with a blocking event: a script that is gone must not exit 2, which blocks.
+    my $hook = sub { { hooks => [{ type => 'command', command => qq{sh -c '[ ! -r "\$1" ] || sh "\$@" || :' sh "\${PLUGIN_ROOT}/scripts/$_[0]" codex}, timeout => 5 }] } };
     spew("$out/hooks/hooks.json", json_text({ hooks => {
       SessionStart => [$hook->('session-start')],
-      SubagentStart => [$hook->('session-start')],
+      SubagentStart => [$hook->('subagent')],
       PostToolUse => [{ matcher => '^Bash$', %{ $hook->('commit') } }],
     } }));
   } elsif ($claude) {

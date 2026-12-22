@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${PLUGIN_ROOT}/scripts/commit\" codex",
+            "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/commit\" codex",
             "timeout": 5
           }
         ],
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${PLUGIN_ROOT}/scripts/session-start\" codex",
+            "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/session-start\" codex",
             "timeout": 5
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${PLUGIN_ROOT}/scripts/session-start\" codex",
+            "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/subagent\" codex",
             "timeout": 5
           }
         ]

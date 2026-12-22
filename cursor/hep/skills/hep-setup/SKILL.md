@@ -82,8 +82,10 @@ run `/mcp list` in Cursor CLI, select `hepm` (its identifier is `plugin-hep-hepm
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
 Separate hidden or deferred tools from missing registration and denied access. On a connected grant,
 with permission read `hepm://workspace/identity` via MCP `resources/read` as in Doctor. A confirmed
-workspace alone does not prove a product read. For hepm only, finish here. Otherwise a pending or
-unavailable connection need not block an independent CLI-only action.
+workspace alone does not prove a product read. A pending or unavailable connection need not block an
+independent CLI-only action.
+
+For hepm only, finish here.
 
 ## Optional Registry skills
 
