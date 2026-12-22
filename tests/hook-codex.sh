@@ -42,7 +42,7 @@ for kind in SubagentStart:explorer SessionStart:; do
     (cd "$case_dir/project" && env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" \
       PLUGIN_DATA="$case_dir/data" sh "$case_dir/plugin/scripts/$script" codex) > "$case_dir/out"
   check "Codex: ${kind%%:*} answers with its own event name" \
-    contains "$(cat "$case_dir/out")" "\"hookEventName\":\"${kind%%:*}\",\"additionalContext\":\"This repository keeps its decisions and verified fixes in hepos Brain."
+    contains "$(cat "$case_dir/out")" "\"hookEventName\":\"${kind%%:*}\",\"additionalContext\":\"This repository keeps its decisions and verified fixes in hepos Brain (prod)."
 done
 
 for attempt in first repeated; do

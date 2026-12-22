@@ -1,4 +1,4 @@
-import { hep, hepCommand } from "./cli.js";
+import { hep } from "./cli.js";
 
 const description = "Check hepos ({{env}}) and show setup steps";
 {{#if qa}}
@@ -19,12 +19,6 @@ const topics = {
 // Fixed text for the system prompt. OpenClaw sends it to every surface, so it holds no
 // Brain content or local state, and says where recall must wait for the owner.
 const brainGuidance = "{{brain_guidance}}";
-const brainGuidanceCli = "{{brain_guidance_cli}}";
-
-function guidance() {
-  const command = hepCommand();
-  return command ? brainGuidanceCli.replace("`hep ", `\`${command} `) : brainGuidance;
-}
 const choices = Object.keys(topics).join(" | ");
 const descriptor = { name: "{{plugin}}", description, hasSubcommands: false };
 
@@ -123,7 +117,7 @@ export function registerCommands(api) {
   const server = api.config?.mcp?.servers?.["{{hepm}}"];
   api.registerCommand({
     name: "{{plugin}}", description, acceptsArgs: true, requireAuth: true, handler: chat,
-    ...(server && server.enabled !== false ? { agentPromptGuidance: [guidance()] } : {}),
+    ...(server && server.enabled !== false ? { agentPromptGuidance: [brainGuidance] } : {}),
   });
   api.registerCli(({ program, config }) => {
     program.command("{{plugin}}")

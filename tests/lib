@@ -429,7 +429,7 @@ for (const agent of [undefined, { kind: "sub" }]) {
   const [base, line, ...rest] = await systemPrompt(nested, agent);
   assert.equal(base, "base");
   assert.deepEqual(rest, []);
-  assert.match(line, /^# hepos Brain\nThis repository .*MUST recall them first.*needs no request/);
+  assert.match(line, /^# hepos Brain \((?:prod|qa)\)\nThis repository .*MUST recall them first.*needs no request/);
   assert.ok(line.includes("`brain_recall`, project `shop`") && !line.includes("hep brain recall"), "no command without hep");
   assert.ok(line.includes(`${plugin}-brain skill`) && !line.includes("private-canary") && !line.includes(cwd));
 }
@@ -440,8 +440,14 @@ for (const [project, expected] of [["shop", "shop"], ["'shop' # ours", "shop"], 
   ["`id`"], ["shop --json"], ["-x"], ["Shop"], [""], ["'shop"], ["\n  project: shop"]]) {
   fs.writeFileSync(`${cwd}/.brain.yaml`, `version: 1\nproject: ${project}\n`);
   const [, line] = await systemPrompt(nested);
-  assert.ok(line.includes(`\`hep brain recall --env ${environment}${expected ? ` --project ${expected}` : ""} '<question>'\``), project);
+  assert.ok(line.includes(`\`hep brain recall --env ${environment}${expected ? ` --project ${expected}` : ""} '<keywords>'\``), project);
 }
+fs.writeFileSync(`${cwd}/.brain.yaml`, `${"x: y\n".repeat(4000)}project: shop\n`);
+assert.ok(!(await systemPrompt(nested))[1].includes("shop"), "an outsized file is not read");
+fs.writeFileSync(`${cwd}/.brain.yaml`, "project: shop\n");
+const [, named] = await systemPrompt(nested);
+assert.ok(named.startsWith(`# hepos Brain (${environment})\n`) && named.includes("use only the environment this repository belongs to"));
+assert.ok(named.includes("'<keywords>'`, with a few search words of your own: letters, digits and spaces only."));
 process.env.PATH = path;
 fs.mkdirSync(`${process.env.HOME}/.local/bin`, { recursive: true });
 fs.writeFileSync(`${process.env.HOME}/.local/bin/hep`, "");

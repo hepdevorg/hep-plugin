@@ -16,6 +16,7 @@ done
 [ -e "$dir/.brain.yaml" ] || exit 0
 
 read -r env < "${0%/*}/../env" || exit 0
+[ -r "${0%/*}/brain-line" ] || exit 0
 # shellcheck source=src/scripts/brain-line
 . "${0%/*}/brain-line"
 brain_line "$dir" "$env"

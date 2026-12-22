@@ -125,11 +125,8 @@ test("the agent is told to recall from Brain, without reading any, only once hep
   assert.deepEqual(rest, []);
   assert.match(text, /private session with the owner, use it by default.*brain_recall.*hep-qa-brain skill/);
   assert.match(text, /any session others can read, use Brain only when the owner asks/);
-  assert.match(text, /Without that tool run in a terminal: `hep brain recall --env qa '<question>'`/);
-  rmSync(join(fixture.dir, "hep"));
-  assert.doesNotMatch(guidance({ "hepm-qa": {} })[0], /hep brain recall/);
-  fixture.install("exit 1", ".local/bin");
-  assert.match(guidance({ "hepm-qa": {} })[0], /`~\/\.local\/bin\/hep brain recall --env qa/);
+  // A shell command would use the host owner's own sign-in, whichever agent runs it.
+  assert.doesNotMatch(text, /hep brain|terminal|shell/);
   assert.deepEqual(fixture.calls(), []);
 });
 

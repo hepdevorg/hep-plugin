@@ -72,31 +72,6 @@ assert 'limited' in mcp(command='hep', args='mcp serve --server hepm --env qa --
 assert 'disabled' in mcp(url='https://gw.mcp.qa.hep.dev/', auth='oauth', enabled=False)
 PY
 
-check 'Hermes names the hep command for recall only where hep is, without running it' run_python "$python" <<'PY'
-import os, runpy, sys, types
-from pathlib import Path
-
-servers = {'hepm-qa': {}}
-config = types.ModuleType('hermes_cli.config')
-config.load_config_readonly = lambda: {'mcp_servers': servers}
-sys.modules.update({'hermes_cli': types.ModuleType('hermes_cli'), 'hermes_cli.config': config})
-guidance = runpy.run_path(str(Path(sys.argv[1]) / 'hep-qa/__init__.py'))['_brain_guidance']
-calls = Path.home() / 'calls'
-before = calls.read_text()
-assert "Without that tool run in a terminal: `hep brain recall --env qa '<question>'`." in guidance(None)
-os.environ['PATH'] = '/usr/bin:/bin'
-assert 'brain_recall' in guidance(None) and 'hep brain recall' not in guidance(None)
-local = Path.home() / '.local/bin/hep'
-local.parent.mkdir(parents=True)
-local.write_text('')
-local.chmod(0o700)
-assert '`~/.local/bin/hep brain recall --env qa' in guidance(None)
-assert calls.read_text() == before
-local.unlink()
-servers.clear()
-assert guidance(None) == ''
-PY
-
 if [ -n "${HERMES_PYTHON:-}" ]; then
   check 'Hermes Agent isolates environments, resolves skills, filters catalog and refreshes login' run_python "$HERMES_PYTHON" <<'PY'
 import json, os, sys
@@ -136,7 +111,7 @@ text, = sections().values()
 assert 'private session with the owner, use it by default' in text and 'follow the hep-qa:hep-qa-brain skill' in text
 assert json.loads(skill_view('hep-qa:hep-qa-brain'))['success']
 assert 'any session others can read, use Brain only when the owner asks' in text
-assert "Without that tool run in a terminal: `hep brain recall --env qa '<question>'`" in text
+assert 'hep brain' not in text
 for plugin in ('hep', 'hep-qa'):
     assert 'private input' not in get_plugin_command_handler(plugin)('doctor private input')
     qualified = f'{plugin}:{plugin}-setup'

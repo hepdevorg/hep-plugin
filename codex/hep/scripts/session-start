@@ -386,6 +386,8 @@ use_brain() {
     claude-code | codex) brain=$(skill hepos-brain) ;;
     *) brain=$(skill brain) ;;
   esac
+  # A partial install loses this line only: dash ends the script when it cannot open a sourced file.
+  [ -r "$plugin_root/scripts/brain-line" ] || return
   # shellcheck source=src/scripts/brain-line
   . "$plugin_root/scripts/brain-line"
   brain_line "$repo" "$env"

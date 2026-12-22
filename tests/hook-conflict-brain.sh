@@ -76,10 +76,10 @@ run_hook
 check 'Brain offer: not where .brain.yaml exists' lacks "$context" 'brain-init'
 check 'Brain in use: a statement that agents recall without a request' contains "$context" 'recall them first, also to answer a question; this needs no request'
 check 'Brain in use: names the tool, the skill and, without a project, a command that still runs' contains "$context" \
-  "They call the tool brain_recall. Without that tool they run in a shell: \`hep brain recall --env prod '<question>'\`. /hep:hepos-brain has the details."
+  "They call the tool brain_recall. Without that tool they run this in a shell, with a few search words of their own, letters, digits and spaces only: \`hep brain recall --env prod '<keywords>'\`. With hep and hep-qa both loaded, only the environment this repository belongs to counts. /hep:hepos-brain has the details."
 echo 'project: shop' > "$case_dir/project/.brain.yaml"
 run_hook
-check 'Brain in use: the command to copy has the environment and the project' contains "$context" "\`hep brain recall --env prod --project shop '<question>'\`"
+check 'Brain in use: the command to copy has the environment and the project' contains "$context" "\`hep brain recall --env prod --project shop '<keywords>'\`"
 check 'Brain in use: no project path in context' lacks "$context" "$case_dir"
 run_hook
 check 'Brain in use: every new session hears it' contains "$context" 'brain_recall'
@@ -106,7 +106,7 @@ subagent() { # subagent <JSON fields>: Claude Code's SubagentStart; sets context
   printf '{"session_id":"s-1","cwd":"%s","hook_event_name":"SubagentStart","agent_id":"a-1",%s}\n' "$case_dir/project" "$1" |
     env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
       CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" \
-      sh "$case_dir/plugin/scripts/subagent" > "$case_dir/out"
+      sh "$case_dir/plugin/scripts/subagent" > "$case_dir/out" 2> "$case_dir/err"
   context=$("$python" -c '
 import json, sys
 text = sys.stdin.read()
@@ -125,7 +125,7 @@ for kind in Explore Plan general-purpose my-plugin:reviewer; do
   check "subagent $kind: hears that recall needs no request" contains "$context" 'this needs no request'
 done
 check 'subagent: hears both ways to recall' contains "$context" \
-  "They call the tool brain_recall with project shop. Without that tool they run in a shell: \`hep brain recall --env prod --project shop '<question>'\`."
+  "They call the tool brain_recall with project shop. Without that tool they run this in a shell, with a few search words of their own, letters, digits and spaces only: \`hep brain recall --env prod --project shop '<keywords>'\`."
 check 'subagent: one fixed line with only the project from the repository' eq "$(lines "$context"):$(lacks "$context" private-canary && echo ok)" '1:ok'
 subagent '"agent_type":"fork"'
 check 'subagent: a fork has the conversation, and its Brain line, already' eq "$context" ''
@@ -134,11 +134,18 @@ for row in shop:"'shop'" shop:'"shop" # ours' "$slug_63:$slug_63" :"${slug_63}0"
   printf 'version: 1\nproject: %s\n' "${row#*:}" > "$case_dir/project/.brain.yaml"
   subagent '"agent_type":"Explore"'
   expected=${row%%:*}
-  check "subagent: from \"project: ${row#*:}\" takes ${expected:-nothing}" contains "$context" "\`hep brain recall --env prod${expected:+ --project $expected} '<question>'\`"
+  check "subagent: from \"project: ${row#*:}\" takes ${expected:-nothing}" contains "$context" "\`hep brain recall --env prod${expected:+ --project $expected} '<keywords>'\`"
 done
 printf 'include:\n  project: nested\n' > "$case_dir/project/.brain.yaml"
 subagent '"agent_type":"Explore"'
 check 'subagent: a nested project key is not the project' lacks "$context" '--project'
+for shape in 'x: y\n' 'x'; do # 8 MB of rows, then in one row
+  "$python" -c 'import sys; print(sys.argv[1].encode().decode("unicode_escape") * (8000000 // len(sys.argv[1])) + "\nproject: shop")' "$shape" > "$case_dir/project/.brain.yaml"
+  started=$(now_ms)
+  subagent '"agent_type":"Explore"'
+  check 'subagent: an outsized .brain.yaml costs the project, not the line' eq "$(lacks "$context" '--project' && contains "$context" 'hep brain recall --env prod' && echo ok)" ok
+  check 'subagent: … and no time' test "$(($(now_ms) - started))" -lt 1000
+done
 rm "$case_dir/project/.brain.yaml" && mkfifo "$case_dir/project/.brain.yaml"
 subagent '"agent_type":"Explore"'
 check 'subagent: never waits on a .brain.yaml that is no file' contains "$context" 'brain_recall'
@@ -146,9 +153,18 @@ rm "$case_dir/project/.brain.yaml" && echo 'project: shop' > "$case_dir/project/
 mkdir -p "$case_dir/project/packages/nested"
 mv "$case_dir/project" "$case_dir/repository" && ln -s "$case_dir/repository/packages/nested" "$case_dir/project"
 (cd -P "$case_dir/project" && printf '{"cwd":"%s","agent_type":"Explore"}' "$PWD" | PATH='' /bin/sh "$case_dir/plugin/scripts/subagent" 2>&1) > "$case_dir/out"
-check 'subagent: starts nothing but cat' contains "$(cat "$case_dir/out")" 'cat'
+check 'subagent: starts nothing but cat and, for the size of .brain.yaml, find' contains "$(cat "$case_dir/out")" 'cat'
 subagent '"agent_type":"Explore","x":"\"cwd\":\"/nowhere\""'
 check 'subagent: starts no hep' test ! -e "$case_dir/fake/calls"
+
+new_case brain-partial
+git init -q "$case_dir/project"
+echo 'project: shop' > "$case_dir/project/.brain.yaml"
+rm "$case_dir/plugin/scripts/brain-line" "$case_dir/bin/hep"
+run_hook
+check 'partial install: without brain-line the session start loses only that line' eq "$status:$(lacks "$context" brain_recall && contains "$context" '/hep:setup' && echo ok)" 0:ok
+subagent '"agent_type":"Explore"'
+check 'partial install: a subagent hears nothing and no error' eq "$context:$(cat "$case_dir/err")" ':'
 
 new_case brain-codex codex/hep
 status_json prod "$codex_install" > "$case_dir/fake/status-prod.json"

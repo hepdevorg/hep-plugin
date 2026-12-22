@@ -75,7 +75,8 @@ Claude Code asks before each Brain read and refuses it in unattended runs. After
 `brain_get` (`hep install brain --harness claude-code`, in a hep that has it). Writes still ask. Without
 hepm agents run `hep brain recall` instead, which those rules do not cover: Claude Code asks for it too, and
 refuses it in `claude -p`, subagents included. To allow it, add `Bash(hep brain recall *)` to
-`permissions.allow` in your user settings. It only reads.
+`permissions.allow` in your user settings, or `Bash(~/.local/bin/hep brain recall *)` where `hep` is not on
+`PATH`. It only reads.
 
 ### omp
 
@@ -368,7 +369,8 @@ profile or agent, channels included.
 Once `hepm` is configured, both plugins tell the agent to use Brain by default: in a private session
 with you it recalls before relevant work without being asked, and where others can read the session it
 uses Brain only when you ask. **This is an instruction to the model, not a block**: whoever can use
-the agent's tools can still ask for Brain content, so keep `hepm` off agents you share. Restart after
+the agent's tools can still ask for Brain content, so keep `hepm`, and terminal access to a signed-in `hep`,
+off agents you share. Restart after
 adding or removing `hepm`; a Hermes session keeps the text it started with. The plugins add no session
 notices and no [automatic task recall](#automatic-task-recall), whose Brain excerpts could reach a channel.
 
@@ -596,7 +598,7 @@ request to remember a decline suppresses future Brain offers across profiles for
 
 In a repository with `.brain.yaml` the agent also gets a Brain line: a fixed statement that its agents
 recall from Brain before relevant work and that this needs no request. It names hepm's `brain_recall` and, where
-`hep` is installed, the command to use without it: `hep brain recall --env prod --project <slug> '<question>'`
+`hep` is installed, the command to use without it: `hep brain recall --env prod --project <slug> '<keywords>'`
 (`--env qa` for `hep-qa`). The slug is the only thing it takes from `.brain.yaml`, and only when it is a valid
 one. It adds no Brain content and needs neither `hep` nor a Gateway install. The session start adds it, and again after `/clear` or compaction where the harness
 reports them. In omp and Pi, whose notices go to you, the extension adds it to the system prompt instead, with
@@ -707,7 +709,7 @@ Cursor CLI catalogs, listing the plugins of the omp one) and the root `package.j
 
 Own skills are templates. `{{name}}` is replaced by a value of the plugin being written: `plugin`,
 `other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (`hep`, and `hep-qa` in Copilot CLI,
-Cursor CLI, Hermes and OpenClaw), `brain_guidance` and `brain_guidance_cli` (the system prompt text of Hermes and OpenClaw, without and with `hep`),
+Cursor CLI, Hermes and OpenClaw), `brain_guidance` (the system prompt text of Hermes and OpenClaw),
 `hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `accounts_console` (hepos
 Accounts' console origin), `provider` (the Gateway's
 model provider, `hep` or `hep-qa-infra`), `data` (the session start's
