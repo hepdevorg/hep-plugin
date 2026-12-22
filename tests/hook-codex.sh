@@ -31,7 +31,7 @@ for source in clear compact resume; do
   if [ "$source" = resume ]; then
     check 'Codex: a resumed session still has the Brain instruction' eq "$context" ''
   else
-    check "Codex: $source brings back the Brain instruction" contains "$context" 'brain_recall or $hep:hepos-brain'
+    check "Codex: $source brings back the Brain instruction" contains "$context" '$hep:hepos-brain has the details'
     check "Codex: $source brings back nothing else" eq "$(lines "$context")" 1
   fi
 done
@@ -42,7 +42,7 @@ for kind in SubagentStart:explorer SessionStart:; do
     (cd "$case_dir/project" && env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" \
       PLUGIN_DATA="$case_dir/data" sh "$case_dir/plugin/scripts/$script" codex) > "$case_dir/out"
   check "Codex: ${kind%%:*} answers with its own event name" \
-    contains "$(cat "$case_dir/out")" "\"hookEventName\":\"${kind%%:*}\",\"additionalContext\":\"This repository uses hepos Brain."
+    contains "$(cat "$case_dir/out")" "\"hookEventName\":\"${kind%%:*}\",\"additionalContext\":\"This repository keeps its decisions and verified fixes in hepos Brain (prod)."
 done
 
 for attempt in first repeated; do

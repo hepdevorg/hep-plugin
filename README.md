@@ -72,7 +72,11 @@ Where the Claude Code plugin works:
 
 Claude Code asks before each Brain read and refuses it in unattended runs. After hepm is connected,
 `/hep:setup` offers to allow the four read tools `brain_recall`, `brain_search`, `brain_related` and
-`brain_get` (`hep install brain --harness claude-code`, in a hep that has it). Writes still ask.
+`brain_get` (`hep install brain --harness claude-code`, in a hep that has it). Writes still ask. Without
+hepm agents run `hep brain recall` instead, which those rules do not cover: Claude Code asks for it too, and
+refuses it in `claude -p`, subagents included. To allow it, add `Bash(hep brain recall *)` to
+`permissions.allow` in your user settings, or `Bash(~/.local/bin/hep brain recall *)` where `hep` is not on
+`PATH`. It only reads.
 
 ### omp
 
@@ -365,7 +369,8 @@ profile or agent, channels included.
 Once `hepm` is configured, both plugins tell the agent to use Brain by default: in a private session
 with you it recalls before relevant work without being asked, and where others can read the session it
 uses Brain only when you ask. **This is an instruction to the model, not a block**: whoever can use
-the agent's tools can still ask for Brain content, so keep `hepm` off agents you share. Restart after
+the agent's tools can still ask for Brain content, so keep `hepm`, and terminal access to a signed-in `hep`,
+off agents you share. Restart after
 adding or removing `hepm`; a Hermes session keeps the text it started with. The plugins add no session
 notices and no [automatic task recall](#automatic-task-recall), whose Brain excerpts could reach a channel.
 
@@ -592,8 +597,10 @@ status report to recommend a repair. An offer sent to a harness is not a decisio
 request to remember a decline suppresses future Brain offers across profiles for that repository.
 
 In a repository with `.brain.yaml` the agent also gets a Brain line: a fixed statement that its agents
-recall from Brain before relevant work and that this needs no request. It adds no Brain content and needs neither
-`hep` nor a Gateway install. The session start adds it, and again after `/clear` or compaction where the harness
+recall from Brain before relevant work and that this needs no request. It names hepm's `brain_recall` and, where
+`hep` is installed, the command to use without it: `hep brain recall --env prod --project <slug> '<keywords>'`
+(`--env qa` for `hep-qa`). The slug is the only thing it takes from `.brain.yaml`, and only when it is a valid
+one. It adds no Brain content and needs neither `hep` nor a Gateway install. The session start adds it, and again after `/clear` or compaction where the harness
 reports them. In omp and Pi, whose notices go to you, the extension adds it to the system prompt instead, with
 nothing to see. Subagents get it in Claude Code, omp, Codex and Copilot CLI (not Copilot's built-in
 `general-purpose`, which runs no subagent hook).
@@ -646,7 +653,7 @@ src/                              the Plugin source; edit only here
   plugin.json                       hep's Claude Code manifest: name and version
   omp-marketplace.json              the omp catalog, without sources and versions
   hooks/hooks.json                  Claude Code's hooks
-  scripts/                          session-start, the subagent's Brain line, task recall, the commit note, brain-decline (Claude Code only)
+  scripts/                          session-start, the Brain line (brain-line, subagent), task recall, the commit note, brain-decline (Claude Code only)
   extension.ts                      the omp and Pi extension (a template)
   opencode.ts                       the OpenCode plugin's server part (a template)
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)

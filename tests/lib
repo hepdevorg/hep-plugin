@@ -415,19 +415,43 @@ if (omp) {
   assert.equal(resolver.calls.length, count);
 }
 
-// The Brain line: fixed text for every agent, only in a repository with .brain.yaml.
+// The Brain line: for every agent, only in a repository with .brain.yaml, with nothing of it but the project.
 const nested = `${cwd}/packages/api`;
 fs.mkdirSync(nested, { recursive: true });
 fs.mkdirSync(`${cwd}/.git`);
 assert.deepEqual(await systemPrompt(nested), ["base"]);
-fs.writeFileSync(`${cwd}/.brain.yaml`, "project: private-canary\n");
+fs.writeFileSync(`${cwd}/.brain.yaml`, "version: 1\nproject: shop\ninclude:\n  - scope: /private-canary\n");
+const environment = plugin === "hep" ? "prod" : "qa";
+const bin = `${cwd}/../line-bin`;
+fs.mkdirSync(bin, { recursive: true });
+const path = process.env.PATH;
 for (const agent of [undefined, { kind: "sub" }]) {
   const [base, line, ...rest] = await systemPrompt(nested, agent);
   assert.equal(base, "base");
   assert.deepEqual(rest, []);
-  assert.match(line, /^This repository uses hepos Brain\..*brain_recall.*needs no request/);
+  assert.match(line, /^# hepos Brain \((?:prod|qa)\)\nThis repository .*MUST recall them first.*needs no request/);
+  assert.ok(line.includes("`brain_recall`, project `shop`") && !line.includes("hep brain recall"), "no command without hep");
   assert.ok(line.includes(`${plugin}-brain skill`) && !line.includes("private-canary") && !line.includes(cwd));
 }
+fs.writeFileSync(`${bin}/hep`, "");
+process.env.PATH = `${path}:${bin}`;
+const slug = "a".repeat(63);
+for (const [project, expected] of [["shop", "shop"], ["'shop' # ours", "shop"], ['"shop"\r', "shop"], [slug, slug], [`${slug}a`], ["$(id)"],
+  ["`id`"], ["shop --json"], ["-x"], ["Shop"], [""], ["'shop"], ["\n  project: shop"]]) {
+  fs.writeFileSync(`${cwd}/.brain.yaml`, `version: 1\nproject: ${project}\n`);
+  const [, line] = await systemPrompt(nested);
+  assert.ok(line.includes(`\`hep brain recall --env ${environment}${expected ? ` --project ${expected}` : ""} '<keywords>'\``), project);
+}
+fs.writeFileSync(`${cwd}/.brain.yaml`, `${"x: y\n".repeat(4000)}project: shop\n`);
+assert.ok(!(await systemPrompt(nested))[1].includes("shop"), "an outsized file is not read");
+fs.writeFileSync(`${cwd}/.brain.yaml`, "project: shop\n");
+const [, named] = await systemPrompt(nested);
+assert.ok(named.startsWith(`# hepos Brain (${environment})\n`) && named.includes("use only the environment this repository belongs to"));
+assert.ok(named.includes("'<keywords>'`, with a few search words of your own: letters, digits and spaces only."));
+process.env.PATH = path;
+fs.mkdirSync(`${process.env.HOME}/.local/bin`, { recursive: true });
+fs.writeFileSync(`${process.env.HOME}/.local/bin/hep`, "");
+assert.match((await systemPrompt(nested))[1], /`~\/\.local\/bin\/hep brain recall --env/);
 if (!omp) assert.equal((await systemPrompt(cwd, undefined, { messageType: "custom" })).length, 2, "a background run keeps the line");
 fs.mkdirSync(`${nested}/.git`);
 assert.deepEqual(await systemPrompt(nested), ["base"], "a nested repository answers for itself");
