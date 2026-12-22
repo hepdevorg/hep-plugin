@@ -170,10 +170,6 @@ OpenClaw can report `provenance-invalid` for this plugin because its repository 
 commit IDs. That is not proof of tampering, nor to be suppressed: the owner can compare the
 installed commit with the head of the branch it was installed from.
 {{/if}}
-
-For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is incomplete,
-no selection is valid, and installed does not mean loaded. Registry agents are unsupported here;
-review approved ones through hepm. For a deliberate change of picks use `{{skill:setup}}`.
 {{else}}
 {{#if kiro,antigravity}}
 {{harness_name}} keeps its own models. Gateway and Registry installation are unsupported, not broken.
@@ -227,11 +223,18 @@ confirmed sign-in problem in login mode, use the native provider login in this s
 {{/if}}
 {{/if}}
 {{/if}}
+{{/if}}
+{{/if}}
 
+{{#if claude-code,omp,pi,opencode,codex,copilot,cursor,plugin_provider}}
 For Registry {{registry_kinds}}, inspect `registry.packages` for this harness and scope. `pending` is
 incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.
-For requested missing installs or a deliberate change of picks, use the `{{skill:setup}}` skill.
+{{#if plugin_provider}}
+Every surface of the profile or agent, channels included, can load an installed skill: say so before
+suggesting an install.
+Registry agents are unsupported here; review approved ones through hepm.
 {{/if}}
+For requested missing installs or a deliberate change of picks, use the `{{skill:setup}}` skill.
 {{/if}}
 
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use

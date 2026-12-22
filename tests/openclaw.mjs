@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { doctor, registerCommands, workspace } from "../openclaw/hep-qa/commands.js";
 import { discoveryRequest, prepareRuntimeAuthV2, projectRows } from "../openclaw/hep-qa/gateway.js";
 import * as prod from "../openclaw/hep/gateway.js";
@@ -26,8 +27,10 @@ function cli(t) {
   });
   process.env.HOME = process.env.PATH = dir;
   return {
-    install(body) {
-      writeFileSync(join(dir, "hep"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HOME/calls"\n${body}\n`, { mode: 0o700 });
+    dir,
+    install(body, bin = "") {
+      mkdirSync(join(dir, bin), { recursive: true });
+      writeFileSync(join(dir, bin, "hep"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "$HOME/calls"\n${body}\n`, { mode: 0o700 });
     },
     calls() {
       const file = join(dir, "calls");
@@ -92,6 +95,37 @@ test("login profile refreshes at each effect, pins the environment, and suppress
   fixture.install("echo sensitive-stdout; echo sensitive-stderr >&2; exit 5");
   await assert.rejects(prepareRuntimeAuthV2(ctx), error => /sign-in/.test(error.message) && !error.stack.includes("sensitive-"));
   assert.deepEqual(fixture.calls(), Array(3).fill("gateway token --harness openclaw --auth login --env qa --realm qa.hep.dev"));
+});
+
+test("a cancelled turn returns at once and lets hep store a rotated sign-in; hep in ~/.local/bin is found", async t => {
+  const fixture = cli(t);
+  const ctx = { provider, model, apiKey: marker, profileId };
+  fixture.install("trap '/bin/sleep 0.3; : > \"$HOME/stored\"; exit 130' TERM\n/bin/sleep 10 > /dev/null 2>&1 &\nwait", ".local/bin");
+  const started = Date.now();
+  await assert.rejects(prepareRuntimeAuthV2({ ...ctx, signal: AbortSignal.timeout(500) }));
+  assert.ok(Date.now() - started < 3000);
+  for (let i = 0; i < 60 && !existsSync(join(fixture.dir, "stored")); i++) await sleep(50);
+  assert.ok(existsSync(join(fixture.dir, "stored")));
+  fixture.install("echo temporary", ".local/bin");
+  assert.equal((await prepareRuntimeAuthV2(ctx)).apiKey, "temporary");
+});
+
+test("the agent is told to recall from Brain, without reading any, only once hepm is configured", async t => {
+  const fixture = cli(t);
+  fixture.install("echo private");
+  const guidance = servers => {
+    let command;
+    registerCommands({ config: { mcp: { servers } }, registerCommand(value) { command = value; }, registerCli() {} });
+    return command.agentPromptGuidance;
+  };
+  assert.equal(guidance({}), undefined);
+  assert.equal(guidance({ hepm: {} }), undefined); // prod's server, not this plugin's
+  assert.equal(guidance({ "hepm-qa": { enabled: false } }), undefined);
+  const [text, ...rest] = guidance({ "hepm-qa": {} });
+  assert.deepEqual(rest, []);
+  assert.match(text, /private session with the owner, use it by default.*brain_recall.*hep-qa-brain skill/);
+  assert.match(text, /any session others can read, use Brain only when the owner asks/);
+  assert.deepEqual(fixture.calls(), []);
 });
 
 test("even authorized direct chat returns guidance without invoking local commands or echoing arguments", async t => {

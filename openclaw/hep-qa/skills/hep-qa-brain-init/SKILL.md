@@ -1,6 +1,6 @@
 ---
 name: hep-qa-brain-init
-description: Set up hepos Brain on request for a trusted local Git repository and choose shared and personal scopes.
+description: Set up hepos Brain for a trusted local Git repository and choose shared and personal scopes.
 ---
 
 # Initialize hepos Brain in this repository
@@ -14,7 +14,7 @@ Confirm the selected CLI workspace and the exact checkout before reading or chan
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
 If the top level already has `.brain.yaml`, offer `hep brain sync --env qa` to refresh its
 instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi, OpenCode and GitHub
-Copilot CLI; here the hepos Brain skill recalls guidance on request.
+Copilot CLI; here recall yourself before relevant work, with the hepos Brain skill.
 
 ## 2. Ask
 

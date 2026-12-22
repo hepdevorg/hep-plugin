@@ -291,6 +291,7 @@ For tools, inspect `hermes mcp list` first. Only if absent, in a private termina
 Don't continue without authentication. For an existing matching server use `hermes mcp login hepm`.
 Run `hermes mcp test hepm` and check the tools in a fresh session.
 `hep install registry --harness hermes` installs approved skills into the profile's `skills` directory.
+If `hermes profile use` saved another profile, set `HERMES_HOME` to its directory first; hep refuses otherwise.
 
 ### OpenClaw
 
@@ -338,14 +339,22 @@ agent.
 In Hermes and OpenClaw use **one** credential source. For CLI login, check that
 `hep gateway token --help` lists your harness, then run `hep login --env prod` privately
 and enable the option above. Do not invoke the token helper yourself. Keep `hep` on the
-host's trusted PATH. Earlier CLIs can use the plugin's scoped key path without this helper.
+trusted machine's `PATH` or in `~/.local/bin`. Earlier CLIs can use the plugin's scoped key path without this helper.
 A CLI workspace switch affects login-backed requests, not native hepm OAuth or independent
 keys. Restart and verify destinations before combining services. Keep slashes inside model IDs.
 
 Do not connect a personal account on a shared bot. Limit who may use the agent and its
 tools **before** sign-in. An installed Registry skill is available on every surface of the
-profile or agent, channels included. The two plugins offer Brain on request only: they add no
-session notices and no [automatic task recall](#automatic-task-recall), which could reach a channel. `mcp` alone
+profile or agent, channels included.
+
+Once `hepm` is configured, both plugins tell the agent to use Brain by default: in a private session
+with you it recalls before relevant work without being asked, and where others can read the session it
+uses Brain only when you ask. **This is an instruction to the model, not a block**: whoever can use
+the agent's tools can still ask for Brain content, so keep `hepm` off agents you share. Restart after
+adding or removing `hepm`; a Hermes session keeps the text it started with. The plugins add no session
+notices and no [automatic task recall](#automatic-task-recall), whose Brain excerpts could reach a channel.
+
+`mcp` alone
 covers registered servers; product tools require `mcp.read` or `mcp.write`. Review these
 permissions at sign-in. Neither plugin requests `mcp.admin`.
 
@@ -452,7 +461,8 @@ Use the matching environment throughout (`--env qa` for `hep-qa`, `--env prod` f
 
 ### hepm
 
-The plugin ships hepm, the hepos MCP Gateway, as its HTTP MCP server `hepm` (`https://gw.mcp.hep.dev/`;
+In Hermes and OpenClaw you add hepm yourself ([Hermes Agent](#hermes-agent), [OpenClaw](#openclaw)). Elsewhere
+the plugin ships hepm, the hepos MCP Gateway, as its HTTP MCP server `hepm` (`https://gw.mcp.hep.dev/`;
 `hep-qa`'s is `https://gw.mcp.qa.hep.dev/`), which the harness signs in to itself with OAuth: in
 Claude Code it is `plugin:hep:hepm`, authenticated once in `/mcp`; in omp it is `hep:hepm`, signed in
 with `/mcp reauth hep:hepm`; Pi reads no plugin `.mcp.json`, so the Pi extension registers it
@@ -507,8 +517,8 @@ keywords to Brain, stores a copy of the response on disk, or records a vote. It 
 `hep` (on `PATH` or in `~/.local/bin`) and, in Claude Code and Copilot CLI, Node.js on `PATH`; without
 Node the hook does nothing. `jq` is only used in the setup example.
 
-Task recall runs in Claude Code, omp, Pi, OpenCode and Copilot CLI; Codex, Cursor, Kiro and Antigravity
-recall guidance only when the agent asks Brain. Claude Code uses `UserPromptSubmit` and Copilot CLI
+Task recall runs in Claude Code, omp, Pi, OpenCode and Copilot CLI; in every other harness the agent
+recalls guidance itself. Claude Code uses `UserPromptSubmit` and Copilot CLI
 `userPromptSubmitted`, which skips subagents and prompts that start a skill. In omp and Pi, references live in model context
 for the current task. In OpenCode, the prompt hook starts the lookup and the context
 hook adds the result only to the corresponding user message. Subagents identified by
@@ -531,6 +541,11 @@ At a fresh start the plugin checks the current setup with a short time limit. A 
 Gateway is optional. Pending or unknown status is not a sign-out. The plugin never reuses a saved
 status report to recommend a repair. An offer sent to a harness is not a decision: only an explicit
 request to remember a decline suppresses future Brain offers across profiles for that repository.
+
+In a repository with `.brain.yaml` the session start tells the agent to recall from Brain before relevant
+work without being asked, even without `hep` or a Gateway install, and again after `/clear` or compaction
+where the harness reports them. It adds no Brain content. It is left out where
+[task recall](#automatic-task-recall) runs, which says so with each prompt, and in omp and Pi, whose notices go to you.
 
 Update checks run in the background; a later start can report a newer release. In Claude Code and
 Copilot CLI a configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
@@ -630,18 +645,20 @@ It also writes `.omp-plugin/marketplace.json`, `.agents/plugins/marketplace.json
 Cursor CLI catalogs, listing the plugins of the omp one) and the root `package.json`, the prod Pi package.
 
 Own skills are templates. `{{name}}` is replaced by a value of the plugin being written: `plugin`,
-`other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (hep and both native provider packages),
+`other_plugin`, `env`, `other_env`, `harness` (hep's harness ID), `harness_name`, `version` (`hep`, and `hep-qa` in Copilot CLI,
+Cursor CLI, Hermes and OpenClaw), `brain_guidance` (the system prompt text of Hermes and OpenClaw),
 `hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `accounts_console` (hepos
 Accounts' console origin), `provider` (the Gateway's
 model provider, `hep` or `hep-qa-infra`), `data` (the session start's
 data directory), `harness_config` and `plugin_update`, except in Kiro and Antigravity `registry_kinds`,
-in Pi and OpenCode `gateway_target` and `gateway_module`, in omp and Pi `registry_flag`, and in Kiro and
+in Pi and OpenCode `gateway_target` and `gateway_module`, in omp, Pi, Cursor CLI, Hermes and OpenClaw
+`registry_flag`, and in Copilot CLI, Cursor CLI, Kiro and
 Antigravity `install_command` (how the user installs the plugin from `main`). `{{skill:<name>}}` becomes
 how the user starts that skill in the harness (`/hep:setup`, `/skill:hep-setup`, `@hep-setup`,
 `$hep:setup`, `/hep-setup`), and fails when the harness does not get it. A line `{{#if <a>,<b>}}` keeps the lines up to `{{else}}` or `{{/if}}` when the plugin's harness,
 environment or `versioned` is one of the names; blocks nest, and each has at most one `{{else}}`. A skill whose frontmatter has
 `harnesses: <harness>…` is written only for those (`reload-models` is Claude Code only). Built-in skills
-are copied as they are, with a host-specific usage note in Hermes and OpenClaw.
+are copied as they are, with a harness-specific usage note in Hermes and OpenClaw.
 In Claude Code and Codex, which prefix a plugin's skills with its name
 themselves, skills keep their names (`/hep:setup`, `$hep:setup`); elsewhere they are
 `<plugin>-<name>`, and a Built-in `hepos-<name>` becomes `<plugin>-<name>`; the folder name always
@@ -671,8 +688,9 @@ OpenCode, which follows `main` too and updates itself at server start and every 
 `opencode plugin update`), Codex, which follows `main` as well, at
 a start after it refreshed the marketplace in the background, or with `codex plugin marketplace upgrade
 hepos`, Kiro, which follows `main`, with **Check for updates** in the Powers panel, and Antigravity,
-which follows `main` too, when the user runs `agy plugin install` with the plugin's URL again. Hermes
-follows `main` with `hermes plugins update`; OpenClaw gets the release from the branch `openclaw` with
+which follows `main` too, when the user runs `agy plugin install` with the plugin's URL again. Copilot CLI
+also follows `main`: `copilot plugin update hep@hepos` installs its latest commit even when the version has
+not changed. Hermes follows `main` with `hermes plugins update`; OpenClaw gets the release from the branch `openclaw` with
 `openclaw plugins update hep`. The
 tag `hep--vX.Y.Z` is
 what the session-start hook and `/hep:doctor` read to tell users a release is out. From a clean
@@ -700,7 +718,9 @@ make check   # the plugins are current, scripts/validate, tests/run, perl -c and
 `tests/run` runs the hook against fake `hep` executables and local git repositories, with no network,
 loads the omp and Pi extensions and the OpenCode plugin into fake omp, Pi and OpenCode APIs, and tests the generator, `scripts/validate`
 (against a fake `claude`) and the release flow. It needs `python3`, `perl`, `git` and Node.js 22.18 or
-later. `tests/run tests/<file>.sh` runs one file. With the Antigravity CLI installed,
+later. `tests/run tests/<file>.sh` runs one file. Set `HERMES_PYTHON` to the Python of a Hermes Agent
+1.0.8 install to also load the plugins in the real Hermes; without it, as in CI, those tests are skipped.
+With the Antigravity CLI installed,
 `agy plugin validate --strict antigravity/hep` checks an Antigravity plugin against its own loader.
 
 To change the Built-in skills, run `scripts/vendor-skills <commit>` with a `hepdevorg/skills` commit:

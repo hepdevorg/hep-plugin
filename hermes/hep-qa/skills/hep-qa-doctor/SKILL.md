@@ -89,9 +89,12 @@ which full model ID is selected and whether a turn succeeded. A CLI install rece
 After a CLI workspace switch, reconnect CLI-backed services and refresh the catalog. A scoped key
 has its own binding. Never inspect its value. For setup use `hep-qa:hep-qa-setup`.
 
-For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is incomplete,
-no selection is valid, and installed does not mean loaded. Registry agents are unsupported here;
-review approved ones through hepm. For a deliberate change of picks use `hep-qa:hep-qa-setup`.
+For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is
+incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.
+Every surface of the profile or agent, channels included, can load an installed skill: say so before
+suggesting an install.
+Registry agents are unsupported here; review approved ones through hepm.
+For requested missing installs or a deliberate change of picks, use the `hep-qa:hep-qa-setup` skill.
 
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
 `hep brain sync --check --env qa` there (exit 4: out of date). Rendered instructions may be

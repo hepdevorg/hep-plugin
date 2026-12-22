@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: scripts/package-branches [--release]
+# Usage: scripts/package-branches [--release | --list]
 #
 # Moves the local package branches to commits whose root is one of HEAD's
 # packages, for harnesses that install a Git repository's root only:
@@ -13,7 +13,8 @@
 # origin branch, so the branch moves forward without a force push, and records
 # the main commit it comes from in a `Source:` trailer; a main that lacks the
 # previous Source is refused, so a branch never goes back to older content.
-# When one branch is refused, none moves. It pushes nothing.
+# When one branch is refused, none moves. It pushes nothing. --list only prints
+# the names of the branches a release moves, one per line.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -25,10 +26,15 @@ fail() {
 }
 
 branches='pi-qa:pi/hep-qa:Pi openclaw-qa:openclaw/hep-qa:OpenClaw'
+released="$branches openclaw:openclaw/hep:OpenClaw"
 case $#:${1:-} in
   0:) ;;
-  1:--release) branches="$branches openclaw:openclaw/hep:OpenClaw" ;;
-  *) fail 'usage: scripts/package-branches [--release]' ;;
+  1:--release) branches=$released ;;
+  1:--list)
+    for entry in $released; do echo "${entry%%:*}"; done
+    exit 0
+    ;;
+  *) fail 'usage: scripts/package-branches [--release | --list]' ;;
 esac
 current=$(git symbolic-ref --quiet --short HEAD) || fail 'HEAD is detached; run it on main'
 [ "$current" = main ] || fail "on branch $current; run it on main"

@@ -9,7 +9,12 @@ cat > "$case_dir/bin/hep" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_HEP/calls"
 if [ -f "$FAKE_HEP/deny" ]; then echo 'private diagnostics' >&2; exit 1; fi
-if [ -f "$FAKE_HEP/hang" ]; then exec sleep 10; fi
+if [ -f "$FAKE_HEP/hang" ]; then
+  # As hep does while it stores a sign-in Accounts already rotated.
+  trap 'sleep 0.5; : > "$FAKE_HEP/stored"; exit 130' TERM
+  sleep 10 > /dev/null 2>&1 &
+  wait
+fi
 cat "$FAKE_HEP/response"
 EOF
 "$python" - "$company" "$case_dir/fake" > "$case_dir/fake/response" <<'PY'
@@ -175,4 +180,6 @@ touch "$case_dir/fake/hang"
 started=$(now_ms)
 check 'a hung CLI yields no context' eq "$(prompt retry)" ''
 check 'timeout leaves room for the host hook' test "$(($(now_ms)-started))" -lt 4800
+sleep 1
+check 'a hep that recall gave up on still stores its sign-in' test -e "$case_dir/fake/stored"
 exit "$failed"

@@ -76,6 +76,9 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
       check "$plugin_dir: Registry installs skills, not agents" \
         eq "$(printf '%s' "$setup" | grep -c -e '--skill <name>,… --yes') $(printf '%s' "$setup" | grep -c -e '--agent <name>')" '1 0'
       check "$plugin_dir: Setup says channels can load an installed skill" contains "$setup" 'channels included'
+      check "$plugin_dir: Doctor says so too" contains "$doctor" 'channels included'
+      check "$plugin_dir: the Brain skill recalls unasked in private and on the owner's request elsewhere" \
+        contains "$(cat "$dir/skills/${prefix}brain/SKILL.md")" 'recall without being asked. Where others can read the session, use Brain only when the owner asks.'
       check "$plugin_dir: no automatic recall, which these hosts could show to others" \
         eq "$(find "$dir" \( -name 'prompt*' -o -name task-recall.mjs \) -print)" ''
       ;;
@@ -353,11 +356,16 @@ mkdir "$stale/src/skills/brain"
 printf -- '---\nname: brain\ndescription: x\n---\n' > "$stale/src/skills/brain/SKILL.md"
 check 'generate: refuses an own skill named like a Built-in one outside Claude Code (brain, hepos-brain)' refuses_generating
 scratch failed
-before=$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents copilot .github/plugin cursor .cursor-plugin kiro antigravity hermes openclaw package.json -type f -exec cksum {} + | sort)
+outputs() { # the generated files and their checksums
+  # shellcheck disable=SC2046 # the generated paths are words
+  (cd "$stale" && find $(scripts/generate --paths) -type f -exec cksum {} + | sort)
+}
+before=$(outputs)
+check 'generate --paths: names every generated path' contains "$before" ' openclaw/hep-qa/index.js'
 printf '\n{{nonesuch}}\n' >> "$stale/src/skills/setup/SKILL.md"
 "$stale/scripts/generate" > /dev/null 2>&1
 check 'generate: a failed run leaves the committed plugins as they were' \
-  eq "$(cd "$stale" && find plugins omp .omp-plugin pi opencode codex .agents copilot .github/plugin cursor .cursor-plugin kiro antigravity hermes openclaw package.json -type f -exec cksum {} + | sort)" "$before"
+  eq "$(outputs)" "$before"
 
 scratch conditions
 mkdir "$stale/src/skills/fixture"

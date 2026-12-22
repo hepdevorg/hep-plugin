@@ -7,6 +7,7 @@ generated_tree
 skills=$work/skills
 git init -q "$skills"
 add_skill "$skills" alpha 'alpha one'
+add_skill "$skills" hepos-brain 'brain one' # Hermes and OpenClaw name it in their system prompt text
 git -C "$skills" add -A && git -C "$skills" commit -q -m one
 first=$(git -C "$skills" rev-parse HEAD)
 add_skill "$skills" gamma 'gamma one'

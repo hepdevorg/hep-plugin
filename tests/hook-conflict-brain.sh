@@ -73,7 +73,37 @@ set_up prod
 git init -q "$case_dir/project"
 : > "$case_dir/project/.brain.yaml"
 run_hook
-check 'Brain offer: not where .brain.yaml exists' eq "$context" ''
+check 'Brain offer: not where .brain.yaml exists' lacks "$context" 'brain-init'
+check 'Brain in use: the agent is told to recall without being asked' \
+  contains "$context" 'Recall its guidance without being asked, with brain_recall or /hep:hepos-brain'
+check 'Brain in use: no project path in context' lacks "$context" "$case_dir"
+run_hook
+check 'Brain in use: every new session hears it' contains "$context" 'brain_recall'
+git -C "$case_dir/project" config --local hep.brainRecall prod:shop:019b1000-0000-7000-8000-000000000000
+run_hook
+check 'Brain in use: without Node.js task recall cannot run, so the agent still hears it' contains "$context" 'brain_recall'
+ln -s "$(command -v node)" "$case_dir/bin/node"
+run_hook
+check 'Brain in use: task recall, which says so with each prompt, replaces it' eq "$context" ''
+git -C "$case_dir/project" config --local hep.brainRecall qa:shop:019b1000-0000-7000-8000-000000000000
+run_hook
+check 'Brain in use: a binding for the other environment does not replace it' contains "$context" 'brain_recall'
+git -C "$case_dir/project" config --local --unset hep.brainRecall
+not_set_up prod
+run_hook
+check 'Brain in use: needs no Gateway install, as hepm signs in separately' contains "$context" 'brain_recall'
+rm "$case_dir/bin/hep"
+run_hook
+check 'Brain in use: needs no hep either' contains "$context" 'brain_recall'
+
+new_case brain-codex codex/hep
+status_json prod "$codex_install" > "$case_dir/fake/status-prod.json"
+git init -q "$case_dir/project"
+: > "$case_dir/project/.brain.yaml"
+git -C "$case_dir/project" config --local hep.brainRecall prod:shop:019b1000-0000-7000-8000-000000000000
+run_codex_hook
+check 'Brain in use: Codex, which has no task recall, hears it even with recall on' \
+  contains "$context" "brain_recall or \$hep:hepos-brain"
 
 new_case brain-not-set-up
 not_set_up prod

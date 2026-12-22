@@ -21,6 +21,21 @@ for source in resume compact fork clear; do
   check "Codex: no repeated CLI offer on $source" eq "$?:$(cat "$case_dir/out")" '0:'
 done
 
+git init -q "$case_dir/project"
+: > "$case_dir/project/.brain.yaml"
+for source in clear compact resume; do
+  printf '{"source":"%s","session_id":"brain-session"}\n' "$source" |
+    (cd "$case_dir/project" && env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" \
+      PLUGIN_DATA="$case_dir/data" sh "$case_dir/plugin/scripts/session-start" codex) > "$case_dir/out"
+  read_context
+  if [ "$source" = resume ]; then
+    check 'Codex: a resumed session still has the Brain instruction' eq "$context" ''
+  else
+    check "Codex: $source brings back the Brain instruction" contains "$context" 'brain_recall or $hep:hepos-brain'
+    check "Codex: $source brings back nothing else" eq "$(lines "$context")" 1
+  fi
+done
+
 for attempt in first repeated; do
   printf '{"source":"startup","session_id":"sample-session"}\n' |
     env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" \

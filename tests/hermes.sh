@@ -11,7 +11,15 @@ printf '%s\n' "$*" >> "$HOME/calls"
 echo 'hidden-value error' >&2
 case "$*" in
   'doctor --harness hermes --env qa --json'|'workspaces list --env qa --json') cat "$HOME/report" ;;
-  'gateway token --harness hermes --auth login --env qa --realm qa.hep.dev') cat "$HOME/token" ;;
+  'gateway token --harness hermes --auth login --env qa --realm qa.hep.dev')
+    if [ -e "$HOME/slow" ]; then
+      # As hep does while it stores a sign-in Accounts already rotated.
+      trap 'sleep 0.3; : > "$HOME/stored"; exit 130' TERM
+      sleep 10 > /dev/null 2>&1 &
+      wait
+    fi
+    cat "$HOME/token"
+    ;;
   *) exit 2 ;;
 esac
 SH
@@ -45,6 +53,8 @@ report = dict(schema_version=1, harness='hermes', environment='qa', observed_at=
                            error='hidden-value', action='hidden-value')])
 assert 'hep login --env qa' in run('doctor', report)
 assert 'inconclusive' in run('doctor', dict(report, environment='prod'))
+outside = dict(id='brain.config', source='checkout', state='unavailable', reason='no_accessible_checkout')
+assert 'inside a Git checkout' in run('doctor', dict(report, checks=[outside]))
 report['checks'] *= 2
 assert 'signed_out' not in run('doctor', report)
 row = dict(name='Acme', id='hidden-value', current=True, email='hidden-value@example.com')
@@ -89,6 +99,18 @@ from hermes_cli.runtime_provider import resolve_runtime_provider
 from tools.skills_tool import skill_view, skills_list
 
 discover_plugins()
+from hermes_cli.plugins import render_system_prompt_sections
+# Brain guidance needs this plugin's hepm, and starts no command.
+def sections():
+    return {s.id: s.content for s in render_system_prompt_sections({'platform': 'cli'})}
+assert not sections()
+(root / 'config.yaml').write_text('plugins:\n  enabled: [hep, hep-qa]\nmcp_servers:\n'
+                                  '  hepm:\n    url: https://gw.mcp.hep.dev/\n    enabled: false\n'
+                                  '  hepm-qa:\n    url: https://gw.mcp.qa.hep.dev/\n')
+text, = sections().values()
+assert 'private session with the owner, use it by default' in text and 'follow the hep-qa:hep-qa-brain skill' in text
+assert json.loads(skill_view('hep-qa:hep-qa-brain'))['success']
+assert 'any session others can read, use Brain only when the owner asks' in text
 for plugin in ('hep', 'hep-qa'):
     assert 'private input' not in get_plugin_command_handler(plugin)('doctor private input')
     qualified = f'{plugin}:{plugin}-setup'
@@ -127,6 +149,18 @@ route = resolve_runtime_provider(requested=qa.name, target_model='hep/virtual/im
 assert route['api_mode'] == 'chat_completions' and route['api_key'] == 'login-token'
 (home / 'token').write_text('rotated')
 assert qa.refresh_runtime_credentials(reason='unauthorized') == ('rotated', 'https://gw.llm.qa.hep.dev/v1')
+# Hermes gives up on a slow refresh without losing the sign-in hep is storing.
+import subprocess, time
+communicate = subprocess.Popen.communicate
+(home / 'slow').touch()
+with patch.object(subprocess.Popen, 'communicate', lambda self, timeout: communicate(self, timeout=timeout / 120)):
+    assert qa.resolve_api_key_secret()[0] == ''
+for _ in range(60):
+    if (home / 'stored').exists():
+        break
+    time.sleep(0.05)
+assert (home / 'stored').exists()
+(home / 'slow').unlink()
 (home / 'token').write_text('private\nunexpected')
 assert qa.resolve_api_key_secret()[0] == ''
 assert get_provider_profile('hep').resolve_api_key_secret()[0] == 'prod-key'

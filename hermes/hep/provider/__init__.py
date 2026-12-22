@@ -22,16 +22,22 @@ MODEL_ID = re.compile(r"[A-Za-z0-9._:/@+-]{1,128}")
 def _login_token():
     hep = shutil.which("hep") or str(Path.home() / ".local/bin/hep")
     try:
-        result = subprocess.run(
+        process = subprocess.Popen(
             [hep, "gateway", "token", "--harness", "hermes", "--auth", "login",
              "--env", "prod", "--realm", "prod"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=15, check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         return ""
-    token = result.stdout.strip()
-    if result.returncode or not re.fullmatch(rb"[!-~]+", token):
+    try:
+        # Above hep's own bound on a token refresh, as hep configures Codex.
+        token = process.communicate(timeout=60)[0].strip()
+    except subprocess.TimeoutExpired:
+        # Not subprocess.run, whose timeout kills: on SIGTERM hep first stores a
+        # sign-in Accounts already rotated. Losing it ends the hepos session.
+        process.terminate()
+        return ""
+    if process.returncode or not re.fullmatch(rb"[!-~]+", token):
         return ""
     return token.decode("ascii")
 

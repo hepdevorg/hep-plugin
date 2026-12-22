@@ -110,7 +110,9 @@ export async function recall(cwd, prompt) {
     const [, env, project, company] = selected;
     if ((await readFile(new URL('../env', import.meta.url), 'utf8')).trim() !== env) return '';
     const args = ['--env', env, 'brain', 'api', 'GET', `/v1/resolve?project=${project}`, '--json'];
-    const options = { cwd, timeout: 2500, maxBuffer: 2 * 1024 * 1024, killSignal: 'SIGKILL' };
+    // The signal gives up at once but only sends SIGTERM: hep may still be storing a
+    // sign-in Accounts already rotated, and losing it ends the hepos session.
+    const options = { cwd, signal: AbortSignal.timeout(2500), maxBuffer: 2 * 1024 * 1024 };
     const { stdout } = await run('hep', args, options).catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return run(join(homedir(), '.local', 'bin', 'hep'), args, options);

@@ -12,10 +12,13 @@ const topics = {
   workspace: "Review hep workspaces list --env {{env}}. Switching affects all CLI sessions and login-backed services, not independent keys.",
   gateway: "List models: openclaw models list --all --provider {{provider}} --refresh\nSelect: /model {{provider}}/<exact-id> (keep nested slashes).",
   hepm: "Use {{hepm}} only on a private host. Check for overrides with openclaw mcp list before enabling tools.",
-  registry: "Review sources before installing skills shared by all agents on the default profile: hep install registry --harness openclaw --env {{env}}\nInspect a skill: openclaw skills info <name> --agent <agent>.",
+  registry: "Review sources first: every agent of the default profile can load an installed skill, channels included. Install: hep install registry --harness openclaw --env {{env}}\nInspect a skill: openclaw skills info <name> --agent <agent>.",
   update: `Git install: openclaw plugins install git:github.com/hepdevorg/hep-plugin@${branch}\nReview the source and capabilities. For Git updates, stop the Gateway, review openclaw plugins update {{plugin}} --dry-run, then run openclaw plugins update {{plugin}}.\nCheck install.gitCommit against the reviewed branch head with openclaw plugins inspect {{plugin}} --json before restarting the Gateway.`,
   brain: "In the intended checkout, review hep brain sync --check --env {{env}}. For a new project use /skill {{plugin}}-brain-init.",
 };
+// Fixed text for the system prompt. OpenClaw sends it to every surface, so it holds no
+// Brain content or local state, and says where recall must wait for the owner.
+const brainGuidance = "{{brain_guidance}}";
 const choices = Object.keys(topics).join(" | ");
 const descriptor = { name: "{{plugin}}", description, hasSubcommands: false };
 
@@ -111,7 +114,11 @@ async function local(topic, config) {
 }
 
 export function registerCommands(api) {
-  api.registerCommand({ name: "{{plugin}}", description, acceptsArgs: true, requireAuth: true, handler: chat });
+  const server = api.config?.mcp?.servers?.["{{hepm}}"];
+  api.registerCommand({
+    name: "{{plugin}}", description, acceptsArgs: true, requireAuth: true, handler: chat,
+    ...(server && server.enabled !== false ? { agentPromptGuidance: [brainGuidance] } : {}),
+  });
   api.registerCli(({ program, config }) => {
     program.command("{{plugin}}")
       .description(description)

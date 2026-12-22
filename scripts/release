@@ -49,9 +49,11 @@ if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
   fail "the tag $tag exists"
 fi
 
-generated='src plugins omp .omp-plugin pi opencode codex .agents/plugins copilot .github/plugin cursor .cursor-plugin kiro antigravity hermes openclaw package.json'
+paths=$(scripts/generate --paths)
+generated="src $(echo "$paths" | tr '\n' ' ')"
 start=$(git rev-parse HEAD)
-package_branches='pi-qa openclaw-qa openclaw'
+names=$(scripts/package-branches --list)
+package_branches=$(echo "$names" | paste -s -d ' ' -)
 branches_before=$(for name in $package_branches; do
   echo "$name $(git rev-parse --verify --quiet "refs/heads/$name" || true)"
 done)

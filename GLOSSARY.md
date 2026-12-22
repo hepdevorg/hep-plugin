@@ -53,11 +53,11 @@ One of Claude Code's built-in Opus, Sonnet or Haiku rows, pointed at a Gateway m
 _Avoid_: alias, default model
 
 **Workspace model**:
-A model the workspace enabled in the Gateway that is offered as an extra row in Claude Code's model picker.
+A model the workspace enabled in the Gateway, offered in the harness's model picker: an extra row in Claude Code, an entry of `providers.json` in Copilot CLI.
 _Avoid_: custom model, extra model
 
 **Model refresh**:
-Rewriting the mapped models and workspace models from the Gateway's current model list.
+Rewriting the models hep configured (Claude Code's mapped and workspace models, Copilot CLI's workspace models) from the Gateway's current model list.
 _Avoid_: reload, sync
 
 **Built-in skill**:

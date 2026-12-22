@@ -22,7 +22,7 @@ if (copilot) {
   process.exit(0);
 }
 const additionalContext = await recall(event.cwd, event.prompt);
-if (additionalContext) {
-  console.log(JSON.stringify(copilot ? { additionalContext } :
-    { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
-}
+// Exit without waiting for a hep that recall gave up on.
+if (!additionalContext) process.exit(0);
+process.stdout.write(`${JSON.stringify(copilot ? { additionalContext } :
+  { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } })}\n`, () => process.exit(0));

@@ -10,7 +10,10 @@ const run = promisify(execFile);
 // Only ENOENT permits a second attempt. A workspace switch may have succeeded
 // even if the caller saw a timeout, an interruption or an incomplete response.
 export async function runHep(args: string[], cwd: string, signal: AbortSignal, timeout: number): Promise<{ code: number; stdout: string }> {
-  const options = { cwd, signal, timeout, maxBuffer: 512 * 1024, killSignal: "SIGKILL", encoding: "utf8" } as const;
+  // Aborting returns at once and sends SIGTERM, never SIGKILL: hep may still be storing
+  // a sign-in Accounts already rotated, and losing it ends the hepos session.
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
+  const options = { cwd, signal: stop, maxBuffer: 512 * 1024, encoding: "utf8" } as const;
   let file = "hep";
   while (!signal.aborted) {
     try {

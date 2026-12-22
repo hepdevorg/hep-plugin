@@ -94,9 +94,12 @@ OpenClaw can report `provenance-invalid` for this plugin because its repository 
 commit IDs. That is not proof of tampering, nor to be suppressed: the owner can compare the
 installed commit with the head of the branch it was installed from.
 
-For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is incomplete,
-no selection is valid, and installed does not mean loaded. Registry agents are unsupported here;
-review approved ones through hepm. For a deliberate change of picks use `/skill hep-qa-setup`.
+For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is
+incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.
+Every surface of the profile or agent, channels included, can load an installed skill: say so before
+suggesting an install.
+Registry agents are unsupported here; review approved ones through hepm.
+For requested missing installs or a deliberate change of picks, use the `/skill hep-qa-setup` skill.
 
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
 `hep brain sync --check --env qa` there (exit 4: out of date). Rendered instructions may be
