@@ -1,5 +1,5 @@
 #!/bin/sh
-# Claude Code and Copilot CLI run this hook on every prompt. Without Node
-# the prompt goes on unchanged instead of failing the hook.
+# Task recall: Claude Code runs this on every prompt, Agent call and scheduled prompt,
+# Copilot CLI on every prompt. Without Node they go on unchanged instead of failing the hook.
 command -v node > /dev/null 2>&1 || exit 0
 exec node "$(dirname -- "$0")/prompt.mjs" "$@"

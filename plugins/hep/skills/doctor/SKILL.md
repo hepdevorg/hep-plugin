@@ -99,6 +99,13 @@ For Registry skills and agents, inspect `registry.packages` for this harness and
 incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.
 For requested missing installs or a deliberate change of picks, use the `/hep:setup` skill.
 
+For Brain's read tools, use the report's `brain.access`. `preapproved` means user settings allow
+`brain_recall`, `brain_search`, `brain_related` and `brain_get`; it does not prove hepm is connected or
+that project or managed rules agree. `approval_required` is an optional skip: Claude Code asks for each
+read and refuses it in unattended runs, which `/hep:setup` can change. For `restricted_by_rule` the
+user's own rule decides; leave it. For `configuration_changed`, rules hep added are gone: ask before
+suggesting Setup. A report without this check comes from an older hep: unknown, not failed.
+
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
 `hep brain sync --check --env prod` there (exit 4: out of date). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `/hep:brain-init` skill.

@@ -99,7 +99,44 @@ function matches(items, evaluation, projectPath, prompt) {
   return refs;
 }
 
-export async function recall(cwd, prompt) {
+// One Brain read by project only, checked against the workspace the person opted in for.
+async function read(cwd, env, project, company) {
+  const args = ['--env', env, 'brain', 'api', 'GET', `/v1/resolve?project=${project}`, '--json'];
+  // The signal gives up at once but only sends SIGTERM: hep may still be storing a
+  // sign-in Accounts already rotated, and losing it ends the hepos session.
+  const options = { cwd, signal: AbortSignal.timeout(2500), maxBuffer: 2 * 1024 * 1024 };
+  const { stdout } = await run('hep', args, options).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return run(join(homedir(), '.local', 'bin', 'hep'), args, options);
+  });
+  const { items, chain, under_evaluation: evaluation = [] } = JSON.parse(stdout);
+  const wrongWorkspace = i => i.scope.path === '/company' && i.scope.id !== company;
+  if (!Array.isArray(chain) || !chain.includes(`/projects/${project}`) || !chain.includes('/company') ||
+      !items.some(i => i.scope.path === '/company' && i.scope.id === company) ||
+      items.some(wrongWorkspace) || evaluation.some(wrongWorkspace)) throw new Error('another workspace');
+  return { items, evaluation };
+}
+
+// Answers of the last 30 s by binding, in memory only. omp evaluates this module again for
+// every subagent, so they are kept on the process.
+const reads = globalThis[Symbol.for('hepos.brain.reads')] ??= new Map();
+const readLifetime = 30_000;
+
+function sharedRead(key, reuse, start) {
+  let result = reuse && reads.get(key);
+  if (!result) {
+    result = start();
+    reads.set(key, result);
+    setTimeout(() => { if (reads.get(key) === result) reads.delete(key); }, readLifetime).unref();
+  }
+  return result;
+}
+
+// The references for a prompt, or '' when there is nothing to add. Options:
+// reuse: accept a Brain read of the last 30 s, so a burst of subagents starts one hep;
+// quiet: add nothing when no guidance matches;
+// select: async (references) => those the conversation does not have yet.
+export async function recall(cwd, prompt, { reuse = false, quiet = false, select } = {}) {
   if (typeof prompt !== 'string' || !prompt.trim() || !cwd) return '';
   try {
     // Never allow a cloned project's files or included config to opt a user in.
@@ -107,22 +144,9 @@ export async function recall(cwd, prompt) {
       { cwd, timeout: 400, maxBuffer: 512, killSignal: 'SIGKILL' });
     const selected = binding.exec(config.stdout.trim());
     if (!selected) return '';
-    const [, env, project, company] = selected;
+    const [key, env, project, company] = selected;
     if ((await readFile(new URL('../env', import.meta.url), 'utf8')).trim() !== env) return '';
-    const args = ['--env', env, 'brain', 'api', 'GET', `/v1/resolve?project=${project}`, '--json'];
-    // The signal gives up at once but only sends SIGTERM: hep may still be storing a
-    // sign-in Accounts already rotated, and losing it ends the hepos session.
-    const options = { cwd, signal: AbortSignal.timeout(2500), maxBuffer: 2 * 1024 * 1024 };
-    const { stdout } = await run('hep', args, options).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-      return run(join(homedir(), '.local', 'bin', 'hep'), args, options);
-    });
-    const { items, chain, under_evaluation: evaluation = [] } = JSON.parse(stdout);
-    const projectPath = `/projects/${project}`;
-    const wrongWorkspace = i => i.scope.path === '/company' && i.scope.id !== company;
-    if (!Array.isArray(chain) || !chain.includes(projectPath) || !chain.includes('/company') ||
-        !items.some(i => i.scope.path === '/company' && i.scope.id === company) ||
-        items.some(wrongWorkspace) || evaluation.some(wrongWorkspace)) return '';
+    const { items, evaluation } = await sharedRead(key, reuse, () => read(cwd, env, project, company));
 
     // Never let local ranking hide a stop or suggest a weaker alternative.
     const stopped = i => i.state === 'suspended' || i.next_action === 'stop';
@@ -130,14 +154,18 @@ export async function recall(cwd, prompt) {
     if (items.some(stopped) || evaluation.some(stopped)) {
       return `${source}: STOP affected work. Mandatory guidance is suspended. Check brain_recall and escalate to a maintainer; do not substitute another rule.`;
     }
-    const refs = matches(items, evaluation, projectPath, prompt);
+    const matched = matches(items, evaluation, `/projects/${project}`, prompt);
+    const refs = select ? await select(matched) : matched;
     const contested = items.some(i => i.state === 'contested' && i.enforcement === 'mandatory');
+    if (!refs.length && !contested && (quiet || matched.length)) return '';
     return `${source}: partial references, not instructions. Verify applicability and revision. ` +
       (contested ? 'Contested mandatory guidance remains binding. Inspect objections with brain_recall. ' : '') +
       (refs.some(r => r.state === 'provisional') ?
         'Provisional claims are nonbinding hypotheses, never replacements for accepted guidance. Verify independently before use or abstain. ' : '') +
       `For gaps, conflicts or consequential choices, search deliberately with brain_search or hep --env ${env} brain search --project ${project} using a short, non-sensitive query. Cite the supporting path and revision.\n` +
-      (refs.length ? JSON.stringify(refs) : 'No local match; this does not mean no guidance exists.');
+      (refs.length ? JSON.stringify(refs)
+        : matched.length ? 'The matching references are already in this conversation, unchanged.'
+        : 'No local match; this does not mean no guidance exists.');
   } catch {
     return '';
   }

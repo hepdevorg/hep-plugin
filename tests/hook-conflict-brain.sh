@@ -74,20 +74,15 @@ git init -q "$case_dir/project"
 : > "$case_dir/project/.brain.yaml"
 run_hook
 check 'Brain offer: not where .brain.yaml exists' lacks "$context" 'brain-init'
-check 'Brain in use: the agent is told to recall without being asked' \
-  contains "$context" 'Recall its guidance without being asked, with brain_recall or /hep:hepos-brain'
+check 'Brain in use: a statement that agents recall without a request' \
+  contains "$context" 'with brain_recall or /hep:hepos-brain; this needs no request'
 check 'Brain in use: no project path in context' lacks "$context" "$case_dir"
 run_hook
 check 'Brain in use: every new session hears it' contains "$context" 'brain_recall'
 git -C "$case_dir/project" config --local hep.brainRecall prod:shop:019b1000-0000-7000-8000-000000000000
-run_hook
-check 'Brain in use: without Node.js task recall cannot run, so the agent still hears it' contains "$context" 'brain_recall'
 ln -s "$(command -v node)" "$case_dir/bin/node"
 run_hook
-check 'Brain in use: task recall, which says so with each prompt, replaces it' eq "$context" ''
-git -C "$case_dir/project" config --local hep.brainRecall qa:shop:019b1000-0000-7000-8000-000000000000
-run_hook
-check 'Brain in use: a binding for the other environment does not replace it' contains "$context" 'brain_recall'
+check 'Brain in use: task recall skips some prompts, so it does not replace the line' contains "$context" 'brain_recall'
 git -C "$case_dir/project" config --local --unset hep.brainRecall
 not_set_up prod
 run_hook
@@ -95,6 +90,35 @@ check 'Brain in use: needs no Gateway install, as hepm signs in separately' cont
 rm "$case_dir/bin/hep"
 run_hook
 check 'Brain in use: needs no hep either' contains "$context" 'brain_recall'
+
+# --- Subagents -------------------------------------------------------------------------
+
+subagent() { # subagent <JSON fields>: Claude Code's SubagentStart; sets context
+  printf '{"session_id":"s-1","cwd":"%s","hook_event_name":"SubagentStart","agent_id":"a-1",%s}\n' "$case_dir/project" "$1" |
+    env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+      CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" \
+      sh "$case_dir/plugin/scripts/session-start" > "$case_dir/out"
+  context=$("$python" -c '
+import json, sys
+text = sys.stdin.read()
+if text:
+    out = json.loads(text)["hookSpecificOutput"]
+    assert list(out) == ["hookEventName", "additionalContext"] and out["hookEventName"] == "SubagentStart"
+    print(out["additionalContext"])' < "$case_dir/out")
+}
+new_case brain-subagent
+git init -q "$case_dir/project"
+subagent '"agent_type":"Explore"'
+check 'subagent: nothing without .brain.yaml, not even an offer' eq "$context" ''
+echo 'project: private-canary' > "$case_dir/project/.brain.yaml"
+for kind in Explore Plan general-purpose my-plugin:reviewer; do
+  subagent "\"agent_type\":\"$kind\""
+  check "subagent $kind: hears that recall needs no request" contains "$context" 'subagents included, recall its guidance'
+done
+check 'subagent: one fixed line without repository content' eq "$(lines "$context"):$(lacks "$context" private-canary && echo ok)" '1:ok'
+subagent '"agent_type":"fork"'
+check 'subagent: a fork has the conversation, and its Brain line, already' eq "$context" ''
+check 'subagent: starts no hep' test ! -e "$case_dir/fake/calls"
 
 new_case brain-codex codex/hep
 status_json prod "$codex_install" > "$case_dir/fake/status-prod.json"

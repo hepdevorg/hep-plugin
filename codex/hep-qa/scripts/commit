@@ -1,0 +1,46 @@
+#!/bin/sh
+# Usage: commit [codex | copilot]
+#
+# After a `git commit` by the main agent in a repository that uses Brain, suggests once per
+# session to offer capturing a verified reusable fix. It captures nothing itself. Claude Code
+# runs it only for `git commit` commands; Codex and Copilot CLI run it after every shell command.
+umask 077
+case $(head -n 1 "$(dirname -- "$0")/../env" 2> /dev/null) in prod) plugin=hep ;; qa) plugin=hep-qa ;; *) exit 0 ;; esac
+session_key=session_id agent_key=agent_id
+case ${1:-} in
+  codex) data=${PLUGIN_DATA:-} skill="\$$plugin:hepos-brain" ;;
+  copilot) data=${COPILOT_PLUGIN_DATA:-} skill="/$plugin:$plugin-brain" session_key=sessionId agent_key=agentId ;;
+  *) data=${CLAUDE_PLUGIN_DATA:-} skill="/$plugin:hepos-brain" ;;
+esac
+input=$(cat)
+case $input in *git*commit*) ;; *) exit 0 ;; esac
+
+field() { printf '%s\n' "$input" | sed -nE 's/.*"'"$1"'":[[:space:]]*"([^"\\]*)".*/\1/p' | head -n 1; }
+[ -z "$(field "$agent_key")" ] || exit 0 # a subagent cannot ask the user
+session=$(field "$session_key")
+case $session in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
+cwd=$(field cwd)
+repo=$(git -C "${cwd:-.}" rev-parse --show-toplevel 2> /dev/null) && [ -e "$repo/.brain.yaml" ] || exit 0
+
+# Only a commit this command made counts, not an older one. Claude Code runs this after a
+# success and says how long it took. Codex and Copilot CLI run it after a failed command too,
+# so there the output has to name the new commit.
+took=$(printf '%s\n' "$input" | sed -nE 's/.*"duration_ms":[[:space:]]*([0-9]+).*/\1/p' | head -n 1)
+last=$(git -C "$repo" log -g -1 --date=unix --format='%gd %h %gs' HEAD 2> /dev/null)
+case $last in 'HEAD@{'*'} '*' commit'*) ;; *) exit 0 ;; esac
+if [ -n "$took" ]; then
+  at=${last#??????}
+  [ "${at%%\}*}" -ge "$(($(date +%s) - took / 1000 - 2))" ] || exit 0
+else
+  sha=${last#* }
+  case $input in *" ${sha%% *}] "*) ;; *) exit 0 ;; esac
+fi
+
+[ -n "$data" ] && mkdir -p "$data/sessions" 2> /dev/null || exit 0
+(set -C && : > "$data/sessions/$session.commit") 2> /dev/null || exit 0
+
+note="This repository uses hepos Brain. If this commit holds a verified fix that others could reuse, it is a good moment to offer the user to capture it with $skill. Nothing is captured unless the user agrees. This note comes once per session."
+case ${1:-} in
+  copilot) printf '{"additionalContext":"%s"}\n' "$note" ;;
+  *) printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' "$note" ;;
+esac

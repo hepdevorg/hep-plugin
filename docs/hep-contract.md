@@ -36,6 +36,10 @@ Do not print raw subprocess output, credentials, private paths or sign-in links.
   intended connected server with MCP `resources/read` if available. Expect `workspace_id` in
   the matching JSON resource's text. Compare IDs within one environment, not workspace names.
   Pause conflicting writes. Recheck after a switch and discard late responses from the old scope.
+- `brain.access` (Claude Code; `not_applicable` elsewhere, absent from an older hep) reads user settings
+  only: `ok`/`preapproved`, `skipped`/`approval_required`, `skipped`/`restricted_by_rule` (the person's own
+  deny or ask rule), `failed`/`configuration_changed` (rules hep added are gone), `pending`/`install_incomplete`
+  or `unavailable`. It does not prove that the plugin is loaded or that project and managed rules agree.
 - Registry receipts and Brain configuration do not prove that the harness loaded their content.
   Kiro and Antigravity have diagnostics but no Gateway or Registry installer; Cursor CLI has no
   Gateway installer.
@@ -85,7 +89,7 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | Command | Used by | Status |
 |---|---|---|
 | `hep status --json --env <env>` | hook (Setup, Brain offer, Model refresh), `doctor` | exists. Cursor, Kiro and Antigravity read only `gateway.session.signed_in` from it |
-| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | hook (task recall) | exists. The request carries the project only, never task text; the hook reads `chain`, `items` (`scope.id`, `rendered_body`, `next_action`) and, when present, `under_evaluation` |
+| `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | hook (task recall): each typed prompt; in Claude Code also each subagent; in omp a burst of subagents shares one read for 30 s | exists. The request carries the project only, never task text; the hook reads `chain`, `items` (`scope.id`, `rendered_body`, `next_action`) and, when present, `under_evaluation` |
 | `hep --env <env> brain scope show /company --json` | `brain-init` (task recall) | exists. `id` is the company scope the recall setting pins |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
 | `hep version --json --check` | hook (Update notice), `doctor` | exists |
@@ -103,6 +107,8 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep install registry --harness copilot --env <env> --skill <name>,… --agent <name>,… --yes` | `setup` (Copilot CLI) | exists |
 | `hep install registry --harness cursor\|hermes\|openclaw --env <env> --skill <name>,… --yes` | `setup` (Cursor CLI, Hermes, OpenClaw) | exists. Skills only |
 | `hep install registry --harness <harness> --env <env>` (terminal picker) | printed by `setup` and `doctor` | exists |
+| `hep install brain --harness claude-code --env <env> [--dry-run] [--yes]` | `setup` (Claude Code), after hepm is connected and only on an explicit yes | needs a hep newer than v0.1.11, which exits 2. Adds exactly `mcp__plugin_<plugin>_hepm__` + `brain_recall`, `brain_search`, `brain_related` and `brain_get` to `permissions.allow` in the user's Claude Code settings. Never part of a plain `hep install` |
+| `hep uninstall brain --harness claude-code --env <env>` | named by `setup` | same version. Removes only the rules hep added |
 | `hep install gateway` or `hep install registry` with `--dry-run` instead of `--yes` | `setup` | preview before confirmation, with explicit `--omp-profile <profile>` for omp, including Registry picks |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --dry-run --env <env>` | `brain-init` | previews changes without writing |

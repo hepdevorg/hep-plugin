@@ -60,6 +60,20 @@ when the session-start hook refreshes the models (`hep install gateway --models-
 marketplaces don't update on their own; turn on auto-update for `hepos` in `/plugin`, or run
 `/plugin update hep@hepos` when the plugin tells you a release is out.
 
+Where the Claude Code plugin works:
+
+| Surface | Works | |
+|---|---|---|
+| Terminal, `claude -p` included | yes | |
+| VS Code extension | yes | shares the terminal's user-scope install |
+| Desktop app, local session | yes | shares the terminal's user-scope install |
+| Desktop app, WSL session | no | plugins are unavailable there; run `claude` in the WSL terminal instead |
+| Cloud session (claude.ai/code) | not from a local install | add the plugin to your account at [claude.ai/customize/plugins](https://claude.ai/customize/plugins). The hooks and skills that use `hep` also need it in that environment |
+
+Claude Code asks before each Brain read and refuses it in unattended runs. After hepm is connected,
+`/hep:setup` offers to allow the four read tools `brain_recall`, `brain_search`, `brain_related` and
+`brain_get` (`hep install brain --harness claude-code`, in a hep that has it). Writes still ask.
+
 ### omp
 
 omp installs the same marketplace natively, from a shell:
@@ -146,9 +160,10 @@ codex plugin add hep@hepos
 
 (or `/plugins` inside Codex once the marketplace is added). Codex reads the marketplace's Codex catalog,
 `.agents/plugins/marketplace.json`, which installs `codex/hep`: the skills `hep:setup` and so on (Codex
-prefixes a plugin's skills with its name; mention one as `$hep:setup`), hepm and a SessionStart hook.
+prefixes a plugin's skills with its name; mention one as `$hep:setup`), hepm and three hooks: SessionStart,
+SubagentStart and PostToolUse.
 Codex runs a plugin's hooks only once you trust them: at the next start it says hooks need review; open
-`/hooks` and trust `hep`'s SessionStart hook (Codex asks again after a plugin update changes it). The
+`/hooks` and trust `hep`'s hooks (Codex asks again after a plugin update changes them). The
 plugin's `$hep:setup` skill can also be invoked explicitly. Check `/mcp verbose` and sign in with
 `/mcp login hepm`. Gateway setup preserves the default provider unless you choose to change it.
 After changing settings start `codex --profile hep` (or plain `codex` if already the default).
@@ -517,13 +532,24 @@ keywords to Brain, stores a copy of the response on disk, or records a vote. It 
 `hep` (on `PATH` or in `~/.local/bin`) and, in Claude Code and Copilot CLI, Node.js on `PATH`; without
 Node the hook does nothing. `jq` is only used in the setup example.
 
-Task recall runs in Claude Code, omp, Pi, OpenCode and Copilot CLI; in every other harness the agent
-recalls guidance itself. Claude Code uses `UserPromptSubmit` and Copilot CLI
-`userPromptSubmitted`, which skips subagents and prompts that start a skill. In omp and Pi, references live in model context
-for the current task. In OpenCode, the prompt hook starts the lookup and the context
-hook adds the result only to the corresponding user message. Subagents identified by
-the host are skipped. A separately launched Pi process may look like a top-level
-session. Pi builds without native MCP registration can still use `hep` for search.
+Task recall runs in these harnesses; in every other one the agent recalls guidance itself.
+
+| Harness | Runs for | Does not run for |
+|---|---|---|
+| Claude Code | each prompt you type or pass to `claude -p`, and each task given to a subagent | slash commands, reports from background agents, `/loop` and other scheduled prompts, messages from other sessions; subagents in auto mode, which denies a call that a hook changed, and forks |
+| omp | each prompt or skill you submit, and each subagent's task | messages the agent or omp writes itself; subagents that omp starts without extensions, as in plan mode |
+| Pi | each prompt you submit | messages from extensions. A separately launched Pi process is a session of its own |
+| OpenCode | each prompt you submit | subagents |
+| Copilot CLI | each prompt you submit | prompts that start a skill, subagents |
+
+In Claude Code the references stay in the conversation, so a session gets each path and revision once, and
+again after compaction. To know that, the plugin keeps hashes of them, and of scheduled prompts, in its data
+directory for a week. A subagent's references follow its unchanged task; the hook makes no permission
+decision. In omp and Pi references live in model context only, from your prompt until the next one, through
+compaction and background results. In omp a burst of subagents shares one Brain read for up to 30 seconds;
+your own prompt always reads again. In OpenCode, the prompt hook starts the lookup and the context
+hook adds the result only to the corresponding user message. Pi builds without native MCP registration
+can still use `hep` for search.
 
 Automatic matches are partial. For missing evidence or competing rules, deliberately use
 `brain_search` with a specific, non-sensitive query and check the source revision.
@@ -542,10 +568,16 @@ Gateway is optional. Pending or unknown status is not a sign-out. The plugin nev
 status report to recommend a repair. An offer sent to a harness is not a decision: only an explicit
 request to remember a decline suppresses future Brain offers across profiles for that repository.
 
-In a repository with `.brain.yaml` the session start tells the agent to recall from Brain before relevant
-work without being asked, even without `hep` or a Gateway install, and again after `/clear` or compaction
-where the harness reports them. It adds no Brain content. It is left out where
-[task recall](#automatic-task-recall) runs, which says so with each prompt, and in omp and Pi, whose notices go to you.
+In a repository with `.brain.yaml` the agent also gets a Brain line: a fixed statement that its agents
+recall from Brain before relevant work and that this needs no request. It adds no Brain content and needs neither
+`hep` nor a Gateway install. The session start adds it, and again after `/clear` or compaction where the harness
+reports them. In omp and Pi, whose notices go to you, the extension adds it to the system prompt instead, with
+nothing to see. Subagents get it in Claude Code, omp, Codex and Copilot CLI (not Copilot's built-in
+`general-purpose`, which runs no subagent hook).
+
+After the first successful `git commit` of a session in such a repository, Claude Code, Codex and Copilot CLI
+add one note beside the command's result: if the commit holds a verified reusable fix, the agent can offer to
+capture it. It makes no model request, and nothing is captured unless you agree.
 
 Update checks run in the background; a later start can report a newer release. In Claude Code and
 Copilot CLI a configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
@@ -558,7 +590,7 @@ changes and incomplete checks prevent that refresh. A timeout does not count as 
   requests do not replay it. State uses the same layout as Pi.
 - **Claude Code and Codex:** SessionStart hooks use the plugin data directory, normally
   `~/.claude/plugins/data/hep-hepos/` or `$CODEX_HOME/plugins/data/hep-hepos/` (`~/.codex/…`).
-  Trust the Codex hook in `/hooks` first. Resume and compaction are not new setups.
+  Trust the Codex hooks in `/hooks` first. Resume and compaction are not new setups.
 
 - **Copilot CLI:** the `sessionStart` hook answers `{"additionalContext": "…"}` and keeps its state in
   the plugin's data directory, `~/.copilot/plugin-data/hepos/hep/`.
@@ -589,9 +621,9 @@ package.json                      the prod Pi package, loading pi/hep (generated
 src/                              the Plugin source; edit only here
   plugin.json                       hep's Claude Code manifest: name and version
   omp-marketplace.json              the omp catalog, without sources and versions
-  hooks/hooks.json                  Claude Code's session-start hook
-  scripts/                          session-start, brain-decline (Claude Code only)
-  extension.ts                      the omp and Pi session-start extension (a template)
+  hooks/hooks.json                  Claude Code's hooks
+  scripts/                          session-start, task recall, the commit note, brain-decline (Claude Code only)
+  extension.ts                      the omp and Pi extension (a template)
   opencode.ts                       the OpenCode plugin's server part (a template)
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)
   copilot/, cursor/                 native manifest, MCP server and hook templates
@@ -631,12 +663,12 @@ Claude Code also `.claude-plugin/plugin.json` (`hep-qa`'s named `hep-qa` and wit
 Claude Code follows `main` by commit SHA), `hooks/hooks.json` and `brain-decline`; for omp and Pi
 `package.json` and the extension `<plugin>.ts`; for OpenCode `package.json` and `server.ts` from
 `src/opencode.ts`; for Codex `.codex-plugin/plugin.json` (from `src/plugin.json`, `hep-qa`'s without a
-`version`) and `hooks/hooks.json`, the SessionStart hook; for Kiro the Agent Plugins 1.1 `plugin.json`
+`version`) and `hooks/hooks.json`; for Kiro the Agent Plugins 1.1 `plugin.json`
 (with the release version in both plugins), `mcp.json`, `hooks.json` and `dev.kiro/INSTRUCTIONS.md`
 from `src/kiro-instructions.md`; for Antigravity the native `plugin.json` (with the release version in
 both plugins), `mcp_config.json` and `hooks.json`.
 Copilot CLI and Cursor CLI get the rendered `src/<harness>/` tree (manifest, `mcp.json` and hooks),
-`env`, `session-start` and the skills, and in Copilot CLI the task recall scripts.
+`env`, `session-start` and the skills, and in Copilot CLI the task recall and commit scripts.
 Hermes and OpenClaw get the same without `session-start`, hooks or `mcp.json`. Both environments carry the release version. `plugin_provider`
 selects their template blocks; `gateway_url`, `gateway_key` and `realm` identify the compiled
 origin, environment variable name and CLI credential realm.

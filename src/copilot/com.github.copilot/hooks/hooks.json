@@ -14,6 +14,21 @@
         "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/prompt\" copilot",
         "timeoutSec": 5
       }
+    ],
+    "subagentStart": [
+      {
+        "type": "command",
+        "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/session-start\" copilot",
+        "timeoutSec": 5
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "matcher": "bash",
+        "bash": "sh \"$COPILOT_PLUGIN_ROOT/scripts/commit\" copilot",
+        "timeoutSec": 5
+      }
     ]
   }
 }

@@ -355,6 +355,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   }
 
   spew("$out/env", "$env\n");
+  copy_executable("$src/scripts/commit", "$out/scripts/commit") if $claude || $codex || $copilot;
   if ($claude || $copilot) {
     spew("$out/scripts/prompt.mjs", slurp("$src/scripts/prompt.mjs"));
     copy_executable("$src/scripts/prompt", "$out/scripts/prompt");
@@ -434,11 +435,12 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
         websiteURL => $manifest->{homepage},
       },
     }));
-    spew("$out/hooks/hooks.json", json_text({ hooks => { SessionStart => [{ hooks => [{
-      type => 'command',
-      command => 'sh "${PLUGIN_ROOT}/scripts/session-start" codex',
-      timeout => 5,
-    }] }] } }));
+    my $hook = sub { { hooks => [{ type => 'command', command => qq{sh "\${PLUGIN_ROOT}/scripts/$_[0]" codex}, timeout => 5 }] } };
+    spew("$out/hooks/hooks.json", json_text({ hooks => {
+      SessionStart => [$hook->('session-start')],
+      SubagentStart => [$hook->('session-start')],
+      PostToolUse => [{ matcher => '^Bash$', %{ $hook->('commit') } }],
+    } }));
   } elsif ($claude) {
     my $text = $manifest_text =~ s/^(  "name": *)"hep"/$1"$plugin"/mr;
     $text =~ s/^  "version":.*\n//m if $env ne 'prod';

@@ -33,6 +33,6 @@ check 'Pi extension: preserve a conflicting namespace and offer inspection' \
   eq "$(field '(servers, "/mcp" in str(notices))')" '([], True)'
 
 new_case pi-extension-task pi/hep-qa
-check 'Pi: recalls once per user task as a hidden reference, not for extension input or across sessions' recall_tasks pi hep-qa
+check 'Pi: one recall lasts a whole task as a hidden reference, not for extension input, beside a fixed Brain line' recall_tasks pi hep-qa
 
 exit "$failed"

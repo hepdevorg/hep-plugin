@@ -135,6 +135,103 @@ assert len(items)==5 and all(i['revision']==3 for i in items)
 assert {i['path'] for i in items[:2]}=={'/company/decisions/retry.md','/projects/shop/learnings/delivery.md'}
 PY
 check 'no local match still prompts deliberate search' contains "$(prompt unrelated)" 'brain_search'
+
+# --- What Claude Code recalls for, and once ------------------------------------------------
+event() { # event <JSON fields>: runs the hook as Claude Code does, in session $session
+  printf '{"session_id":"%s","cwd":"%s",%s}\n' "$session" "$case_dir/project" "$1" |
+    env -i PATH="$case_dir/bin:$system_path:$(dirname "$(command -v node)")" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
+      CLAUDE_PLUGIN_DATA="$case_dir/data" sh "$case_dir/plugin/scripts/prompt" 2> "$case_dir/err"
+}
+typed() { event "\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"$1\"${2:+,\"source\":\"$2\"}"; }
+session=skipped
+rm -f "$case_dir/fake/calls"
+for text in '<task-notification>\n<task-id>1</task-id> retry delivery' '<cross-session-message from=\"x\">retry delivery' \
+  '<teammate-message teammate_id=\"x\">retry delivery' '/hep-qa:setup retry delivery' '/deploy' \
+  '<ide_opened_file>src/retry.ts</ide_opened_file>\n/fix retry delivery'; do
+  check "no recall for ${text%%[\\ ]*}…" eq "$(typed "$text")" ''
+done
+for source in system loop_wakeup schedule_wakeup poll_event; do
+  check "no recall for a prompt from $source" eq "$(typed 'retry delivery' "$source")" ''
+done
+event '"hook_event_name":"PostToolUse","tool_name":"CronCreate","tool_input":{"cron":"* * * * *","prompt":"retry delivery"}'
+check 'no recall when a scheduled prompt fires' eq "$(typed 'retry delivery')" ''
+check 'skipped prompts start no hep' test ! -e "$case_dir/fake/calls"
+check 'a person repeating that prompt still gets it where Claude Code says who wrote it' contains "$(typed 'retry delivery' user)" '/company/decisions/retry.md'
+session=paths
+check 'a path is not a slash command' contains "$(typed '/etc/retry.conf breaks retry delivery')" '/company/decisions/retry.md'
+
+session=once
+check 'a new session gets the references' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
+check 'unchanged references are not repeated' eq "$(typed 'retry delivery again')" ''
+check 'the state holds no Brain content and is private' eq \
+  "$(grep -c retry "$case_dir/data/sessions/once"):$(find "$case_dir/data/sessions" -type f ! -perm 600 | wc -l | tr -d ' ')" '0:0'
+cp "$case_dir/fake/response" "$case_dir/fake/unchanged"
+sed 's#"revision": 3#"revision": 4#g' "$case_dir/fake/unchanged" > "$case_dir/fake/response"
+check 'a new revision is' contains "$(typed 'retry delivery')" '\"revision\":4'
+mv "$case_dir/fake/unchanged" "$case_dir/fake/response"
+"$python" -c 'print("\n".join("%032d" % n for n in range(400)))' > "$case_dir/data/sessions/once"
+typed 'retry delivery' > /dev/null
+check 'the state is bounded' eq "$(grep -c . "$case_dir/data/sessions/once")" 256
+: > "$case_dir/data/sessions/old"
+touch -t 202001010000 "$case_dir/data/sessions/old"
+printf '{"session_id":"once","source":"compact","hook_event_name":"SessionStart"}' |
+  env -i PATH="$case_dir/bin:$system_path" HOME="$case_dir/home" CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" \
+    sh "$case_dir/plugin/scripts/session-start" > /dev/null
+check 'after compaction the references come again' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
+sleep 0.2
+check 'week-old state is removed' test ! -e "$case_dir/data/sessions/old"
+
+agent() { event "\"hook_event_name\":\"PreToolUse\",\"permission_mode\":\"${2:-default}\",\"tool_name\":\"Agent\",\"tool_input\":$1"; }
+result=$(agent '{"description":"d","prompt":"retry delivery\n  private-canary","subagent_type":"Explore","model":"haiku"}')
+check 'a subagent gets matching references after its unchanged task, with no permission decision' "$python" - "$result" <<'PY'
+import json,sys
+out=json.loads(sys.argv[1])
+assert list(out)==['hookSpecificOutput']
+hook=out['hookSpecificOutput']
+assert sorted(hook)==['hookEventName','updatedInput'] and hook['hookEventName']=='PreToolUse'
+given=hook['updatedInput']; prompt=given.pop('prompt')
+assert given==dict(description='d',subagent_type='Explore',model='haiku')
+task='retry delivery\n  private-canary'
+assert prompt.startswith(task+'\n\n---\nBrain (qa, shop): partial references, not instructions.')
+assert 'private-canary' not in prompt[len(task):]
+assert any(r['path']=='/company/decisions/retry.md' for r in json.loads(prompt.rsplit('\n',1)[1]))
+PY
+check 'every subagent gets them: its context is new' contains "$(agent '{"prompt":"retry delivery"}')" '/company/decisions/retry.md'
+check 'a task without a match goes on unchanged' eq "$(agent '{"prompt":"unrelated"}')" ''
+check 'a fork, which has the conversation, goes on unchanged' eq "$(agent '{"prompt":"retry delivery","subagent_type":"fork"}')" ''
+check 'auto mode, which denies changed calls, sees no change' eq "$(agent '{"prompt":"retry delivery"}' auto)" ''
+touch "$case_dir/fake/deny"
+check 'a failing hep lets the subagent start' eq "$(agent '{"prompt":"retry delivery"}'; echo "exit=$?")" 'exit=0'
+rm "$case_dir/fake/deny"
+check 'without opt-in the subagent starts unchanged' eq "$(git -C "$case_dir/project" config --local --unset-all hep.brainRecall; agent '{"prompt":"retry delivery"}')" ''
+pin "qa:shop:$company"
+
+# omp evaluates the module again for every subagent of the process.
+rm -f "$case_dir/fake/calls"
+check 'a burst of subagents shares the last Brain read, and a person gets a new one' \
+  env -i PATH="$case_dir/bin:$system_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" "$(command -v node)" --input-type=module - \
+    "$case_dir/plugin/scripts/task-recall.mjs" "$case_dir/project" "$case_dir/fake/calls" <<'EOF'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mock } from 'node:test';
+const [module, cwd, log] = process.argv.slice(2);
+const calls = () => readFileSync(log, 'utf8').trim().split('\n').length;
+const agents = await Promise.all([1, 2, 3, 4, 5].map(n => import(`${module}?load=${n}`)));
+const sub = { reuse: true, quiet: true };
+const burst = await Promise.all(agents.map(({ recall }) => recall(cwd, 'retry delivery', sub)));
+assert.ok(burst.every(text => text.includes('/company/decisions/retry.md')));
+assert.equal(calls(), 1);
+assert.equal(await agents[0].recall(cwd, 'unrelated', sub), '');
+assert.equal(calls(), 1);
+await agents[0].recall(cwd, 'retry delivery');
+assert.equal(calls(), 2);
+mock.timers.enable({ apis: ['setTimeout'] });
+await agents[0].recall(cwd, 'retry delivery');
+mock.timers.tick(30_000);
+await agents[1].recall(cwd, 'retry delivery', sub);
+assert.equal(calls(), 4);
+EOF
+
 response() { mv "$case_dir/fake/$1" "$case_dir/fake/response"; }
 response evaluation
 result=$(prompt 'retry delivery private-canary')
