@@ -2,7 +2,7 @@
 // read it, and hep records it. Nothing here runs, spends or sends before the person asks.
 import { randomUUID } from "node:crypto";
 import { brainWorkspace, brainWorkspaceId, runHep, wrongWorkspace } from "./diagnostics.ts";
-import type { Item as Row } from "./hub.ts";
+import { slug as written, type Item as Row } from "./hub.ts";
 import type { Control, Lesson, PanelContext, Saved } from "./panel.ts";
 import { text } from "./panel-state.ts";
 import type { Result } from "./report.ts";
@@ -162,7 +162,8 @@ async function classify(ctx: LessonContext, control: Control, page: Page, scope:
 }
 
 export function saveLesson(plugin: string, environment: "prod" | "qa",
-  brainConfig: (cwd: string) => { project?: string } | undefined): Lesson<LessonContext> {
+  brainConfig: (cwd: string) => { project?: string } | undefined, slugs: (ctx: LessonContext) => readonly string[] = () => []): Lesson<LessonContext> {
+  const named = (ctx: LessonContext, { provider, id }: Model) => `${provider}/${written(id, slugs(ctx)) ?? id}`;
   const skill = `/skill:${plugin}-brain`;
   const fallback = (value: string, detail: string, next: string): Row => ({
     id: "lesson", group: "glance", label: "Lesson", tone: "off", value, detail, action: "Use the skill", command: skill,
@@ -195,7 +196,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     return {
       id: "lesson", group: "glance", label: "Lesson", tone: "note", value: "Save what this session fixed", action: "Draft",
       detail: "One model turn drafts it. You edit it before anything is saved.",
-      facts: [`Model: ${model.provider}/${model.id}`, "Then you pick who can read it. Nothing is sent until you confirm."],
+      facts: [`Model: ${named(ctx, model)}`, "Then you pick who can read it. Nothing is sent until you confirm."],
     };
   }
 
@@ -218,7 +219,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     // The person agrees to one model. If it changes while they decide, ask about the new one.
     for (let title = "Draft a lesson from this session?"; ; title = "The model changed. Draft a lesson?") {
       if (!await confirm(title,
-        `Costs one model turn on ${model.provider}/${model.id}, which reads this conversation.\nThe draft stays out of the session. Nothing goes to Brain yet.`, "Draft")) return canceled;
+        `Costs one model turn on ${named(ctx, model)}, which reads this conversation.\nThe draft stays out of the session. Nothing goes to Brain yet.`, "Draft")) return canceled;
       const now = models.current();
       if (!now) return { row: row(ctx) };
       if (now.provider === model.provider && now.id === model.id) break;

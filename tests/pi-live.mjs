@@ -140,7 +140,7 @@ test("provider, credential, catalog and current model vary independently without
     getProviderAuthStatus: (id) => ({ configured: id === provider, label: "secret" }),
     getAll: () => [prod, qa],
   };
-  assert.deepEqual(await gateway(), { model: "other-model", provider: "hep", ours: false, count: 1, gone: false, state: "ready" });
+  assert.deepEqual(await gateway(), { id: "other-model", slugs: ["qa-model"], model: "other-model", provider: "hep", ours: false, count: 1, gone: false, state: "ready" });
   ctx.model = { provider, id: "removed" };
   assert.equal((await gateway()).gone, true);
   ctx.model = qa;

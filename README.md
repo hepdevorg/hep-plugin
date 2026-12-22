@@ -144,10 +144,12 @@ they never reconnect an MCP server, and the other rows stay usable meanwhile.
   terminal just after that, and checks once more afterwards to warn you.
 - **Spend** shows what hepos charged and, beside it, BYOK: your own keys and subscriptions plus the
   workspace's key. The two are never added up. "~" marks an estimate at list prices, not a bill, and "+" an
-  amount that leaves something out. Enter shows this month by model and who paid. A Gateway or hep that does
-  not report this yet shows only what hepos charged. *This session* is omp's own count, with subagents; it
-  says when the session, or part of it, went around hepos. omp keeps no usage there of subagents in the
+  amount that leaves something out. Enter opens a table by day, month and model. A Gateway or hep that does
+  not report this yet shows only what hepos charged. *Session* is omp's own count, with subagents; it says
+  when the session, or part of it, went around hepos. omp keeps no usage there of subagents in the
   background, nested ones or ones an eval cell started, so "+" marks the count then.
+- **Colors and emoji** follow your theme. With `NO_COLOR` or `TERM=dumb` there are none, and without a UTF-8
+  locale or with omp's ASCII symbols there are no emoji. The words say everything without them.
 - **Approvals, decisions and spending** come from `hep overview`. With an older hep those rows are absent.
   A part that did not answer says so instead of showing a number.
 - **Workspace:** a switch affects every CLI terminal of that environment, not the Gateway or hepm. After

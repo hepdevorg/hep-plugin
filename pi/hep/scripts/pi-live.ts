@@ -51,16 +51,18 @@ interface Host {
 function gateway(ctx: PiContext, provider: string): Gateway {
   const registry = ctx.modelRegistry, selected = ctx.model;
   const ours = selected?.provider === provider;
-  let count = 0, listed = false;
+  const slugs: string[] = [];
+  let listed = false;
   for (const model of registry?.getAll() ?? []) {
     if (model.provider !== provider) continue;
-    count++;
+    slugs.push(model.id);
     if (model.id === selected?.id) listed = true;
   }
   // This is Pi's credential snapshot, not a request for a key, token refresh or grant check.
   const auth = registry?.getProviderAuthStatus(provider);
+  const count = slugs.length;
   return {
-    model: selected && (selected.name || selected.id), provider: selected?.provider, ours, count, gone: ours && count > 0 && !listed,
+    id: selected?.id, slugs, model: selected && (selected.name || selected.id), provider: selected?.provider, ours, count, gone: ours && count > 0 && !listed,
     state: !registry?.getProvider(provider) ? "missing" : auth && !auth.configured ? auth.source === "stored" ? "expired" : "signed_out" : count ? "ready" : "unreachable",
   };
 }

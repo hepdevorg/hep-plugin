@@ -8,6 +8,7 @@ import { recall } from "./scripts/task-recall.mjs";
 {{#if omp}}
 import { ompActions, type OmpContext } from "./scripts/omp-live.ts";
 import { registerPanel, type PanelHost } from "./scripts/panel.ts";
+import { inks, type Theme } from "./scripts/ink.ts";
 import { saveLesson, type LessonContext } from "./scripts/lesson.ts";
 type LiveContext = LessonContext & SessionContext & OmpContext;
 {{else}}
@@ -27,7 +28,12 @@ interface SessionContext {
   sessionManager: { getBranch(): readonly { type: string }[] };
   cwd: string;
   agent?: { kind: string };
-  ui: { notify(message: string, level: "info" | "warning" | "error"): void };
+  ui: {
+    notify(message: string, level: "info" | "warning" | "error"): void;
+{{#if omp}}
+    theme?: Theme;
+{{/if}}
+  };
 }
 
 interface Message {
@@ -215,7 +221,12 @@ export default function hepSessionStart(host: HostAPI): void {
   let session = 0;
 {{#if omp}}
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
-  const measure = async () => (s: string) => Bun.stringWidth(s);
+  // omp's own measure of a text on screen. It tells emoji and joined letters apart better than Bun's.
+  const measure = async () => {
+    // @ts-ignore: resolved by omp at run time
+    const omp = await import("@oh-my-pi/pi-tui/text/width").catch(() => undefined) as { visibleWidth?(s: string): number } | undefined;
+    return omp?.visibleWidth ?? ((s: string) => Bun.stringWidth(s));
+  };
   // Discovery cannot renew expired access. A successful assistant message
   // means omp has usable credentials again. Repair only this stale catalog,
   // once per outage, off the response path and without replaying inference.
@@ -250,7 +261,7 @@ export default function hepSessionStart(host: HostAPI): void {
 {{#if omp}}
     profile,
   }, ompActions(host, "{{provider}}", "{{hepm}}", "{{hepm_url}}"), measure, {
-    lesson: saveLesson("{{plugin}}", "{{env}}", brainConfig),
+    lesson: saveLesson("{{plugin}}", "{{env}}", brainConfig, ctx => ((ctx as LiveContext).modelRegistry?.getProviderModels?.("{{provider}}") ?? []).map(m => m.id)),
 {{else}}
   }, piActions(host, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict ?? false), measure, {
     beforeReload: ctx => reloads.add(ctx.sessionManager),
@@ -288,7 +299,13 @@ export default function hepSessionStart(host: HostAPI): void {
     const result = await host.exec("sh", [script, "{{harness}}", dataDir], { timeout: 3000, cwd: ctx.cwd }).catch(() => undefined);
     if (session !== active || result?.code !== 0) return;
     const notes = result.stdout.trim();
+{{#if omp}}
+    // omp's notices keep a color inside their own. Pi's put the rest of the line back to the default.
+    const ink = ctx.ui.theme ? inks(ctx.ui.theme) : (s: string) => s;
+    if (notes) ctx.ui.notify(ink(`hepos: ${notes}`), "info");
+{{else}}
     if (notes) ctx.ui.notify(`hepos: ${notes}`, "info");
+{{/if}}
   };
   host.on("session_start", start);
 {{#if omp}}

@@ -141,7 +141,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
     const kind = auth?.keys?.source?.(provider)?.kind, key = signedIn === false && kind !== undefined && kind !== "oauth";
     const id = selected?.provider ?? "";
     const facts = {
-      model: selected && (selected.name || selected.id), ours: id === provider, count: rows.length, key,
+      id: selected?.id, slugs: rows.map(m => m.id), model: selected && (selected.name || selected.id), ours: id === provider, count: rows.length, key,
       gone: id === provider && rows.length > 0 && !rows.some(m => m.id === selected?.id),
       provider: (await names())?.providerDisplayName?.(id) ?? id,
     };

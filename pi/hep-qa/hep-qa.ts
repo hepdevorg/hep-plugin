@@ -20,7 +20,9 @@ interface SessionContext {
   sessionManager: { getBranch(): readonly { type: string }[] };
   cwd: string;
   agent?: { kind: string };
-  ui: { notify(message: string, level: "info" | "warning" | "error"): void };
+  ui: {
+    notify(message: string, level: "info" | "warning" | "error"): void;
+  };
 }
 
 interface Message {

@@ -161,7 +161,7 @@ test("the Gateway names the live model and why its list is old, from what omp kn
     },
   };
   const read = async () => (await ompActions({}, provider, server, url).live(ctx)).gateway;
-  assert.deepEqual(await read(), { model: "claude-opus-5-5", provider: "anthropic", ours: false, count: 2, gone: false, key: false, state: "ready" });
+  assert.deepEqual(await read(), { id: "claude-opus-5-5", slugs: ["a", "b"], model: "claude-opus-5-5", provider: "anthropic", ours: false, count: 2, gone: false, key: false, state: "ready" });
   for (const [state, expected] of [
     [{ status: "cached", stale: true }, "stale"], [{ status: "idle", stale: false }, "pending"], [{ status: "unauthenticated", stale: true }, "expired"],
     [{ status: "unavailable", stale: true, error: "hepos Gateway: could not reach https://private" }, "unreachable"],

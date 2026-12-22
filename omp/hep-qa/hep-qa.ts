@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
 import { ompActions, type OmpContext } from "./scripts/omp-live.ts";
 import { registerPanel, type PanelHost } from "./scripts/panel.ts";
+import { inks, type Theme } from "./scripts/ink.ts";
 import { saveLesson, type LessonContext } from "./scripts/lesson.ts";
 type LiveContext = LessonContext & SessionContext & OmpContext;
 
@@ -21,7 +22,10 @@ interface SessionContext {
   sessionManager: { getBranch(): readonly { type: string }[] };
   cwd: string;
   agent?: { kind: string };
-  ui: { notify(message: string, level: "info" | "warning" | "error"): void };
+  ui: {
+    notify(message: string, level: "info" | "warning" | "error"): void;
+    theme?: Theme;
+  };
 }
 
 interface Message {
@@ -168,7 +172,12 @@ export default function hepSessionStart(host: HostAPI): void {
   // Notices are for the person at this start, not instructions for a later model turn.
   let session = 0;
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
-  const measure = async () => (s: string) => Bun.stringWidth(s);
+  // omp's own measure of a text on screen. It tells emoji and joined letters apart better than Bun's.
+  const measure = async () => {
+    // @ts-ignore: resolved by omp at run time
+    const omp = await import("@oh-my-pi/pi-tui/text/width").catch(() => undefined) as { visibleWidth?(s: string): number } | undefined;
+    return omp?.visibleWidth ?? ((s: string) => Bun.stringWidth(s));
+  };
   // Discovery cannot renew expired access. A successful assistant message
   // means omp has usable credentials again. Repair only this stale catalog,
   // once per outage, off the response path and without replaying inference.
@@ -190,7 +199,7 @@ export default function hepSessionStart(host: HostAPI): void {
     harness: "omp", environment: "qa", server: "hep-qa:hepm", provider: "hep-qa-infra",
     profile,
   }, ompActions(host, "hep-qa-infra", "hep-qa:hepm", "https://gw.mcp.qa.hep.dev/"), measure, {
-    lesson: saveLesson("hep-qa", "qa", brainConfig),
+    lesson: saveLesson("hep-qa", "qa", brainConfig, ctx => ((ctx as LiveContext).modelRegistry?.getProviderModels?.("hep-qa-infra") ?? []).map(m => m.id)),
     project: cwd => brainConfig(cwd)?.project,
   });
   host.on("session_shutdown", () => { ++session; panel.reset(); });
@@ -206,7 +215,9 @@ export default function hepSessionStart(host: HostAPI): void {
     const result = await host.exec("sh", [script, "omp", dataDir], { timeout: 3000, cwd: ctx.cwd }).catch(() => undefined);
     if (session !== active || result?.code !== 0) return;
     const notes = result.stdout.trim();
-    if (notes) ctx.ui.notify(`hepos: ${notes}`, "info");
+    // omp's notices keep a color inside their own. Pi's put the rest of the line back to the default.
+    const ink = ctx.ui.theme ? inks(ctx.ui.theme) : (s: string) => s;
+    if (notes) ctx.ui.notify(ink(`hepos: ${notes}`), "info");
   };
   host.on("session_start", start);
   host.on("session_switch", start);

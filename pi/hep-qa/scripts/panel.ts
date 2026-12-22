@@ -106,7 +106,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       if (!ui.custom) {
         [state.report, state.overview] = await Promise.all([diagnose(target, cwd, signal), askOverview()]);
         const { headline, scope, items } = describe(state);
-        return ui.notify([`hepos · ${env.toUpperCase()} · ${scope}`, headline, ...items.flatMap(item => [`${item.label}: ${item.value}`, ...(item.under ?? []).map(({ full }) => full[0]), ...(item.session ? [item.session[0]] : [])])].join("\n"), "info");
+        return ui.notify([`hepos · ${env.toUpperCase()} · ${scope}`, headline, ...items.flatMap(item => [`${item.label}: ${item.value}`, ...(item.session ? [`This session: ${item.session[0]}`] : [])])].join("\n"), "info");
       }
       const none = () => {};
       // Every open page and step ends with the panel.
@@ -391,6 +391,11 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         if (url) await openPage(url);
       };
       const facts = async (item: Item) => {
+        if (item.spending) {
+          const url = await control.page({ title: "Spend", tone: item.tone, spending: item.spending, options: pages("spend") });
+          if (url) await openPage(url);
+          return;
+        }
         const checks = state.report?.checks;
         const ids = { workspace: ["cli.session", "cli.workspace"], gateway: ["gateway.config", "gateway.session", "gateway.workspace", "gateway.catalog"], brain: ["brain.config", "brain.render"], registry: ["registry.installs"] }[item.id] ?? [];
         const support = ids.flatMap(id => { const c = checks?.get(id); return c ? [`${id}: ${c.reason.replaceAll("_", " ")}`] : []; });
