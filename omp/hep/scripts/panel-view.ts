@@ -1,10 +1,5 @@
-import { stripVTControlCharacters } from "node:util";
+import { text, type Screen } from "./panel-state.ts";
 
-export type Row = {
-  label: string; value: string; detail: string; action: string;
-  warning?: boolean; evidence: string[]; command?: string; reload?: boolean;
-};
-export type Screen = { title: string; scope: string; rows: Row[]; notice?: string };
 export type Intent = "refresh" | "probe" | "switch" | "stage" | "reload" | "close";
 type Theme = { fg(color: string, text: string): string; bold(text: string): string };
 type Keys = { keysFor?(action: string): string[]; getKeys?(action: string): string[] };
@@ -15,10 +10,6 @@ type Factory = (terminal: Terminal, theme: Theme, keys: Keys, done: (intent: Int
 };
 export type Custom = (factory: Factory, options: { overlay: boolean; signal: AbortSignal }) => Promise<Intent | undefined>;
 
-// Host text can contain control strings, directional overrides or newlines. Keep grapheme joins.
-export function text(s: string) {
-  return stripVTControlCharacters(s).replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, " ").trim();
-}
 const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function fit(s: string, width: number, cells: Cells) {
   if (width <= 0) return "";

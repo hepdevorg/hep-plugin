@@ -1,6 +1,9 @@
 import { diagnose, runHep } from "./diagnostics.ts";
-import { directory, flags, summarize, type Live, type Target, type Workspace } from "./panel-state.ts";
-import { view, type Custom, type Screen } from "./panel-view.ts";
+import {
+  conflicted, directory, firstRow, flags, hepCommands, sameChoice, sections, summarize, summary, switchDetail, switchTitle, verified, verifyQuestion,
+  type Live, type Screen, type Target, type Workspace,
+} from "./panel-state.ts";
+import { view, type Custom } from "./panel-view.ts";
 
 interface Dialog { signal: AbortSignal }
 export interface PanelContext {
@@ -33,12 +36,11 @@ export interface PanelHost<C extends PanelContext> {
   }): void;
   registerShortcut?(shortcut: string, config: { description: string; handler(ctx: C): Promise<void> }): void;
 }
-const sections = ["doctor", "setup", "workspace", "registry", "brain"];
 
 async function choose(ctx: PanelContext, target: Target, values: Workspace[], signal: AbortSignal) {
   const current = values.find(w => w.current)!;
   const choices = values.filter(w => !w.current).map(w => ({ label: `${w.name} · ${w.id}`, value: w.id }));
-  const title = `Switch CLI workspace · ${target.environment.toUpperCase()}`;
+  const title = switchTitle(target.environment);
   const search = async (query: string) => {
     const needle = query.trim().toLowerCase();
     return { items: choices.filter(item => item.label.toLowerCase().includes(needle)) };
@@ -65,8 +67,7 @@ async function choose(ctx: PanelContext, target: Target, values: Workspace[], si
   }
   const next = values.find(w => w.id === id && !w.current);
   if (!next || signal.aborted) return;
-  const confirmed = await ctx.ui.confirm(`${title}?`,
-    `From ${current.name} (${current.id})\nTo ${next.name} (${next.id})\nChanges every ${target.environment.toUpperCase()} CLI terminal. Gateway and hepm keep their grants.`, { signal });
+  const confirmed = await ctx.ui.confirm(`${title}?`, switchDetail(target.environment, current, next).join("\n"), { signal });
   if (confirmed === true && !signal.aborted) return next;
 }
 
@@ -100,7 +101,8 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       let probe = false, expected: string | undefined;
       let notice = reloaded ? "Pi reloaded · Session checked again" : undefined;
       const list = async () => {
-        const result = await runHep(["workspaces", "list", "--json", "--env", target.environment], cwd, signal, 5000);
+        const { args, timeout } = hepCommands.list(target.environment);
+        const result = await runHep(args, cwd, signal, timeout);
         return result.code === 0 ? directory(result.stdout, target.environment) : undefined;
       };
       while (!signal.aborted) {
@@ -124,28 +126,21 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         const [report, session, values] = await request;
         if (signal.aborted) return;
         ui.setStatus(key, undefined);
-        const current = values?.find(w => w.current)?.id;
-        const grant = report.checks.get("cli.workspace");
-        if (probe && (!values || !values.length || (grant?.workspace_id && current !== grant.workspace_id) || grant?.state === "stale")) {
-          notice = !values ? "Workspace list unavailable" : !values.length ? "No workspace memberships" : "Workspace changed · Verify again";
-          workspaces = undefined;
-        } else workspaces = values;
-        if (expected) {
-          notice = current === expected && workspaces ? "CLI workspace changed · Recheck other grants" : "Switch unverified · Check before retrying";
+        workspaces = undefined;
+        if (probe) {
+          const outcome = verified(report, values, expected);
+          workspaces = outcome.workspaces;
+          notice = outcome.notice ?? notice;
           expected = undefined;
         }
         const next = summarize(target, report, session, workspaces);
         if (section === "setup") next.title = "hepos · Setup";
-        if (!screen) {
-          const index = reloaded ? 2 : section === "workspace" ? 0 : section === "registry" ? 4 : section === "brain" ? 5 :
-            next.rows[1].warning ? 1 : !session.mcpReady ? 3 : !session.gatewayLoaded ? 2 : 0;
-          focus.index = index;
-        }
-        if (next.rows[2].action === "Review" && next.rows[2].warning) focus.index = 2;
+        if (!screen) focus.index = reloaded ? 2 : firstRow(section, next.rows, session);
+        else if (conflicted(next.rows)) focus.index = 2;
         screen = next;
         screen.notice = notice;
         if (!ui.custom) {
-          ui.notify([screen.scope, ...screen.rows.map(r => `${r.label}: ${r.value}`), screen.rows[1].evidence[0]].join("\n"), "info");
+          ui.notify(summary(screen), "info");
           return;
         }
         notice = undefined;
@@ -175,8 +170,8 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
           if (!intent || intent === "close" || signal.aborted) return;
           if (intent === "refresh") break;
           if (intent === "probe") {
-            const consent = await ui.confirm(`Verify ${target.environment.toUpperCase()} workspace access?`,
-              "Read Accounts memberships and CLI-managed Gateway access. No model request or sign-in.", { signal });
+            const { title, detail } = verifyQuestion(target.environment);
+            const consent = await ui.confirm(title, detail, { signal });
             if (signal.aborted) return;
             if (consent !== true) continue;
             probe = true;
@@ -213,13 +208,13 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
           ui.setStatus(key, "hepos · Rechecking selection…");
           const fresh = await list();
           if (signal.aborted) return;
-          if (!fresh?.some(w => w.current && workspaces?.some(old => old.current && w.id === old.id)) ||
-              !fresh.some(w => w.id === candidate.id && w.name === candidate.name)) {
+          if (!sameChoice(workspaces, fresh, candidate)) {
             notice = "Selection changed · Verify again";
             break;
           }
           ui.setStatus(key, "hepos · Switching CLI workspace…");
-          const result = await runHep(["workspaces", "use", candidate.id, "--env", target.environment], cwd, signal, 6000);
+          const { args, timeout } = hepCommands.use(target.environment, candidate.id);
+          const result = await runHep(args, cwd, signal, timeout);
           if (result.code === 0) expected = candidate.id;
           else notice = "Switch unconfirmed · Check before retrying";
           probe = true;
