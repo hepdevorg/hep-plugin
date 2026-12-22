@@ -13,7 +13,7 @@ const PANE = "hep";
 const pane = { id: PANE, title: "hepos", focus: true, closeOnEscape: true, rows: 20, columns: 64 } as const;
 const target: Target = { harness: "claude-code", environment: "prod", provider: "hep", server: "plugin:hep:hepm", plugin: "hep" };
 const gateways = { prod: "https://gw.llm.hep.dev", qa: "https://gw.llm.qa.hep.dev" };
-const loaded: string | undefined = "0.5.0";
+const loaded: string | undefined = "0.5.1";
 const usage = `/hep [${sections.join(" | ")}]`;
 const unavailable = `Panel unavailable. Terminal: hep doctor ${flags(target)}`;
 
