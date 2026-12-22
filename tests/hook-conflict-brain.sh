@@ -74,8 +74,12 @@ git init -q "$case_dir/project"
 : > "$case_dir/project/.brain.yaml"
 run_hook
 check 'Brain offer: not where .brain.yaml exists' lacks "$context" 'brain-init'
-check 'Brain in use: a statement that agents recall without a request' \
-  contains "$context" 'with brain_recall or /hep:hepos-brain; this needs no request'
+check 'Brain in use: a statement that agents recall without a request' contains "$context" 'recall them first, also to answer a question; this needs no request'
+check 'Brain in use: names the tool, the skill and, without a project, a command that still runs' contains "$context" \
+  "They call the tool brain_recall. Without that tool they run in a shell: \`hep brain recall --env prod '<question>'\`. /hep:hepos-brain has the details."
+echo 'project: shop' > "$case_dir/project/.brain.yaml"
+run_hook
+check 'Brain in use: the command to copy has the environment and the project' contains "$context" "\`hep brain recall --env prod --project shop '<question>'\`"
 check 'Brain in use: no project path in context' lacks "$context" "$case_dir"
 run_hook
 check 'Brain in use: every new session hears it' contains "$context" 'brain_recall'
@@ -89,7 +93,12 @@ run_hook
 check 'Brain in use: needs no Gateway install, as hepm signs in separately' contains "$context" 'brain_recall'
 rm "$case_dir/bin/hep"
 run_hook
-check 'Brain in use: needs no hep either' contains "$context" 'brain_recall'
+check 'Brain in use: needs no hep either, and then names no command' eq "$(contains "$context" 'brain_recall with project shop.' && lacks "$context" 'hep brain recall' && echo ok)" ok
+mkdir -p "$case_dir/home/.local/bin"
+printf '#!/bin/sh\nexit 1\n' > "$case_dir/home/.local/bin/hep"
+chmod +x "$case_dir/home/.local/bin/hep"
+run_hook
+check 'Brain in use: finds the hep that install.sh put outside PATH' contains "$context" "\`~/.local/bin/hep brain recall --env prod --project shop"
 
 # --- Subagents -------------------------------------------------------------------------
 
@@ -110,14 +119,30 @@ new_case brain-subagent
 git init -q "$case_dir/project"
 subagent '"agent_type":"Explore"'
 check 'subagent: nothing without .brain.yaml, not even an offer' eq "$context" ''
-echo 'project: private-canary' > "$case_dir/project/.brain.yaml"
+printf 'version: 1\nproject: shop\ninclude:\n    - scope: /private-canary\n' > "$case_dir/project/.brain.yaml"
 for kind in Explore Plan general-purpose my-plugin:reviewer; do
   subagent "\"agent_type\":\"$kind\""
-  check "subagent $kind: hears that recall needs no request" contains "$context" 'subagents included, recall its guidance'
+  check "subagent $kind: hears that recall needs no request" contains "$context" 'this needs no request'
 done
-check 'subagent: one fixed line without repository content' eq "$(lines "$context"):$(lacks "$context" private-canary && echo ok)" '1:ok'
+check 'subagent: hears both ways to recall' contains "$context" \
+  "They call the tool brain_recall with project shop. Without that tool they run in a shell: \`hep brain recall --env prod --project shop '<question>'\`."
+check 'subagent: one fixed line with only the project from the repository' eq "$(lines "$context"):$(lacks "$context" private-canary && echo ok)" '1:ok'
 subagent '"agent_type":"fork"'
 check 'subagent: a fork has the conversation, and its Brain line, already' eq "$context" ''
+slug_63=a$(printf '%062d' 0)
+for row in shop:"'shop'" shop:'"shop" # ours' "$slug_63:$slug_63" :"${slug_63}0" ":\$(touch pwned)" ":\`id\`" ':shop --json' :'shop"' ':-x' ':Shop' ':é' ':' ':[shop]'; do
+  printf 'version: 1\nproject: %s\n' "${row#*:}" > "$case_dir/project/.brain.yaml"
+  subagent '"agent_type":"Explore"'
+  expected=${row%%:*}
+  check "subagent: from \"project: ${row#*:}\" takes ${expected:-nothing}" contains "$context" "\`hep brain recall --env prod${expected:+ --project $expected} '<question>'\`"
+done
+printf 'include:\n  project: nested\n' > "$case_dir/project/.brain.yaml"
+subagent '"agent_type":"Explore"'
+check 'subagent: a nested project key is not the project' lacks "$context" '--project'
+rm "$case_dir/project/.brain.yaml" && mkfifo "$case_dir/project/.brain.yaml"
+subagent '"agent_type":"Explore"'
+check 'subagent: never waits on a .brain.yaml that is no file' contains "$context" 'brain_recall'
+rm "$case_dir/project/.brain.yaml" && echo 'project: shop' > "$case_dir/project/.brain.yaml"
 mkdir -p "$case_dir/project/packages/nested"
 mv "$case_dir/project" "$case_dir/repository" && ln -s "$case_dir/repository/packages/nested" "$case_dir/project"
 (cd -P "$case_dir/project" && printf '{"cwd":"%s","agent_type":"Explore"}' "$PWD" | PATH='' /bin/sh "$case_dir/plugin/scripts/subagent" 2>&1) > "$case_dir/out"
@@ -132,7 +157,7 @@ git init -q "$case_dir/project"
 git -C "$case_dir/project" config --local hep.brainRecall prod:shop:019b1000-0000-7000-8000-000000000000
 run_codex_hook
 check 'Brain in use: Codex, which has no task recall, hears it even with recall on' \
-  contains "$context" "brain_recall or \$hep:hepos-brain"
+  contains "$context" "\$hep:hepos-brain has the details"
 
 new_case brain-not-set-up
 not_set_up prod

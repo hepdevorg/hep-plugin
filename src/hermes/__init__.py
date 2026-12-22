@@ -64,6 +64,7 @@ Plugin skills stay separate, e.g. skill_view("{PLUGIN}:{PLUGIN}-setup").""",
 # every surface, so it holds no Brain content or local state, and says where recall
 # must wait for the owner.
 BRAIN = "{{brain_guidance}}"
+BRAIN_CLI = "{{brain_guidance_cli}}"
 
 
 def _brain_guidance(_session):
@@ -71,7 +72,12 @@ def _brain_guidance(_session):
 
     servers = load_config_readonly().get("mcp_servers")
     entry = servers.get(MCP) if isinstance(servers, dict) else None
-    return BRAIN if isinstance(entry, dict) and entry.get("enabled", True) is True else ""
+    if not isinstance(entry, dict) or entry.get("enabled", True) is not True:
+        return ""
+    if shutil.which("hep"):
+        return BRAIN_CLI
+    local = os.access(Path.home() / ".local/bin/hep", os.X_OK)
+    return BRAIN_CLI.replace("`hep ", "`~/.local/bin/hep ") if local else BRAIN
 
 
 def _slash(raw_args):
