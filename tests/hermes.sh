@@ -111,6 +111,7 @@ text, = sections().values()
 assert 'private session with the owner, use it by default' in text and 'follow the hep-qa:hep-qa-brain skill' in text
 assert json.loads(skill_view('hep-qa:hep-qa-brain'))['success']
 assert 'any session others can read, use Brain only when the owner asks' in text
+assert 'hep brain' not in text
 for plugin in ('hep', 'hep-qa'):
     assert 'private input' not in get_plugin_command_handler(plugin)('doctor private input')
     qualified = f'{plugin}:{plugin}-setup'

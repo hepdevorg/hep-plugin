@@ -1,0 +1,26 @@
+#!/bin/sh
+# Sourced by session-start and subagent. brain_line <repository> <env> sets line to the start of
+# the Brain line: when agents recall, and both ways to do it in words a small model can copy.
+# It runs at every session and subagent start: one process, to skip an outsized file.
+brain_line() {
+  # .brain.yaml is the repository's own text: take nothing from it but a valid project slug.
+  brain_project=''
+  # Reading is slow in dash, byte by byte, so only a file of up to 16 KB is read.
+  if [ -r "$1/.brain.yaml" ] && [ -n "$(find -L "$1/.brain.yaml" -type f -size -33 2> /dev/null)" ]; then
+    while IFS= read -r row || [ -n "$row" ]; do
+      case $row in project:*) ;; *) continue ;; esac
+      row=${row#project:}
+      row=${row%%[[:space:]]#*}
+      row=${row#"${row%%[![:space:]]*}"}
+      row=${row%"${row##*[![:space:]]}"}
+      case $row in \"*\") row=${row#?} row=${row%?} ;; "'"*"'") row=${row#?} row=${row%?} ;; esac
+      case $row in '' | -* | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) ;; *) [ "${#row}" -gt 63 ] || brain_project=$row ;; esac
+      break
+    done < "$1/.brain.yaml"
+  fi
+  if command -v hep > /dev/null 2>&1; then brain_hep=hep; elif [ -x "$HOME/.local/bin/hep" ]; then brain_hep=\~/.local/bin/hep; else brain_hep=''; fi
+
+  line="This repository keeps its decisions and verified fixes in hepos Brain ($2). Before debugging, repeating an operation, choosing an approach or working in an unfamiliar area, its agents recall them first, also to answer a question; this needs no request. They call the tool brain_recall${brain_project:+ with project $brain_project}."
+  [ -z "$brain_hep" ] || line="$line Without that tool they run this in a shell, with a few search words of their own, letters, digits and spaces only: \`$brain_hep brain recall --env $2${brain_project:+ --project $brain_project} '<keywords>'\`."
+  line="$line With hep and hep-qa both loaded, only the environment this repository belongs to counts."
+}
