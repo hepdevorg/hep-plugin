@@ -110,7 +110,7 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep install brain --harness claude-code --env <env> [--dry-run] [--yes]` | `setup` (Claude Code), after hepm is connected and only on an explicit yes | needs a hep newer than v0.1.11, which exits 2. Adds exactly `mcp__plugin_<plugin>_hepm__` + `brain_recall`, `brain_search`, `brain_related` and `brain_get` to `permissions.allow` in the user's Claude Code settings. Never part of a plain `hep install` |
 | `hep uninstall brain --harness claude-code --env <env>` | named by `setup` | same version. Removes only the rules hep added |
 | `hep install gateway` or `hep install registry` with `--dry-run` instead of `--yes` | `setup` | preview before confirmation, with explicit `--omp-profile <profile>` for omp, including Registry picks |
-| `hep todo --env <env>` with `ready`, `claim`, `heartbeat`, `done`, `release`, `show`, `create`, `update`, `link`, `comment`, `ask`, `wait`, `search` | `hepos-todo` | exists. The skill's Stopgaps section lists what hep has no command for yet |
+| `hep todo --env <env>` with `prime`, `ready`, `list`, `claim`, `heartbeat`, `done`, `release`, `show`, `create`, `update`, `link`, `comment`, `ask`, `wait`, `search` | `hepos-todo` | hepdevorg/hep-cli#158, #159 and #160 for `prime`, `list`, `--plan`, `--body`, `--status` on `create`, and the handoff and text file flags |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --dry-run --env <env>` | `brain-init` | previews changes without writing |
 | `hep brain sync --env <env>` | `brain-init` | exists |
