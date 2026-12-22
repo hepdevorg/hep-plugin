@@ -90,6 +90,6 @@ run_copilot_hook new s3
 check 'Copilot: no repeated Brain offer on a fresh session' eq "$context" ''
 : > "$case_dir/project/.brain.yaml"
 run_copilot_hook new s4 subagentStart ',"agentName":"explore"'
-check 'Copilot: a subagent hears that recall needs no request' contains "$context" 'subagents included, recall its guidance'
+check 'Copilot: a subagent hears that recall needs no request' contains "$context" 'this needs no request'
 
 exit "$failed"

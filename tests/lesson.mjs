@@ -21,18 +21,21 @@ Remedy: Send the original idempotency key again
 Evidence: The retry returned the saved response
 
 Exception: None known`;
+const [acme, beta] = ["99999999-1111-2222-3333-aaaaaaaaaaaa", "99999999-1111-2222-3333-bbbbbbbbbbbb"];
 const recorded = { status: "recorded", id: one, revision: 1, next_action: "verify" };
 const similar = (items, more) => ({ mode: "hybrid", comparison: "proof-1", items, ...more });
 const entry = (id, title, scope = "/projects/launch", revision = 2) =>
   ({ id, revision, path: `${scope}/learnings/old.md`, title, body: `Body of ${title}\nsecond line`, score: {} });
 
 // `replies` holds each hep subcommand's answers in order: [exit code, JSON].
-function fixture(t, { replies = {}, reply = draft, answers = [], edits = [], confirms = [], keys = [], config = "project: launch\n" } = {}) {
+function fixture(t, { replies = {}, reply = draft, answers = [], edits = [], confirms = [], keys = [], config = { project: "launch" } } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "hep-lesson-"));
   const path = process.env.PATH;
   process.env.PATH = `${cwd}:/usr/bin:/bin`;
   t.after(() => { process.env.PATH = path; rmSync(cwd, { recursive: true, force: true }); });
-  if (config) writeFileSync(join(cwd, ".brain.yaml"), config);
+  // `hep workspaces use` in another terminal: from here on every hep command acts in that workspace.
+  const move = id => writeFileSync(join(cwd, "workspace"), id);
+  move(acme);
   const all = { "capture-help": [[0, "      --compare   Compare first"]], scope: [[0, {}]], compare: [[0, similar([])]], capture: [[0, recorded]], write: [[0, recorded]], ...replies };
   for (const [name, list] of Object.entries(all)) {
     list.forEach(([code, body], i) => writeFileSync(join(cwd, `${name}.${i + 1}`), `${code}\n${typeof body === "string" ? body : JSON.stringify(body)}\n`));
@@ -42,16 +45,24 @@ cd '${cwd}'
 [ "$1" = doctor ] && exit 2
 name=$2; [ "$3" = --help ] && name=capture-help
 echo "$@" >> log
+if [ "$1" = workspaces ]; then
+  id=$(cat workspace)
+  echo '{"env":"qa","workspaces":[{"id":"${acme}","name":"Acme","current":'$([ $id = ${acme} ] && echo true || echo false)'},{"id":"${beta}","name":"Beta Client","current":'$([ $id = ${beta} ] && echo true || echo false)'}]}'
+  exit
+fi
 n=$(($(cat "$name.count" 2>/dev/null || echo 0) + 1)); echo "$n" > "$name.count"
 case "$name" in compare|capture|write) cat > "$name.stdin.$n";; esac
+echo "$name $(cat workspace)" >> where
+if [ "$name" = api ] && [ ! -f "api.$n" ]; then echo '{"id":"'$(cat workspace)'"}'; exit; fi
+[ -f "$name.slow" ] && { : > "$name.started"; exec /bin/sleep 5; }
 { read -r code; cat; } < "$name.$n"
 exit "$code"
 `, { mode: 0o700 });
 
-  const seen = { screens: [], notices: [], asked: [], turns: [], editors: [], status: [] };
+  const seen = { screens: [], notices: [], asked: [], turns: [], editors: [], status: [], model: { provider: "hep-qa-infra", id: "gpt-9-2026-01-02" } };
   let cmd, prompt = "unsent text";
-  registerPanel({ registerCommand(_, c) { cmd = c; } }, "hep-qa", target, async () => live, async () => s => s.length,
-    { lesson: saveLesson("hep-qa", "qa", () => config ? join(cwd, ".brain.yaml") : undefined) });
+  const { reset } = registerPanel({ registerCommand(_, c) { cmd = c; } }, "hep-qa", target, async () => live, async () => s => s.length,
+    { lesson: saveLesson("hep-qa", "qa", () => config) });
   const theme = { fg: (_, s) => s, bold: s => s };
   // From the Brain row, down once and Enter twice starts it. Then each screen takes its own keys, or Escape.
   const presses = [["\x1b[B", "\r", "\r"], ...keys];
@@ -67,10 +78,15 @@ exit "$code"
       else if (ctx.cancelWait && shown.includes(ctx.cancelWait)) view.handleInput("\x1b");
       try { return await promise; } finally { view.dispose(); }
     },
-    async confirm(title, detail) { seen.asked.push(`${title}\n${detail}`); return confirms.length ? confirms.shift() : true; },
+    async confirm(title, detail) {
+      seen.asked.push(`${title}\n${detail}`);
+      const answer = confirms.length ? confirms.shift() : true;
+      return typeof answer === "function" ? answer() : answer;
+    },
     async select(title, options) {
       seen.asked.push([title, ...options].join("\n"));
-      const answer = answers.shift();
+      let answer = answers.shift();
+      if (typeof answer === "function") answer = answer();
       const label = options.find(o => answer && o.startsWith(answer));
       assert.ok(!answer || label, `“${answer}” is not offered in: ${options.join(" | ")}`);
       return label;
@@ -78,13 +94,16 @@ exit "$code"
     async editor(title, text) { seen.editors.push({ title, text }); const next = edits.length ? edits.shift() : s => s; return next?.(text); },
   };
   const ctx = {
-    cwd, ui, hasUI: true, mode: "tui", model: { provider: "hep-qa-infra", id: "gpt-9-2026-01-02" },
+    cwd, ui, hasUI: true, mode: "tui", models: { current: () => seen.model },
     sessionManager: { getSessionId: () => session, getBranch: () => [{ type: "message" }] },
-    async runEphemeralTurn(options) { seen.turns.push(options); return { replyText: await (typeof reply === "function" ? reply(options) : reply) }; },
+    async runEphemeralTurn(options) { seen.turns.push(options); return {
+      replyText: await (typeof reply === "function" ? reply(options) : reply), assistantMessage: { provider: seen.model.provider, model: seen.model.id },
+    }; },
   };
   const log = () => existsSync(join(cwd, "log")) ? readFileSync(join(cwd, "log"), "utf8") : "";
+  const where = () => readFileSync(join(cwd, "where"), "utf8").split("\n").filter(line => /^(?:compare|capture|write) /.test(line));
   return {
-    ...seen, ctx, log, run: () => cmd.handler("brain", ctx), get prompt() { return prompt; },
+    ...seen, seen, ctx, log, cwd, move, where, reset, run: () => cmd.handler("brain", ctx), get prompt() { return prompt; },
     sent: (name, n) => { const s = readFileSync(join(cwd, `${name}.stdin.${n}`), "utf8"); return name === "write" ? s : JSON.parse(s); },
     count: name => log().split("\n").filter(line => line.startsWith(`brain ${name} --stdin`) || line.startsWith(`brain ${name} /`)).length,
   };
@@ -99,7 +118,8 @@ test("a confirmed lesson costs one turn, is compared first and is reported as pr
   assert.match(f.asked[0], /Costs one model turn on hep-qa-infra\/gpt-9/);
   assert.equal(f.count("compare"), 1);
   const sent = f.sent("capture", 1);
-  assert.equal(sent.path, "/projects/launch/learnings/retry-with-the-same-key.md");
+  assert.equal(sent.path, `/projects/launch/learnings/retry-with-the-same-key-${sent.operation_id.slice(0, 8)}.md`);
+  assert.match(f.asked[2], /Send this lesson to Brain\?\nWorkspace: Acme\n/);
   assert.equal(sent.document, `---\ntitle: "Retry with the same key"\nenforcement: advisory\n---
 **Trigger:** A payment request times out\n\n**Remedy:** Send the original idempotency key again\n
 **Evidence:** The retry returned the saved response\n\n**Exception:** None known\n`);
@@ -173,11 +193,12 @@ for (const [why, replies, value] of [
 
 for (const [why, change, value] of [
   ["no .brain.yaml", f => f, /Needs \.brain\.yaml/],
-  ["no model", f => { f.ctx.model = undefined; }, /No model selected/],
+  ["no model", f => { f.seen.model = undefined; }, /No model selected/],
+  ["an unusable .brain.yaml", f => f, /Check \.brain\.yaml/],
   ["an omp without side turns", f => { f.ctx.runEphemeralTurn = undefined; }, /Needs a newer omp/],
 ]) {
   test(`${why} explains itself and runs nothing`, async t => {
-    const f = fixture(t, { config: why === "no .brain.yaml" ? "" : undefined });
+    const f = fixture(t, why === "no .brain.yaml" ? { config: null } : why.includes("unusable") ? { config: {} } : {});
     change(f);
     await f.run();
     assert.match(f.screens[0], value);
@@ -280,8 +301,9 @@ test("private memory is written to its own path without a comparison", async t =
   const f = fixture(t, { answers: ["Private"], edits: [s => s.replace("times out", "times out on 2026-12-01")] });
   await f.run();
   assert.doesNotMatch(f.log(), /compare --stdin|capture --stdin/);
-  assert.match(f.log(), /brain write \/me\/learnings\/retry-with-the-same-key-([0-9a-f]{8})\.md --idempotency-key \1[0-9a-f-]+ --json --env qa/);
-  assert.match(f.sent("write", 1), /on 2026-12-01/);
+  assert.match(f.log(), /brain write \/me\/learnings\/lesson-([0-9a-f]{8})\.md --idempotency-key \1[0-9a-f-]+ --json --env qa/);
+  assert.doesNotMatch(f.log(), /retry/i);
+  assert.match(f.sent("write", 1), /title: "Retry with the same key"[^]*on 2026-12-01/);
   assert.match(f.screens.at(-1), /Saved · Private/);
 });
 
@@ -291,4 +313,127 @@ test("an incomplete lesson goes back to the editor with the person's text", asyn
   assert.match(f.asked[1], /Fill in: Exception/);
   assert.match(f.editors[1].text, /Exception: *\n*$/);
   assert.doesNotMatch(f.log(), /--stdin/);
+});
+
+test("the send question names the workspace in use, not the one from an earlier check", async t => {
+  const f = fixture(t, { answers: ["Company"], edits: [s => { f.move(beta); return s; }], confirms: [true, false] });
+  await f.run();
+  assert.match(f.asked.at(-1), /Workspace: Beta Client\n/);
+});
+
+test("a workspace that moves after the send question gets nothing until the person agrees to it", async t => {
+  const f = fixture(t, { answers: ["Company", "Edit", "Company"], confirms: [true, () => { f.move(beta); return true; }] });
+  await f.run();
+  assert.match(f.asked[3], /^The workspace changed\nNothing was saved/);
+  assert.match(f.asked.at(-1), /Workspace: Beta Client/);
+  assert.deepEqual(f.where(), [`compare ${beta}`, `capture ${beta}`]);
+});
+
+test("a workspace that moves while the person compares entries stops the capture", async t => {
+  const f = fixture(t, {
+    replies: { compare: [[0, similar([entry(one, "Old retry", "/company")])]] }, keys: [["\r", "\r"], ["\x1b"]],
+    answers: ["Company", "Unrelated", undefined], confirms: [true, true, () => { f.move(beta); return true; }],
+  });
+  await f.run();
+  assert.deepEqual(f.where(), [`compare ${acme}`]);
+  assert.match(f.asked.at(-1), /^The workspace changed/);
+});
+
+for (const [audience, name] of [["Company", "capture"], ["Private", "write"]]) {
+  test(`an unconfirmed ${name} is never retried in another workspace`, async t => {
+    const f = fixture(t, { replies: { [name]: [[1, ""], [0, recorded]] }, answers: [audience, () => { f.move(beta); return "Try again"; }] });
+    await f.run();
+    assert.deepEqual(f.where().filter(line => line.startsWith(name)), [`${name} ${acme}`]);
+    assert.equal(f.asked.filter(s => s.startsWith("Brain did not confirm the save")).length, 1);
+    assert.match(f.screens.at(-1), /Not confirmed[^]*The workspace changed\. It may be saved in Acme/);
+  });
+}
+
+test("a workspace hep cannot confirm is never sent to", async t => {
+  const f = fixture(t, { replies: { api: [[1, ""], [0, { id: acme }], [5, ""]] }, answers: ["Company", "Try again", undefined] });
+  await f.run();
+  assert.equal(f.asked.filter(s => s.startsWith("Could not check the workspace")).length, 2);
+  assert.doesNotMatch(f.log(), /--stdin/);
+});
+
+for (const [why, change, problem] of [
+  ["a repeated field name", s => s.replace("Send the original", "Catch it by type:\nException: TimeoutError only\nSend the original"), /“Evidence:” is repeated or out of order/],
+  ["a repeated last field", s => `${s}\nException: Refunds`, /“Exception:” is repeated/],
+  ["text above the title", s => `My note\n${s}`, /Move the text above Title/],
+  ["a two-line title", s => s.replace("same key", "same key\nalways"), /Keep the title on one line/],
+]) {
+  test(`${why} goes back to the editor with every word kept`, async t => {
+    let written;
+    const f = fixture(t, { edits: [s => written = change(s), undefined], answers: ["Edit"] });
+    await f.run();
+    assert.match(f.asked[1], problem);
+    assert.equal(f.editors[1].text, written);
+    assert.doesNotMatch(f.log(), /--stdin/);
+  });
+}
+
+test("the person's Markdown is sent as written", async t => {
+  const remedy = "\n```sh\npay --key same\n```\n  Exception: indented, so not a field", exception = "*Refunds*:\n```sh\nrefund --new-key\n```";
+  const f = fixture(t, { answers: ["Company"], edits: [s => s.replace(" Send the original idempotency key again", remedy).replace("None known", exception)] });
+  await f.run();
+  const { document } = f.sent("capture", 1);
+  assert.ok(document.includes(`**Remedy:**\n${remedy}\n\n**Evidence:**`), document);
+  assert.ok(document.endsWith(`**Exception:** ${exception}\n`), document);
+});
+
+test("a fenced reply opens without its fence, an unclear one opens as the model wrote it", async t => {
+  const fenced = fixture(t, { reply: `\`\`\`md\n${draft}\n\`\`\``, edits: [undefined] });
+  await fenced.run();
+  assert.equal(fenced.editors[0].text, draft);
+  const unclear = fixture(t, { reply: `Here it is.\n${draft}`, edits: [undefined] });
+  await unclear.run();
+  assert.equal(unclear.editors[0].text, `Here it is.\n${draft}`);
+});
+
+test("a failed check is forgotten on refresh, a save result is not", async t => {
+  const failed = fixture(t, { replies: { scope: [[5, ""]] }, keys: [["r"], ["\x1b"]] });
+  await failed.run();
+  assert.match(failed.screens.at(-3), /No Brain access/);
+  assert.match(failed.screens.at(-1), /Lesson +Save a lesson/);
+  const saved = fixture(t, { answers: ["Company"], keys: [["r"], ["\x1b"]] });
+  await saved.run();
+  assert.match(saved.screens.at(-1), /Lesson +Recorded · Provisional/);
+});
+
+test("a model that changes under the question is asked about again, and the lesson names the one that wrote it", async t => {
+  const f = fixture(t, { answers: ["Company"], confirms: [() => { f.seen.model = { provider: "other", id: "big" }; return true; }] });
+  await f.run();
+  assert.match(f.asked[1], /^The model changed\. Draft a lesson\?\nCosts one model turn on other\/big/);
+  assert.equal(f.turns.length, 1);
+  assert.equal(f.sent("capture", 1).model, "other/big");
+  const declined = fixture(t, { confirms: [() => { declined.seen.model = { provider: "other", id: "big" }; return true; }, false] });
+  await declined.run();
+  assert.equal(declined.turns.length, 0);
+});
+
+test("a session that changes during a save says the lesson may be saved", async t => {
+  const f = fixture(t, { answers: ["Company"] });
+  writeFileSync(join(f.cwd, "capture.slow"), "");
+  const running = f.run();
+  while (!existsSync(join(f.cwd, "capture.started"))) await new Promise(resolve => setTimeout(resolve, 10));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  f.reset();
+  await running;
+  assert.deepEqual(f.notices, [], "omp would wipe a notice this early");
+  t.mock.timers.tick(2000);
+  assert.deepEqual(f.notices, ["The lesson may be saved in Acme. Search Brain there before saving it again."]);
+});
+
+test("an answer a new entry rules out is asked for again", async t => {
+  const company = entry(one, "Company retry", "/company");
+  const f = fixture(t, {
+    replies: {
+      compare: [[0, similar([company])]],
+      capture: [[4, similar([company, entry(two, "New retry")], { comparison: "proof-2", considered: [{ id: one, revision: 2, relationship: "duplicate" }] })], [0, recorded]],
+    },
+    answers: ["Project launch", "Same lesson", "Builds on it", "Unrelated"], keys: [["\r", "\r"], ["\r", "\r"], ["\r", "\r"], ["\x1b"]],
+  });
+  await f.run();
+  assert.match(f.screens.join("\n"), /Brain changed · 2 to classify/);
+  assert.deepEqual(f.sent("capture", 2).considered.map(c => c.relationship), ["refines", "unrelated"]);
 });

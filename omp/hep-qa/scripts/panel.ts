@@ -35,16 +35,17 @@ export interface PanelHost<C extends PanelContext> {
 }
 export interface Ask {
   signal: AbortSignal;
-  workspace?: string;
   // Shows a list until the person acts on the focused row.
   pick(list: Screen, focus: { index: number }): Promise<Intent | undefined>;
   // Shows a notice over the panel until the work settles. False when the person cancels.
   wait(notice: string, work: Promise<unknown>): Promise<boolean>;
 }
+// A receipt stays while the panel is open. A row lasts until the next refresh.
+export type Saved = { receipt?: Row; row?: Row; notice?: string };
 // Only omp has a side turn to draft with, so only its extension passes this.
 export interface Lesson<C> {
   row(ctx: C, paused: boolean): Row;
-  save(ctx: C, ask: Ask): Promise<{ row?: Row; notice?: string }>;
+  save(ctx: C, ask: Ask): Promise<Saved>;
 }
 const sections = ["doctor", "setup", "workspace", "registry", "brain"];
 
@@ -200,12 +201,12 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
           }
           if (intent === "lesson" && lesson) {
             const saved = await lesson.save(ctx, {
-              signal, wait, workspace: workspaces?.find(w => w.current)?.name,
-              pick: (list, at) => ui.custom!(view(list, at, cells, signal), overlay),
+              signal, wait, pick: (list, at) => ui.custom!(view(list, at, cells, signal), overlay),
             });
             if (signal.aborted) return;
             ui.setStatus(key, undefined);
-            if (saved.row) screen.rows[focus.index] = receipt = saved.row;
+            receipt = saved.receipt ?? receipt;
+            screen.rows[focus.index] = saved.receipt ?? saved.row ?? screen.rows[focus.index];
             screen.notice = saved.notice;
             continue;
           }
