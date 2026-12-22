@@ -55,7 +55,7 @@ if [ "$name" = api ] && [ ! -f "api.$n" ]; then echo '{"id":"'$(cat workspace)'"
 exit "$code"
 `, { mode: 0o700 });
 
-  const seen = { asked: [], turns: [], editors: [], said: [], outside: 0, model: { provider: "hep-qa-infra", id: "gpt-9-2026-01-02" } };
+  const seen = { asked: [], starts: [], turns: [], editors: [], said: [], outside: 0, model: { provider: "hep-qa-infra", id: "gpt-9-2026-01-02" } };
   const abort = new AbortController();
   let notices = [], result;
   const ctx = {
@@ -72,7 +72,8 @@ exit "$code"
   // What the panel gives a row, answered by the test.
   const control = {
     signal: abort.signal,
-    async page({ title, head, lines = [], options = [] }) {
+    async page({ title, head, lines = [], options = [], index = 0 }) {
+      seen.starts.push(options[index]?.label);
       seen.asked.push([title === "Save a lesson" ? undefined : title, head, ...lines, ...options.map(o => o.note ? `${o.label} · ${o.note}` : o.label)].filter(Boolean).join("\n"));
       let answer = answers.shift();
       if (typeof answer === "function") answer = answer();
@@ -128,6 +129,14 @@ test("a confirmed lesson costs one turn, is compared first and is reported as pr
   assert.match(f.end(), /Lesson +Recorded · Provisional/);
   assert.match(f.end(), /Not accepted yet/);
   assert.deepEqual(f.notices, []);
+});
+
+test("a failed save starts on Stop, so a second Enter does not send the lesson again", async t => {
+  const f = fixture(t, { replies: { capture: [[1, {}]] }, answers: ["Company", undefined] });
+  await f.run();
+  assert.match(f.asked.at(-1), /^Brain did not confirm the save/);
+  assert.match(f.starts.at(-1), /^Stop/);
+  assert.equal(f.count("capture"), 1);
 });
 
 const exits = {

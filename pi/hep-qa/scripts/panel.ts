@@ -1,6 +1,7 @@
-import { diagnose, startHep, runHep } from "./diagnostics.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { askHep, diagnose, startHep, runHep } from "./diagnostics.ts";
 import { setupBrain } from "./brain-setup.ts";
-import { describe, readOverview, type Can, type Item, type Link, type Live, type Mcp, type State } from "./hub.ts";
+import { describe, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
 import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchTitle, verified, type Target } from "./panel-state.ts";
 import type { SessionUsage } from "./session-usage.ts";
 import { view, type Custom, type Model, type Page } from "./panel-view.ts";
@@ -33,7 +34,8 @@ export interface Control {
   signal: AbortSignal;
   // Shows a page and resolves the chosen option, or undefined when the person goes back.
   page(page: Omit<Page, "done">): Promise<string | undefined>;
-  ask(title: string, lines: string[], yes: string, safe?: boolean): Promise<boolean>;
+  // Starts on Cancel, so that a second Enter never agrees to anything.
+  ask(title: string, lines: string[], yes: string): Promise<boolean>;
   // Runs work behind a page that says so. Esc aborts the signal and resolves undefined at once.
   run<T>(title: string, work: (signal: AbortSignal, say: (head: string, lines?: string[]) => void) => Promise<T>): Promise<T | undefined>;
   // Closes the panel while the harness's own dialog has the screen.
@@ -49,13 +51,16 @@ export interface Lesson<C> {
 // What the harness lets the panel do. A missing step leaves the row with a prepared command.
 export interface Actions<C> {
   can(ctx: C): Can;
+  // Only reads what the harness knows. It never connects or restarts a server.
   live(ctx: C, reload?: AbortSignal): Promise<Live>;
-  testMcp?(ctx: C, signal: AbortSignal): Promise<Mcp>;
+  reconnectMcp?(ctx: C, signal: AbortSignal): Promise<Mcp>;
   signInMcp?(ctx: C, signal: AbortSignal, opened: (url: string) => void): Promise<Mcp>;
   refreshModels?(ctx: C, signal: AbortSignal): Promise<void>;
-  signInGateway?(ctx: C, signal: AbortSignal, opened: (url: string) => void): Promise<void>;
+  // instructions is what the provider tells the person, with the code to confirm if there is one.
+  signInGateway?(ctx: C, signal: AbortSignal, opened: (url: string, instructions?: string) => void): Promise<void>;
   models?(ctx: C): { id: string; name: string }[];
   useModel?(ctx: C, id: string): Promise<boolean>;
+  // False when no browser opened here.
   openPage?(url: string): Promise<boolean>;
   session?(ctx: C): SessionUsage | undefined;
 }
@@ -92,9 +97,14 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       const state: State = { target, live: await actions.live(ctx, reloaded ? signal : undefined), can: actions.can(ctx), now: Date.now(),
         lesson: lesson?.row(ctx), session: actions.session?.(ctx), switching: switching !== undefined, notice: reloaded ? "Pi reloaded" : undefined };
       if (signal.aborted) return;
+      const askOverview = async (): Promise<Overview | null> => {
+        const slug = project(cwd);
+        const { code, stdout } = await startHep(["overview", "--env", env, ...(slug ? ["--project", slug] : []), "--json"], cwd, signal, 8000, undefined, { line: true }).result;
+        // Only a hep that does not know the command, or no hep at all, has no overview.
+        return code === 2 || code === -1 ? null : (code === 0 ? readOverview(stdout, env, Date.now()) : undefined) ?? unanswered(Date.now());
+      };
       if (!ui.custom) {
-        state.report = await diagnose(target, cwd, signal);
-        state.overview = null;
+        [state.report, state.overview] = await Promise.all([diagnose(target, cwd, signal), askOverview()]);
         const { headline, scope, items } = describe(state);
         return ui.notify([`hepos · ${env.toUpperCase()} · ${scope}`, headline, ...items.flatMap(item => [`${item.label}: ${item.value}`, ...(item.session ? [item.session.used[0], ...(item.session.apart ? [item.session.apart] : [])] : [])])].join("\n"), "info");
       }
@@ -123,8 +133,8 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
           model.render();
           return Promise.race([promise, closed.promise]);
         },
-        async ask(title, lines, yes, safe = false) {
-          return await control.page({ title, lines, index: safe ? 1 : 0, options: [{ id: "yes", label: yes }, { id: "no", label: "Cancel" }] }) === "yes";
+        async ask(title, lines, yes) {
+          return await control.page({ title, lines, index: 1, options: [{ id: "yes", label: yes }, { id: "no", label: "Cancel" }] }) === "yes";
         },
         async run(title, work) {
           const step = new AbortController();
@@ -158,12 +168,17 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         controller.abort();
       };
       const openPage = async (url: string) => {
+        update({ notice: "Opening your browser…" });
         if (await actions.openPage?.(url)) return update({ notice: "Opened in your browser" });
+        update({ notice: undefined });
         await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", lines: [url] });
       };
-      // The browser step of every sign-in: what to do, and the address when no browser opened.
-      const waiting = (say: (head: string, lines?: string[]) => void) => (url: string) =>
-        say("Finish the sign-in in your browser", ["This panel continues by itself.", "", "No browser? Open this address:", url]);
+      // The browser step of every sign-in: what to do, the code to confirm, and always the address.
+      const waiting = (say: (head: string, lines?: string[]) => void) => (url: string, instructions = "") => {
+        const code = /\bcode ([A-Z0-9-]{1,32})\b/.exec(instructions)?.[1];
+        say(code ? `Confirm the code ${code} in your browser` : "Finish the sign-in in your browser",
+          [...(!code && /\bcode\b/i.test(instructions) ? [instructions, ""] : []), "This panel continues by itself.", "", "No browser? Open this address:", url]);
+      };
 
       // Each reading replaces what an older one said, and only while it is the newest.
       let reading = 0;
@@ -177,9 +192,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
           if (!newest()) return;
           update({ switching: false });
         }
-        const slug = project(cwd);
-        const overview = startHep(["overview", "--env", env, ...(slug ? ["--project", slug] : []), "--json"], cwd, signal, 8000, undefined, { line: true }).result
-          .then(({ code, stdout }) => code === 0 ? readOverview(stdout, env, Date.now()) ?? null : null);
+        const overview = askOverview();
         void overview.then(value => {
           if (!newest()) return;
           // Another terminal can switch too. The newer answer wins.
@@ -225,7 +238,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         const id = await control.page({ title: switchTitle(env), filter: "", lines: [`Now: ${current.name}`],
           options: others.map(w => ({ id: w.id, label: w.name, note: w.id.slice(-8) })) });
         const next = others.find(w => w.id === id);
-        if (!next || !await control.ask(`${switchTitle(env)}?`, switchDetail(env, current, next), "Switch", true)) return;
+        if (!next || !await control.ask(`${switchTitle(env)}?`, switchDetail(env, current, next), "Switch")) return;
         const outcome = await control.run("Switch workspace", async (step, say) => {
           say(`Switching to ${next.name}…`);
           const fresh = await runHep(args, cwd, step, timeout);
@@ -256,33 +269,41 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         const done = await control.run("Sign hep in to hepos", async (step, say) => {
           say("Starting the sign-in…");
           let heard = "";
-          const { result } = startHep(["login", "--env", env], cwd, step, 15 * 60_000, undefined, { heard: chunk => {
+          // hep opens the page itself, where a browser can reach the person. The panel must not open it again.
+          return startHep(["login", "--env", env], cwd, step, 15 * 60_000, undefined, { heard: chunk => {
             heard = (heard + chunk).slice(-4096);
-            const [, url, code] = /(https:\/\/\S+)\s+and confirm the code ([A-Z0-9-]+)/i.exec(heard) ?? [];
-            if (!url) return;
-            // hep opens the page itself when it can.
-            if (!/opened that page/.test(heard) && !asked) { asked = true; void actions.openPage?.(url); }
-            say(`Confirm the code ${code} in your browser`, ["This panel continues by itself.", "", "No browser? Open this address:", url]);
-          } });
-          let asked = false;
-          return await result;
+            const [, url, how] = /(https:\/\/\S+)\s+and (confirm the code [A-Z0-9-]+)/i.exec(heard) ?? [];
+            if (url) waiting(say)(url, how);
+          } }).result;
         });
         if (!done) return update({ notice: "Sign-in canceled" });
         update({ notice: done.code === 0 ? "hep is signed in" : "hep could not sign in" });
         void readHep();
       };
 
-      const readLive = async () => update({ live: await actions.live(ctx) });
-      const testMcp = async (quietly = false) => {
-        if (!actions.testMcp) return;
-        const mcp = quietly ? await actions.testMcp(ctx, signal) : await control.run("hepm", async (step, say) => {
-          say("Testing the connection…");
-          return actions.testMcp!(ctx, step);
+      // A server that connects is read again when it has. It can still load its tools then, so not at once.
+      let following = false;
+      const follow = () => {
+        const { pending } = state.live.mcp;
+        if (!pending || following) return;
+        following = true;
+        void pending.catch(none).then(() => delay(250)).then(() => { following = false; if (!signal.aborted) return readLive(); }).catch(none);
+      };
+      const readLive = async () => { update({ live: await actions.live(ctx) }); follow(); };
+      const hint = "omp may ask your model once for a one-line hint about the new tools.";
+      const reconnectMcp = async () => {
+        if (!actions.reconnectMcp) return;
+        const again = state.live.mcp.state === "connected" ? "Reconnect" : "Try again";
+        if (!await control.ask("Connect to hepm again?", ["omp restarts this connection, also for your other omp sessions. A hepm request that is running there or here stops.", hint], again)) return;
+        const mcp = await control.run("hepm", async (step, say) => {
+          say("Connecting…");
+          return actions.reconnectMcp!(ctx, step);
         });
         if (mcp) update({ live: { ...state.live, mcp } });
+        else await readLive();
       };
       const signInMcp = async () => {
-        if (!await control.ask("Sign in to hepm?", ["Opens your browser. omp keeps the sign-in.", "Your agent gets hepos tools in this session, without a restart.", "omp may ask your model once for a one-line hint about the new tools."], "Sign in")) return;
+        if (!await control.ask("Sign in to hepm?", ["Opens your browser. omp keeps the sign-in.", "Your agent gets hepos tools in this session, without a restart.", hint], "Sign in")) return;
         const mcp = await control.run("Sign in to hepm", async (step, say) => {
           say("Asking hepm how to sign in…");
           return actions.signInMcp!(ctx, step, waiting(say));
@@ -297,7 +318,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         await readLive();
       };
       // hep's provider renews an expired sign-in while it lists the models, so trying again can repair it.
-      const renewable = () => state.can.gatewayRefresh && ["stale", "unreachable", "expired"].includes(state.live.gateway.state);
+      const renewable = () => state.can.gatewayRefresh && ["stale", "unreachable", "expired", "refused"].includes(state.live.gateway.state);
       const signInGateway = async () => {
         if (!await control.ask("Sign in to the Gateway?", ["Opens your browser. The harness keeps the sign-in.".replace("The harness", target.harness === "omp" ? "omp" : "Pi"), "No request goes to a model."], "Sign in")) return;
         const failed = await control.run("Sign in to the Gateway", async (step, say) => {
@@ -309,7 +330,9 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       };
       const chooseModel = async () => {
         const list = actions.models!(ctx);
-        const id = await control.page({ title: "Choose a hepos model", filter: "", options: list.map(m => ({ id: m.id, label: m.name, note: m.name === m.id ? undefined : m.id })) });
+        // Every choice below the first one switches the model, so a second Enter keeps it.
+        const id = await control.page({ title: "Choose a hepos model", filter: "", options: [{ id: "", label: "Keep this session's model", keep: true },
+          ...list.map(m => ({ id: m.id, label: m.name, note: m.name === m.id ? undefined : m.id }))] });
         if (!id) return;
         update({ notice: await actions.useModel!(ctx, id) ? "This session now uses that model" : "omp could not switch the model" });
         await readLive();
@@ -336,20 +359,20 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       };
 
       const checkFiles = async (update_ = false) => {
-        const check = update_ ? { code: 4 } : await control.run("Brain", async (step, say) => {
+        const check = update_ ? { code: 4, said: "" } : await control.run("Brain", async (step, say) => {
           say("Comparing this checkout with Brain…");
-          return runHep(["brain", "sync", "--check", "--env", env], cwd, step, 30_000);
+          return askHep(["brain", "sync", "--check", "--env", env], cwd, step, 30_000);
         });
         if (!check) return;
         if (check.code === 0) return void await control.page({ title: "Brain", tone: "ok", head: "This checkout is up to date.", lines: ["Its guidance matches what Brain holds now."] });
-        if (check.code !== 4) return void await control.page({ title: "Brain", tone: "warn", head: "Brain could not be compared.", lines: [check.code === 5 ? "Sign in with hep on the Workspace row." : "Try again later. Nothing changed."] });
-        await setupBrain(control, { cwd, env, sync: true });
+        if (check.code !== 4) return void await control.page({ title: "Brain", tone: "warn", head: "Brain could not be compared.", lines: [check.code === 5 ? "Brain refused hep's sign-in or key. Check the Workspace row." : "Nothing changed.", ...(check.said ? [`hep: ${check.said}`] : [])] });
+        await setupBrain(control, { cwd, env, project: project(cwd), sync: true });
         void readHep();
       };
       const startBrain = async () => {
         const overview = state.overview;
         const url = overview?.brain?.state === "ok" ? overview.brain.url : undefined;
-        await setupBrain(control, { cwd, env, workspace: overview?.workspace?.name ?? state.workspaces?.find(w => w.current)?.name, create: url && actions.openPage ? () => openPage(url) : undefined });
+        await setupBrain(control, { cwd, env, create: url && actions.openPage ? () => openPage(url) : undefined });
         void readHep();
       };
       const openLinks = async (title: string, list: Link[], all?: string) => {
@@ -401,7 +424,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
           lines: ["hep picks them in a terminal, because it asks about each one there. Run:", "", item.command!, "", "Nothing is installed before you confirm."] });
         switch (`${id} ${item.action}`) {
         case "hepm Sign in": return actions.signInMcp && state.can.mcp ? signInMcp() : stage(item.command!);
-        case "hepm Try again": case "hepm Test again": return testMcp();
+        case "hepm Try again": case "hepm Reconnect": return reconnectMcp();
         case "gateway Sign in": return item.command ? stage(item.command) : signInGateway();
         case "gateway Refresh": return item.command ? stage(item.command) : refreshModels();
         case "gateway Choose a model": return item.command ? stage(item.command) : chooseModel();
@@ -428,12 +451,22 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       };
       model.act = id => start(() => act(id));
       model.more = id => start(async () => { const item = model.hub.items.find(i => i.id === id); if (item) await facts(item); });
-      model.refresh = () => start(async () => { update({ notice: "Refreshing…", lesson: receipt ?? lesson?.row(ctx), session: actions.session?.(ctx) }); const read = readHep(); await readLive(); if (state.can.mcp && state.live.mcp.state !== "off" && state.live.mcp.state !== "other") await testMcp(true); if (renewable()) await refreshModels(true); await read; update({ notice: undefined }); });
+      // Reads beside the steps, so every row stays usable while a slow service answers.
+      let refreshing = false;
+      model.refresh = () => {
+        moved = true;
+        if (refreshing) return;
+        refreshing = true;
+        const busy = "Refreshing…";
+        update({ notice: busy, lesson: receipt ?? lesson?.row(ctx), session: actions.session?.(ctx) });
+        void Promise.all([readHep(), readLive().then(() => renewable() ? refreshModels(true) : undefined)])
+          .then(() => undefined, () => "That did not work. Try again")
+          .then(notice => { refreshing = false; if (notice || state.notice === busy) update({ notice }); });
+      };
 
       // After the first paint: nothing here blocks the panel, and closing it stops the reads.
       void readHep().catch(none);
-      void state.live.mcp.pending?.then(readLive, readLive).catch(none);
-      if (state.can.mcp && ["failed", "signed_out", "connecting"].includes(state.live.mcp.state)) void testMcp(true).catch(none);
+      follow();
       if (renewable()) void refreshModels(true).catch(none);
 
       const overlay = target.harness === "pi"

@@ -2,7 +2,8 @@
 import type { Hub, Item, Tone } from "./hub.ts";
 import { fit, text, wrap, type Cells } from "./panel-state.ts";
 
-export interface Option { id: string; label: string; note?: string }
+// keep leaves things as they are: a search never finds it.
+export interface Option { id: string; label: string; note?: string; keep?: boolean }
 // One step over the panel: a question, a list to pick from, facts, or work under way.
 export interface Page {
   title: string;
@@ -57,7 +58,7 @@ const headings = { glance: "At a glance", connections: "Connections" };
 
 export function matching(page: Page): Option[] {
   const needle = page.filter?.trim().toLowerCase();
-  return (page.options ?? []).filter(o => !needle || `${o.label} ${o.note ?? ""}`.toLowerCase().includes(needle));
+  return (page.options ?? []).filter(o => !needle || (!o.keep && `${o.label} ${o.note ?? ""}`.toLowerCase().includes(needle)));
 }
 
 export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
@@ -130,9 +131,12 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
       const { hub: { items, headline, tone, notice }, focus } = model;
       const narrow = width < 57, name = narrow ? 11 : 12, indent = narrow ? 4 : 4 + name;
       const active = items.find(i => i.id === focus);
-      const fixed = [top(width), ...spend(items[0], focus === items[0].id, width, name, indent)];
+      // The row, its action and the way out stay on any screen: a very short one drops the session first, then the bar.
+      const fixed = [top(width), ...spend(items[0], focus === items[0].id, width, name, indent)].slice(0, Math.max(2, height - 3));
       const beside = notice !== undefined && cells(headline) + cells(notice) + 5 <= width;
       const state = [`${mark(tone)} ${bold(headline)}${beside ? muted(`   ${notice}`) : ""}`, ...(notice && !beside ? [muted(`  ${fit(notice, width - 2, cells)}`)] : [])];
+      // Not even both lines fit: the notice is the news.
+      if (state.length > 1 && fixed.length + 4 > height) state.shift();
       // What to give up first when it does not fit: the air, then the healthy connections, then the headings.
       const body = (air: boolean, connections: boolean, titles: boolean) => {
         const lines: string[] = [];
@@ -175,21 +179,22 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
 
     const step = (page: Page, width: number, height: number) => {
       const from = `hepos · ${model.hub.env} › `;
-      const lines = [`${muted(from)}${accent(fit(page.title, width - cells(from), cells))}`, ""];
+      const air = height < 9 ? [] : [""];
+      const lines = [`${muted(from)}${accent(fit(page.title, width - cells(from), cells))}`, ...air];
       const head = page.head ? wrap(text(page.head), width - 2, cells) : [];
       lines.push(...head.map((s, i) => `${i ? "  " : `${mark(page.busy ? "busy" : page.tone ?? "note")} `}${bold(s)}`));
       const facts = (page.lines ?? []).flatMap(line => line ? wrap(text(line), width - 2, cells) : [""]);
       const options = matching(page);
       const index = page.index = Math.max(0, Math.min(page.index ?? 0, options.length - 1));
-      const tail = 2 + (page.filter === undefined ? 0 : 2);
-      const most = Math.max(1, Math.min(options.length, Math.max(3, height - lines.length - tail - Math.min(facts.length, 6) - 1)));
-      const room = Math.max(1, height - lines.length - tail - (options.length ? most + 1 : 0));
+      const gap = air.length, tail = 1 + gap + (page.filter === undefined ? 0 : 1 + gap);
+      const most = Math.max(1, Math.min(options.length, Math.max(gap ? 3 : 2, height - lines.length - tail - Math.min(facts.length, 6) - gap)));
+      const room = Math.max(gap, height - lines.length - tail - (options.length ? most + gap : 0));
       maxScroll = Math.max(0, facts.length - room);
       scroll = Math.min(scroll, maxScroll);
       lines.push(...facts.slice(scroll, scroll + room).map(s => `  ${s}`));
-      if (page.filter !== undefined) lines.push("", `  ${muted("Search")} ${page.filter}${accent("▏")}${options.length ? "" : muted("  No match")}`);
+      if (page.filter !== undefined) lines.push(...air, `  ${muted("Search")} ${page.filter}${accent("▏")}${options.length ? "" : muted("  No match")}`);
       if (options.length) {
-        lines.push("");
+        lines.push(...air);
         const first = Math.max(0, Math.min(index - Math.floor(most / 2), options.length - most));
         for (const [i, option] of options.slice(first, first + most).entries()) {
           const active = first + i === index;
@@ -203,8 +208,9 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
       const hints: [string, string][] = page.busy ? [["Esc", "Cancel"]] : options.length > 1 || page.filter !== undefined ? [["↑↓", "Move"], ["⏎", "Choose"], ["Esc", "Back"]]
         : options.length ? [["⏎", options[0].label], ["Esc", "Back"]] : [["Esc", "Back"]];
       if (maxScroll) hints.splice(-1, 0, ["PgDn", "More"]);
-      lines.push("", footer(hints, width));
-      return lines;
+      lines.push(...air, footer(hints, width));
+      // A long heading gives way to the choices under it.
+      return lines.length > height ? [lines[0], ...lines.slice(lines.length - height + 1)] : lines;
     };
 
     return {
@@ -243,7 +249,8 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
       render(cols) {
         if (cols < 28) return [fit("Widen the panel · Esc Close", cols, cells)];
         const width = Math.min(cols - 2, 96);
-        const height = Math.max(6, (terminal.size?.().rows ?? terminal.terminal?.rows ?? 24) - 3);
+        const rows = terminal.size?.().rows ?? terminal.terminal?.rows ?? 24;
+        const height = Math.max(5, rows - 3, Math.min(rows, 8));
         if (model.page !== shown) { shown = model.page; scroll = 0; }
         const lines = model.page ? step(model.page, width, height) : hub(width, height);
         return lines.map(line => " " + line);

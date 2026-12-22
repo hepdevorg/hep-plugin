@@ -1,10 +1,10 @@
 // "Save a lesson" in the panel: one side turn drafts it, the person edits it and picks who can
 // read it, and hep records it. Nothing here runs, spends or sends before the person asks.
 import { randomUUID } from "node:crypto";
-import { runHep } from "./diagnostics.ts";
+import { brainWorkspace, brainWorkspaceId, runHep } from "./diagnostics.ts";
 import type { Item as Row } from "./hub.ts";
 import type { Control, Lesson, PanelContext, Saved } from "./panel.ts";
-import { directory, text } from "./panel-state.ts";
+import { text } from "./panel-state.ts";
 
 interface Model { provider: string; id: string }
 export interface LessonContext extends PanelContext {
@@ -199,16 +199,6 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     };
   }
 
-  // The workspace of the credential hep's Brain commands use: the shared sign-in or a stored key.
-  async function workspace(cwd: string, signal: AbortSignal): Promise<string | undefined> {
-    const { code, stdout } = await runHep(["brain", "api", "GET", "/v1/workspace", "--json", "--env", environment], cwd, signal, 10_000);
-    if (code !== 0) return;
-    try {
-      const id = JSON.parse(stdout)?.id;
-      return typeof id === "string" && id ? id : undefined;
-    } catch {}
-  }
-
   async function save(ctx: LessonContext, control: Control): Promise<Saved> {
     const { ui, cwd } = ctx;
     const { signal } = control;
@@ -249,7 +239,8 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     const name = `${assistantMessage.provider}/${assistantMessage.model}`;
     const choose = async (title: string, options: string[], last = stop) => {
       const [head, ...lines] = title.split("\n");
-      return control.page({ title: "Save a lesson", head, lines, tone: "warn", options: [...options, last].map(label => ({ id: label, label })) });
+      // Trying again can send the lesson, so a second Enter must not choose it.
+      return control.page({ title: "Save a lesson", head, lines, tone: "warn", index: options[0] === again ? options.length : 0, options: [...options, last].map(label => ({ id: label, label })) });
     };
     let contacted = false;
     const leave = () => contacted ? stopped : canceled;
@@ -297,13 +288,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
 
       let place: { id: string; name: string } | undefined;
       while (!place) {
-        const found = await step("Checking the workspace…", async s => {
-          const id = await workspace(cwd, s);
-          if (!id) return {};
-          const { code, stdout } = await runHep(["workspaces", "list", "--json", "--env", environment], cwd, s, 5000);
-          const entry = code === 0 ? directory(stdout, environment)?.find(w => w.id === id) : undefined;
-          return { place: { id, name: entry?.name ?? id } };
-        });
+        const found = await step("Checking the workspace…", async s => ({ place: await brainWorkspace(environment, cwd, s) }));
         if (!found || signal.aborted) return leave();
         place = found.place;
         if (place) break;
@@ -317,7 +302,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
 
       // Any terminal can switch the workspace, so each request checks it again just before hep runs.
       const hep = async (args: string[], input: string, s: AbortSignal): Promise<Outcome> => {
-        const now = await workspace(cwd, s);
+        const now = await brainWorkspaceId(environment, cwd, s);
         if (now !== id) return { code: now ? "moved" : "unchecked", stdout: "" };
         contacted = true;
         return runHep(["brain", ...args, "--json", "--env", environment], cwd, s, 60_000, input);

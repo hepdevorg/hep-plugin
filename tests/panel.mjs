@@ -1,6 +1,6 @@
 // The omp and Pi panel as a person drives it: a fake hep, fake harness steps, and the real screen.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import { sessionUsage } from "../src/scripts/session-usage.ts";
 const omp = { harness: "omp", profile: "fallback", provider: "hep-qa-infra", server: "hep-qa:hepm", environment: "qa" };
 const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", beta = "99999999-1111-2222-3333-bbbbbbbbbbbb";
 const width = s => Array.from(s.replace(/\p{Mark}/gu, "").replace(/界/g, "xx")).length;
-const session = { input: 182_000, cached: 142_000, output: 9400, cost: .42, subagents: 0, models: [{ name: "claude-opus-5-5", ours: false, input: 182_000, cached: 142_000, output: 9400, cost: .42 }] };
+const session = { input: 182_000, cached: 142_000, output: 9400, cost: .42, hidden: false, models: [{ name: "claude-opus-5-5", ours: false, input: 182_000, cached: 142_000, output: 9400, cost: .42 }] };
 const overview = (more = {}) => ({
   schema: "hep.overview/v1", env: "qa", checked_at: "2026-12-22T20:00:00Z", workspace: { id: acme, name: "Acme" },
   spending: { state: "ok", month_usd: "45.6", budgets: [{ name: "Yours", kind: "own", period: "month", used_percent: 45, limit_usd: "100.00", resets_at: "2027-01-01T00:00:00Z" }], url: "https://gateway.qa.hep.dev/s" },
@@ -39,15 +39,20 @@ function fixture(t, { live = connected, actions = {}, target = omp, answer = ove
   writeFileSync(join(bin, "hep"), `#!/bin/sh
 d='${cwd}'; echo "$@" >> $d/log; current=$(cat $d/current)
 case "$1 $2" in
-"overview "*) [ -f $d/overview ] || exit 2; cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
+"overview "*) [ -f $d/slow ] && sleep 2; [ -f $d/overview ] || exit $(cat $d/overviewcode 2>/dev/null || echo 2); cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
 "doctor "*) probe=''; case " $* " in *" --probe "*) probe=',{"id":"cli.workspace","state":"ok","reason":"authenticated","source":"accounts","workspace_id":"'$current'"}';; esac
  echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"${target.harness}",${target.profile ? `"profile":"${target.profile}",` : ""}"environment":"qa","checks":['"$(cat $d/checks)$probe"']}';;
 "workspaces list") for w in ${acme}:Acme ${beta}:Beta; do id=\${w%%:*}; now=false; [ $id = $current ] && now=true; list="$list\${list:+,}{\\"id\\":\\"$id\\",\\"name\\":\\"\${w#*:}\\",\\"current\\":$now}"; done; echo "{\\"env\\":\\"qa\\",\\"workspaces\\":[$list]}";;
 "workspaces use") if [ -f $d/stuck ]; then trap 'sleep 0.6; echo '$3' > $d/current; exit 1' TERM; sleep 9 & wait; fi; echo $3 > $d/current;;
-"login "*) printf 'To sign hep in to hepos (QA), open\\n  https://id.qa.hep.dev/device\\nand confirm the code ABCD-EFGH. Waiting…\\n' >&2; while [ ! -f $d/approve ]; do sleep .05; done;;
+"login "*) printf 'To sign hep in to hepos (QA), open\\n  https://id.qa.hep.dev/device\\nand confirm the code ABCD-EFGH. Waiting…\\n' >&2
+ case " $* " in *" --no-browser "*) ;; *) [ -n "$SSH_CONNECTION" ] || { echo page >> $d/pages; echo 'hep opened that page in your browser.' >&2; };; esac
+ while [ ! -f $d/approve ]; do sleep .05; done;;
 "brain scope") [ -f $d/refused ] && exit 5; echo '{"scopes":[{"path":"/company"},{"path":"/projects/accounts"},{"path":"/projects/repo"},{"path":"/projects/BAD SLUG"},{"path":"/teams/core"}]}';;
-"brain init") echo "project: $4" > .brain.yaml; printf '/.brain.local.yaml\\n/CLAUDE.local.md\\n' >> .gitignore;;
-"brain sync") [ "$3" = --check ] && { [ -f $d/drift ] && exit 4; exit 0; }; [ -f $d/syncfail ] && exit 1; echo x >> AGENTS.md;;
+"brain api") [ -f $d/refused ] && exit 5; echo '{"id":"'$(cat $d/key 2>/dev/null || echo $current)'"}';;
+"brain init") echo "project: $4" > .brain.yaml; printf '/.brain.local.yaml\\n/CLAUDE.local.md\\n' >> .gitignore; [ -f $d/moves ] && echo ${beta} > $d/current;;
+"brain sync") [ "$3" = --check ] && { [ -f $d/drift ] && exit 4; exit 0; }
+ [ -f $d/syncfail ] && { read -r code said < $d/syncfail; echo "hep: $said" >&2; echo 'hep: warning: something else' >&2; exit \${code:-1}; }
+ echo x >> AGENTS.md; echo x >> CLAUDE.local.md; [ -f $d/moves ] && echo ${beta} > $d/current;;
 "install gateway") case " $* " in *" --dry-run "*) echo '{"harnesses":[{"files":["~/.omp/agent/extensions/x/index.ts"]}]}';; *) echo '{}';; esac;;
 esac
 exit 0
@@ -75,7 +80,8 @@ exit 0
   const press = (...keys) => { for (const key of keys) component.handleInput({ up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", enter: "\r", esc: "\x1b" }[key] ?? key); };
   const focus = async label => { await until(/Connections/); for (let i = 0; i < 12 && !new RegExp(`› . ${label}`).test(shown()); i++) press("down"); await until(new RegExp(`› . ${label}`)); };
   return {
-    ctx, root, put, notices, opened, status, shown, until, press, focus, reset, size: (cols, rows) => { size = { cols, rows }; },
+    ctx, root, put, notices, opened, status, shown, until, press, focus, reset, yes: () => press("up", "enter"), pages: () => existsSync(join(cwd, "pages")) ? readFileSync(join(cwd, "pages"), "utf8").trim().split("\n").length : 0,
+    bin: (name, script) => writeFileSync(join(bin, name), script.replaceAll("$d", cwd), { mode: 0o700 }), size: (cols, rows) => { size = { cols, rows }; },
     has: name => existsSync(join(cwd, name)), log: () => { try { return readFileSync(join(cwd, "log"), "utf8"); } catch { return ""; } },
     open: (args = "") => { const done = command.handler(args, ctx); return done; }, isOpen: () => component !== undefined,
     get prompt() { return prompt; }, set prompt(s) { prompt = s; },
@@ -116,7 +122,7 @@ test("spending is always the first row, and focus starts on what needs the perso
   assert.deepEqual([hub().items[0].id, hub().start], ["spend", "approvals"]);
   const calm = hub({ approvals: { state: "ok", waiting: 0, items: [] } });
   assert.deepEqual([calm.items[0].id, calm.start, calm.headline], ["spend", "spend", "Nothing needs you"]);
-  const f = fixture(t, { live: { ...connected, mcp: { state: "signed_out" } }, actions: { testMcp: async () => ({ state: "signed_out" }), session: () => session } });
+  const f = fixture(t, { live: { ...connected, mcp: { state: "signed_out" } }, actions: { session: () => session } });
   const done = f.open();
   await f.until(/› ▲ hepm/);
   const lines = (await f.until(/\$45\.60/)).split("\n");
@@ -138,7 +144,7 @@ test("near and over the budget the spending itself warns, without counting as a 
 
 test("without spending the block keeps its place, says why and shows no amount, but still this session", () => {
   for (const [more, state, why] of [
-    [{ spending: { state: "signed_out" } }, {}, /Sign in with hep/], [{ spending: { state: "unsupported" } }, {}, /does not report spending yet/],
+    [{ workspace: undefined, spending: { state: "signed_out" } }, {}, /Sign in with hep/], [{ spending: { state: "unsupported" } }, {}, /does not report spending yet/],
     [{ spending: { state: "unavailable" } }, {}, /did not load/], [{}, { overview: null }, /Update hep/],
     [{}, { overview: null, report: { status: "missing", checks: new Map() } }, /Install hep/], [{}, { overview: undefined }, /Reading/],
   ]) {
@@ -160,21 +166,20 @@ test("this session is counted by model from the harness's records and kept apart
     call("anthropic", "opus", { input: 0, output: 5, cacheRead: 100, cacheWrite: 0, cost: { total: .1 } }, "model_usage"),
     call("anthropic", "failed", { input: 0, output: 0 }),
   ];
-  const usage = sessionUsage({ getEntries: () => entries, getUsageStatistics: () => ({ subagentCost: .25 }) }, "hep-qa-infra");
+  const usage = sessionUsage({ getEntries: () => entries }, "hep-qa-infra");
   assert.deepEqual(usage.models.map(m => [m.name, m.ours, m.input, m.cached, m.output]), [["gpt", true, 1000, 0, 50], ["opus", false, 200, 180, 10]]);
-  assert.deepEqual([usage.input, usage.cached, usage.output, usage.cost], [1200, 180, 60, .75]);
+  assert.deepEqual([usage.input, usage.cached, usage.output, usage.cost], [1200, 180, 60, .5]);
   const [spend] = hub({}, { session: usage }).items;
-  assert.deepEqual(spend.session, { used: ["This session: 1.2k in (15% cached), 60 out, $0.75+", "This session: 1.2k in, 60 out, $0.75+"], apart: "Only its hepos part is counted above" });
+  assert.deepEqual(spend.session, { used: ["This session: 1.2k in (15% cached), 60 out, $0.50+", "This session: 1.2k in, 60 out, $0.50+"], apart: "Only its hepos part is counted above" });
   assert.equal(hub({}, { session: { ...usage, models: usage.models.filter(m => m.ours) } }).items[0].session.apart, undefined);
   assert.equal(spend.value, "$45.60 this month");
   assert.ok(spend.facts.includes("gpt through hepos: 1.0k in, 50 out, cost not known"));
-  assert.ok(spend.facts.includes("Subagents: $0.25"));
   assert.equal(sessionUsage({ getEntries: () => [] }, "hep"), undefined);
   assert.equal(sessionUsage(undefined, "hep"), undefined);
 });
 
 test("a section that was not read says so and never shows a number", () => {
-  const state = (sections) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: { status: "ok", checks: new Map() }, overview: readOverview(JSON.stringify(overview(sections)), "qa", 0) });
+  const state = (sections) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: { status: "ok", checks: new Map() }, overview: readOverview(JSON.stringify(overview({ workspace: undefined, ...sections })), "qa", 0) });
   const rows = Object.fromEntries(state({ spending: { state: "unavailable" }, approvals: { state: "signed_out" }, todo: { state: "unsupported" }, brain: { state: "unavailable" } }).items.map(i => [i.id, i]));
   assert.deepEqual([rows.spend.value, rows.approvals.value, rows.todo.value], ["Spending did not load. Press r to try again", "Sign in with hep to see this", "Not available yet"]);
   assert.doesNotMatch(JSON.stringify([rows.spend, rows.approvals, rows.todo, rows.brain]), /\d/);
@@ -217,7 +222,6 @@ const signedOut = { ...connected, mcp: { state: "signed_out" } };
 test("a 401 leads to one question, then the sign-in, then the tools, with no restart", async t => {
   const steps = [];
   const f = fixture(t, { live: signedOut, answer: overview({ approvals: { state: "ok", waiting: 0, items: [] } }), actions: {
-    testMcp: async () => ({ state: "signed_out" }),
     async signInMcp(_, signal, opened) { steps.push("sign in"); opened("https://id/authorize"); await sleep(30); return { state: "connected", tools: 14 }; },
   } });
   const done = f.open();
@@ -226,7 +230,7 @@ test("a 401 leads to one question, then the sign-in, then the tools, with no res
   await f.until(/Sign in to hepm\?/);
   assert.match(f.shown(), /Opens your browser/);
   assert.deepEqual(steps, []);
-  f.press("enter");
+  f.yes();
   await f.until(/Finish the sign-in in your browser/);
   await f.until(/hepm +14 tools ready/);
   assert.match(f.shown(), /Nothing needs you +hepm is connected/);
@@ -236,7 +240,6 @@ test("a 401 leads to one question, then the sign-in, then the tools, with no res
 test("canceling the question starts nothing, and Esc during the sign-in stops it", async t => {
   let started = 0, stopped = false;
   const f = fixture(t, { live: signedOut, actions: {
-    testMcp: async () => ({ state: "signed_out" }),
     signInMcp: (_, signal) => { started++; return new Promise(resolve => signal.addEventListener("abort", () => { stopped = true; resolve({ state: "signed_out" }); })); },
   } });
   const done = f.open("doctor");
@@ -245,7 +248,7 @@ test("canceling the question starts nothing, and Esc during the sign-in stops it
   f.press("esc"); await f.until(/things? needs? you/);
   assert.equal(started, 0);
   f.press("enter"); await f.until(/Sign in to hepm\?/);
-  f.press("enter"); await f.until(/Esc Cancel/);
+  f.yes(); await f.until(/Esc Cancel/);
   f.press("esc"); await f.until(/Sign-in canceled/);
   assert.deepEqual([started, stopped], [1, true]);
   assert.match(f.shown(), /hepm +Signed out/);
@@ -272,7 +275,7 @@ test("without the harness's own steps a row prepares its command and keeps a dra
 });
 
 test("a server that is not ours offers no sign-in", async t => {
-  const f = fixture(t, { live: { ...connected, mcp: { state: "other" } }, actions: { signInMcp: () => assert.fail("signed in"), testMcp: () => assert.fail("tested") } });
+  const f = fixture(t, { live: { ...connected, mcp: { state: "other" } }, actions: { signInMcp: () => assert.fail("signed in"), reconnectMcp: () => assert.fail("connected") } });
   const done = f.open();
   await f.until(/hepm +Name taken by another server/);
   await f.focus("hepm"); f.press("enter"); await done;
@@ -294,7 +297,7 @@ for (const [state, action, method, page] of [["expired", "Sign in", "signInGatew
     const done = f.open();
     await f.focus("Gateway");
     assert.match(f.shown(), new RegExp(`⏎ ${action}`));
-    const go = async () => { f.press("enter"); if (page) { await f.until(page); f.press("enter"); } };
+    const go = async () => { f.press("enter"); if (page) { await f.until(page); f.yes(); } };
     await go(); await f.until(/Esc Cancel/);
     f.press("esc"); await f.until(/things? needs? you/);
     assert.equal(aborted, true);
@@ -311,9 +314,9 @@ test("choosing a hepos model switches this session after a pick, not before", as
   const f = fixture(t, { actions: { models: () => [{ id: "opus", name: "Claude Opus" }, { id: "gpt", name: "GPT" }], useModel: async (_, id) => { used.push(id); return true; } } });
   const done = f.open();
   await f.focus("Gateway"); f.press("enter");
-  await f.until(/Choose a hepos model/);
-  f.press("g", "p", "t"); await f.until(/Search gpt/);
-  assert.doesNotMatch(f.shown(), /Claude Opus/);
+  await f.until(/› +Keep this session's model/);
+  f.press("g", "p", "t"); await f.until(/› +GPT/);
+  assert.doesNotMatch(f.shown(), /Claude Opus|Keep/);
   assert.deepEqual(used, []);
   f.press("enter"); await f.until(/now uses that model/);
   assert.deepEqual(used, ["gpt"]);
@@ -330,15 +333,18 @@ test("one approval of several opens the chosen page and only that", async t => {
   f.press("esc"); await done;
 });
 
-test("hep signs in from the panel and shows the code to confirm", async t => {
+for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.0.0.2 22", 0]]) test(`hep signs in from the panel ${where}: ${pages} pages, and always the address and the code`, async t => {
+  const before = process.env.SSH_CONNECTION;
+  process.env.SSH_CONNECTION = ssh;
+  t.after(() => { if (before === undefined) delete process.env.SSH_CONNECTION; else process.env.SSH_CONNECTION = before; });
   const f = fixture(t, { answer: overview({ workspace: undefined }), checks: '{"id":"cli.session","state":"failed","reason":"signed_out","source":"credential_store"}' });
   const done = f.open("workspace");
   await f.until(/Workspace +Signed out/);
   f.press("enter"); await f.until(/Sign hep in to hepos\?/);
   assert.doesNotMatch(f.log(), /login/);
-  f.press("enter"); await f.until(/Confirm the code ABCD-EFGH/);
-  assert.deepEqual(f.opened, ["https://id.qa.hep.dev/device"]);
+  f.yes(); await f.until(/Confirm the code ABCD-EFGH[^]*https:\/\/id\.qa\.hep\.dev\/device/);
   f.put("approve", ""); await f.until(/hep is signed in/);
+  assert.deepEqual([f.pages(), f.opened], [pages, []]);
   f.press("esc"); await done;
 });
 
@@ -411,10 +417,11 @@ test("Brain setup suggests the repository's project, names the files, asks once 
   await f.until(/Set up Brain with repo\?/);
   assert.match(f.shown(), /Workspace: Acme[^]*\.brain\.yaml[^]*\.gitignore[^]*AGENTS\.md/);
   assert.equal(existsSync(join(f.root, ".brain.yaml")), false);
-  f.press("enter");
+  assert.match(f.shown(), /CLAUDE\.local\.md: guidance only for you/);
+  f.yes();
   await f.until(/Brain is set up with repo/);
-  assert.match(f.shown(), /Review and commit:[^]*\.brain\.yaml\n[^]*\.gitignore\n[^]*AGENTS\.md/);
-  assert.match(f.log(), /brain init --project repo --env qa\nbrain sync --env qa/);
+  assert.match(f.shown(), /Review and commit:\n *\.brain\.yaml\n *\.gitignore\n *AGENTS\.md\n\n? *\n? *Only on this computer, Git ignores it:\n *CLAUDE\.local\.md/);
+  assert.match(f.log(), /brain api GET \/v1\/workspace --json --env qa\nbrain init --project repo --env qa\nbrain api GET \/v1\/workspace --json --env qa\nbrain sync --env qa/);
   f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
 });
 
@@ -450,9 +457,9 @@ test("a failed write after init keeps the setup and offers another try", async t
   const f = fixture(t, { checks: bare });
   f.put("syncfail", "");
   const done = f.open("brain");
-  await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Set up Brain with/); f.press("enter");
-  await f.until(/its guidance is not written yet[^]*\.brain\.yaml/);
-  rmSync(join(f.root, "../syncfail")); f.press("enter");
+  await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Set up Brain with/); f.yes();
+  await f.until(/its guidance is not written yet[^]*\.brain\.yaml[^]*› +Later/);
+  rmSync(join(f.root, "../syncfail")); f.yes();
   await f.until(/Brain is set up with repo/);
   assert.equal(f.log().match(/brain init/g).length, 1);
   f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
@@ -464,17 +471,17 @@ test("setting up models previews the files, asks, and passes the running profile
   await f.focus("Gateway"); f.press("enter");
   await f.until(/hep writes:[^]*extensions\/x\/index\.ts/);
   assert.doesNotMatch(f.log(), /--yes/);
-  f.press("enter"); await f.until(/Restart to load the models/);
+  f.yes(); await f.until(/Restart to load the models/);
   assert.match(f.log(), /install gateway --harness omp --env qa --omp-profile fallback --json --yes/);
   f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
 });
 
 test("every width and height keeps the focused row, its action and a way out, in color and without", async t => {
   const long = "界e\u0301".repeat(60);
-  const f = fixture(t, { live: { mcp: { state: "signed_out" }, gateway: { ...connected.gateway, model: long, state: "expired" } }, actions: { testMcp: async () => ({ state: "signed_out" }), refreshModels: async () => {}, session: () => session } });
+  const f = fixture(t, { live: { mcp: { state: "signed_out" }, gateway: { ...connected.gateway, model: long, state: "expired" } }, actions: { refreshModels: async () => {}, session: () => session } });
   const done = f.open();
   await f.until(/Approvals +2/);
-  for (const [cols, rows] of [[120, 40], [80, 24], [57, 24], [48, 24], [48, 14], [80, 10], [30, 24]]) {
+  for (const [cols, rows] of [[120, 40], [80, 24], [57, 24], [48, 24], [48, 14], [80, 10], [30, 24], [80, 8], [80, 7], [80, 6], [48, 6]]) {
     f.size(cols, rows);
     for (let i = 0; i < 9; i++) {
       const lines = f.shown().split("\n");
@@ -482,7 +489,7 @@ test("every width and height keeps the focused row, its action and a way out, in
       assert.ok(lines.length <= rows, `${cols}x${rows}: ${lines.length} lines`);
       assert.equal(lines.filter(line => line.startsWith(" ›")).length, 1, `${cols}x${rows}`);
       assert.match(lines.at(-1), /Esc/);
-      assert.match(lines.join("\n"), / Spend [^]*45%[^]*This session/, `${cols}x${rows} drops spending`);
+      assert.match(lines.join("\n"), rows < 8 ? / Spend / : / Spend [^]*45%[^]*This session/, `${cols}x${rows} drops spending`);
       f.press("down");
     }
   }
@@ -490,7 +497,7 @@ test("every width and height keeps the focused row, its action and a way out, in
 });
 
 test("a short screen folds the healthy connections before anything else, and opens them again when reached", async t => {
-  const f = fixture(t, { live: { ...connected, mcp: { state: "signed_out" } }, actions: { testMcp: async () => ({ state: "signed_out" }), session: () => session } });
+  const f = fixture(t, { live: { ...connected, mcp: { state: "signed_out" } }, actions: { session: () => session } });
   const done = f.open();
   await f.until(/Workspace +Acme/);
   f.size(80, 24);
@@ -523,6 +530,261 @@ test("headless modes, subagents and a second open do nothing", async t => {
   assert.equal(f.isOpen(), false);
 });
 
+const failed = { ...connected, mcp: { state: "failed", why: "Could not reach hepm" } };
+test("opening and refreshing only read hepm. Its own row connects again, after a question that starts on Cancel", async t => {
+  let live = failed, connects = 0, reads = 0;
+  const f = fixture(t, { answer: overview({ approvals: { state: "ok", waiting: 0 } }), actions: { live: async () => { reads++; return live; }, reconnectMcp: async () => { connects++; live = connected; return connected.mcp; } } });
+  const done = f.open();
+  await f.until(/› ▲ hepm +Could not reach hepm +⏎ Try again/);
+  f.press("r"); await f.until(/Refreshing/); await f.until(/needs you\n/);
+  assert.ok(reads > 1);
+  f.press("enter"); await f.until(/also for your other omp sessions[^]*may ask your model once[^]*› +Cancel/);
+  f.press("enter"); await f.until(/thing needs you/);
+  assert.equal(connects, 0);
+  f.press("enter"); await f.until(/› +Cancel/); f.yes();
+  await f.until(/hepm +14 tools ready/);
+  await f.focus("hepm");
+  f.press("r"); await f.until(/Refreshing/); await f.until(/needs you *\n/);
+  assert.equal(connects, 1);
+  assert.match(f.shown(), /hepm +14 tools ready +⏎ Reconnect/);
+  f.press("esc"); await done;
+});
+
+test("a server that is still connecting is followed until its tools are there, without a restart", async t => {
+  const states = [{ state: "connecting", pending: Promise.resolve() }, { state: "connecting", pending: Promise.resolve() }, connected.mcp];
+  const f = fixture(t, { actions: { live: async () => ({ ...connected, mcp: states.length > 1 ? states.shift() : states[0] }), reconnectMcp: () => assert.fail("restarted") } });
+  const done = f.open();
+  await f.until(/hepm +Connecting/);
+  await f.until(/hepm +14 tools ready/);
+  f.press("esc"); await done;
+});
+
+test("every row works while a slow service holds up a refresh", async t => {
+  const f = fixture(t);
+  const done = f.open();
+  await f.until(/Approvals +2/); await f.focus("Spend");
+  f.put("slow", "");
+  f.press("r"); await f.until(/Refreshing/);
+  f.press("enter"); await f.until(/Your own requests through hepos/);
+  f.press("esc"); await f.until(/At a glance/);
+  f.press("r"); // Still the same refresh.
+  await sleep(100);
+  assert.equal(f.log().match(/^overview/gm).length, 2);
+  f.press("esc"); await done;
+});
+
+test("a second quick Enter agrees to nothing", async t => {
+  const did = [], no = name => async () => { did.push(name); };
+  const all = { signInMcp: no("hepm"), signInGateway: no("gateway"), reconnectMcp: no("connect"), models: () => [{ id: "gpt", name: "GPT" }], useModel: no("model") };
+  const cases = [
+    ["hepm", { live: signedOut }], ["hepm", { live: connected }], ["Gateway", { live: { ...connected, gateway: { ...connected.gateway, state: "expired" } } }],
+    ["Gateway", { live: connected }], ["Gateway", { live: { ...connected, gateway: { ...connected.gateway, count: 0, state: "missing" } } }],
+    ["Workspace", { answer: null, checks: '{"id":"cli.session","state":"failed","reason":"signed_out","source":"credential_store"}' }],
+    ["Brain", { drift: true }],
+  ];
+  for (const [row, { drift, ...options }] of cases) await t.test(`${row} ${JSON.stringify(options).slice(0, 60)}`, async t => {
+    const f = fixture(t, { actions: { ...all, can: () => ({ mcp: true, gatewayRefresh: false, gatewaySignIn: true, models: true }) }, ...options });
+    if (drift) f.put("drift", "");
+    const done = f.open();
+    await f.until(/Brain +128|Update hep/); await f.focus(row); await f.until(/⏎ (?!Details)[A-Z][^\n]*Esc Close/); f.press("enter");
+    await f.until(/› +(Cancel|Keep)/); f.press("enter");
+    await f.until(/Connections/);
+    assert.deepEqual(did, []);
+    assert.doesNotMatch(f.log(), /^login|--yes|brain sync --env/m);
+    f.press("esc"); await done;
+  });
+});
+
+test("the Gateway's device code stays beside its address", async t => {
+  const f = fixture(t, { live: { ...connected, gateway: { ...connected.gateway, state: "expired" } }, actions: { can: () => ({ mcp: true, gatewayRefresh: false, gatewaySignIn: true, models: true }),
+    signInGateway: (_, signal, opened) => { opened("https://id.qa.hep.dev/device?user_code=WXYZ-1234", "Enter code WXYZ-1234 at https://id.qa.hep.dev/device to sign in to hepos QA"); return new Promise(() => {}); } } });
+  const done = f.open();
+  await f.focus("Gateway"); f.press("enter"); await f.until(/Sign in to the Gateway\?/); f.yes();
+  await f.until(/Confirm the code WXYZ-1234 in your browser[^]*https:\/\/id\.qa\.hep\.dev\/device/);
+  f.press("esc"); await f.until(/canceled/); f.press("esc"); await done;
+});
+
+test("where no browser opens, the address is shown instead of a claim", async t => {
+  const f = fixture(t, { actions: { openPage: async () => false } });
+  const done = f.open();
+  await f.until(/› ◆ Approvals/); f.press("enter"); await f.until(/Second/); f.press("enter");
+  await f.until(/No browser could be opened from here[^]*https:\/\/approvals\.qa\.hep\.dev\/a/);
+  f.press("esc"); await f.until(/At a glance/);
+  assert.doesNotMatch(f.shown(), /Open(ed|ing)/);
+  f.press("esc"); await done;
+});
+
+// The question for a checkout whose guidance is out of date.
+async function update(f) {
+  writeFileSync(join(f.root, ".brain.yaml"), "version: 1\nproject: launch\noutputs: # ours\n  agents_md: team/GUIDE.md\n  path_rules: 'team/rules'\n");
+  writeFileSync(join(f.root, ".gitignore"), "/CLAUDE.local.md\n/private.md\n");
+  writeFileSync(join(f.root, ".brain.local.yaml"), "outputs: {local: private.md}\n");
+  writeFileSync(join(f.root, "old.md"), "<!-- hep-brain:file old.md -->\n");
+  execFileSync("git", ["-C", f.root, "add", "old.md"]);
+  f.put("drift", "");
+  const done = f.open("brain");
+  await f.until(/⏎ Check files/); f.press("enter");
+  await f.until(/Update this checkout's guidance\?/);
+  return { done };
+}
+
+test("an update names the workspace hep brain really uses, the project and every file hep can write", async t => {
+  const f = fixture(t);
+  // hep's sign-in is in Acme, but its stored Brain key belongs to Beta.
+  f.put("key", beta);
+  f.size(120, 40);
+  const { done } = await update(f);
+  await f.until(/Workspace: Beta\n[^]*Project: launch\n[^]*Repository/);
+  for (const file of ["team/GUIDE.md", "AGENTS.md", "LEARNINGS.md", "team/rules/", ".claude/rules/brain/", "docs/", "private.md", "old.md"]) assert.ok(f.shown().includes(file), file);
+  assert.doesNotMatch(f.log(), /brain sync --env/);
+  f.yes(); await f.until(/This checkout is up to date/);
+  assert.match(f.shown(), /Review and commit:\n *AGENTS\.md\n/, "files that were changed before are not listed");
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("a personal file Git ignores is in the result of an update", async t => {
+  const f = fixture(t);
+  writeFileSync(join(f.root, ".brain.yaml"), "version: 1\nproject: launch\n");
+  writeFileSync(join(f.root, ".gitignore"), "/CLAUDE.local.md\n");
+  writeFileSync(join(f.root, "CLAUDE.local.md"), "before\n");
+  f.put("drift", "");
+  const done = f.open("brain");
+  await f.until(/⏎ Check files/); f.press("enter"); await f.until(/› +Cancel/); f.yes();
+  await f.until(/Git ignores it:\n *CLAUDE\.local\.md/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("a workspace switched under a question or between two writes stops the next write", async t => {
+  await t.test("before an update", async t => {
+    const f = fixture(t);
+    const { done } = await update(f);
+    await f.until(/Workspace: Acme/);
+    f.put("current", beta);
+    f.yes(); await f.until(/The guidance was not updated[^]*another workspace now, not Acme/);
+    assert.doesNotMatch(f.log(), /brain sync --env/);
+    f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  });
+  await t.test("before a setup", async t => {
+    const f = fixture(t, { checks: bare });
+    const done = f.open("brain");
+    await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Workspace: Acme/);
+    f.put("current", beta);
+    f.yes(); await f.until(/The workspace changed\.[^]*Nothing was set up/);
+    assert.equal(existsSync(join(f.root, ".brain.yaml")), false);
+    assert.doesNotMatch(f.log(), /brain init|brain sync/);
+    f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  });
+  await t.test("between init and sync", async t => {
+    const f = fixture(t, { checks: bare });
+    f.put("moves", "");
+    const done = f.open("brain");
+    await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Workspace: Acme/); f.yes();
+    await f.until(/not written yet[^]*another workspace now, not Acme/);
+    assert.doesNotMatch(f.log(), /brain sync/);
+    f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  });
+  await t.test("while hep writes, it says so", async t => {
+    const f = fixture(t);
+    f.put("moves", "");
+    const { done } = await update(f);
+    await f.until(/Workspace: Acme/); f.yes();
+    await f.until(/The workspace changed while hep wrote[^]*may not come from Acme[^]*AGENTS\.md/);
+    f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  });
+});
+
+test("a failure only the person can repair comes with hep's own reason", async t => {
+  const f = fixture(t);
+  f.put("syncfail", "2 unsafe Brain checkout path; use regular files and directories, not symlinks\n");
+  const { done } = await update(f);
+  await f.until(/› +Cancel/); f.yes();
+  await f.until(/Trying again helps only after you fix this:\n *hep: unsafe Brain checkout path; use regular files/);
+  assert.match(f.shown(), /› +Later/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("large files are not read, and a list Git could not finish is called partial", async t => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, "docs"));
+  writeFileSync(join(f.root, "docs/video.bin"), ""); truncateSync(join(f.root, "docs/video.bin"), 300 * 1024 ** 2);
+  const before = process.resourceUsage().maxRSS;
+  let { done } = await update(f);
+  await f.until(/› +Cancel/); f.yes(); await f.until(/This checkout is up to date/);
+  assert.ok(process.resourceUsage().maxRSS - before < 150_000, "maxRSS in KiB");
+  assert.doesNotMatch(f.shown(), /video/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  f.bin("git", `#!/bin/sh\ncase " $* " in *" status "*) head -c 5000000 /dev/zero | tr '\\0' x; exit;; esac\nexec /usr/bin/git "$@"\n`);
+  ({ done } = await update(f));
+  await f.until(/› +Cancel/); f.yes(); await f.until(/This list is not complete/);
+  assert.doesNotMatch(f.shown(), /Nothing changed/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("a current hep that fails or answers too late is not called old", async t => {
+  const f = fixture(t, { answer: null });
+  f.put("overviewcode", "1");
+  const done = f.open();
+  await f.until(/Spend +Spending did not load/);
+  assert.match(f.shown(), /Approvals +No answer right now/);
+  assert.doesNotMatch(f.shown(), /Update hep/);
+  f.press("esc"); await done;
+});
+
+test("a sign-in that lacks a product is not called signed out", () => {
+  const closed = { spending: { state: "signed_out" }, approvals: { state: "signed_out" }, todo: { state: "signed_out" } };
+  const rows = Object.fromEntries(hub(closed).items.map(i => [i.id, i]));
+  assert.deepEqual([rows.spend.value, rows.approvals.value, rows.todo.value], ["No access to spending with this sign-in", "No access with this sign-in", "No access with this sign-in"]);
+  assert.doesNotMatch(JSON.stringify([rows.spend, rows.approvals, rows.todo]), /Sign in (with|on)/);
+  // Signed in, but hep names no workspace.
+  const report = { status: "ok", checks: new Map([["cli.session", { state: "ok", reason: "credential_present", source: "credential_store" }]]) };
+  const without = hub({ ...closed, workspace: undefined }, { report }).items.find(i => i.id === "approvals");
+  assert.deepEqual([without.value, /Check the Workspace row/.test(without.detail)], ["Not known for this sign-in", true]);
+});
+
+test("subagents count in tokens and in cost, and the hepos note holds for every mix", () => {
+  const usage = (input, total) => ({ input, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total } });
+  const main = provider => ({ type: "message", message: { role: "assistant", provider, model: "m", usage: usage(1000, 2) } });
+  const task = details => ({ type: "message", message: { role: "toolResult", toolName: "task", details } });
+  const line = (...entries) => hub({}, { session: sessionUsage({ getEntries: () => entries }, "hep-qa-infra") }).items[0];
+  for (const provider of ["anthropic", "hep-qa-infra"]) {
+    const { session, facts } = line(main(provider), task({ results: [{}], usage: usage(4000, 3) }));
+    assert.deepEqual(session, { used: Array(2).fill("This session: 5.0k in, 20 out, $5.00"), apart: "Any hepos part is counted above" });
+    assert.ok(facts.includes("Subagents, any model: 4.0k in, 10 out, $3.00"));
+  }
+  assert.equal(line(main("anthropic")).session.apart, "Outside hepos, so not counted above");
+  // omp records nothing for subagents in the background or below another one.
+  for (const details of [{ results: [], async: { state: "running" } }, { results: [{ extractedToolData: { task: [{}] } }], usage: usage(4000, 3) }]) {
+    const { session, facts } = line(main("anthropic"), task(details));
+    assert.match(session.used[0], /k\+ in, \d+\+ out, \$\d\.00\+$/);
+    assert.equal(session.apart, "Any hepos part is counted above");
+    assert.match(facts.join("\n"), /background or nested subagents/);
+  }
+});
+
+test("a Gateway with a workspace key is healthy and never offers a sign-in", () => {
+  const row = g => hub({}, { live: { ...connected, gateway: { ...connected.gateway, key: true, ...g } }, can: { models: true, gatewaySignIn: true, gatewayRefresh: true } }).items.find(i => i.id === "gateway");
+  const ready = row({});
+  assert.deepEqual([ready.tone, ready.group, ready.action], ["ok", "connections", "Choose a model"]);
+  assert.match(ready.detail, /23 hepos models available\. It uses a workspace key, so it needs no sign-in/);
+  const refused = row({ state: "refused" });
+  assert.deepEqual([refused.action, refused.group], ["Refresh", "needs"]);
+  assert.match(refused.detail, /its workspace key does not work/);
+  assert.match(refused.facts.join(), /hep install gateway --auth key --harness omp --env qa --omp-profile fallback/);
+});
+
+test("a question on a very short screen keeps its title, both answers and a way out", async t => {
+  const f = fixture(t, { live: signedOut, actions: { signInMcp: () => assert.fail("signed in") } });
+  const done = f.open();
+  await f.until(/› ▲ hepm/); f.press("enter"); await f.until(/Sign in to hepm\?/);
+  for (const [cols, rows] of [[80, 6], [48, 6], [48, 8], [48, 14]]) {
+    f.size(cols, rows);
+    const lines = f.shown().split("\n");
+    assert.ok(lines.length <= rows, `${cols}x${rows}: ${lines.length} lines`);
+    assert.match(lines.join("\n"), /Sign in to hepm\?[^]*Opens your browser[^]*Sign in *\n[^]*› +Cancel[^]*Esc/);
+  }
+  f.press("esc"); await f.until(/2 things need you/); f.press("esc"); await done;
+});
+
 test("a panel the harness cannot draw prints the same facts, and a broken one names the terminal command", async t => {
   const f = fixture(t);
   const { custom } = f.ctx.ui;
@@ -544,7 +806,7 @@ test("Pi reloads only after a yes, from the Gateway's page", async t => {
   f.press("down"); await f.until(/› +Reload Pi/); f.press("enter");
   await f.until(/Reload Pi extensions\?/);
   assert.equal(reloads, 0);
-  f.press("enter"); await done;
+  f.yes(); await done;
   assert.equal(reloads, 1);
 });
 

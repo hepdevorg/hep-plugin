@@ -38,8 +38,10 @@ export interface Gateway {
   ours: boolean;
   // The hepos model in use is not on the list any more.
   gone?: boolean;
+  // hep set it up with a workspace key: there is no sign-in to offer.
+  key?: boolean;
   count: number;
-  state: "ready" | "stale" | "pending" | "signed_out" | "expired" | "unreachable" | "off" | "missing";
+  state: "ready" | "stale" | "pending" | "signed_out" | "expired" | "refused" | "unreachable" | "off" | "missing";
 }
 export interface Live { mcp: Mcp; gateway: Gateway }
 // The next steps this harness lets the panel take. A row without one prepares its command.
@@ -119,23 +121,28 @@ export function readOverview(stdout: string, env: string, now: number): Overview
   };
 }
 
+// A hep that has an overview but gave none this time.
+export const unanswered = (at: number): Overview => {
+  const section = { state: "unavailable" as const };
+  return { at, spending: section, approvals: section, brain: section, todo: section };
+};
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const money = (n: number) => n > 0 && n < .01 ? "under $0.01" : `$${n.toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export function ago(at: number, now: number) {
   const minutes = Math.floor((now - at) / 60_000);
   return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ago` : `${Math.floor(minutes / 1440)} days ago`;
 }
-const quiet = {
-  signed_out: "Sign in with hep to see this",
-  unsupported: "Not available yet",
-  unavailable: "No answer right now",
-};
+const quiet = { unsupported: "Not available yet", unavailable: "No answer right now" };
+// A section says signed_out also when the sign-in is there but lacks this product.
+const lacks = ({ overview, report }: State): "access" | "workspace" | undefined =>
+  overview?.workspace ? "access" : report?.checks.get("cli.session")?.state === "ok" ? "workspace" : undefined;
 
 export interface State {
   target: Target; live: Live; can: Can; now: number;
   // Absent while it is still being read.
   report?: Report;
-  // null: this hep has no overview, or the read failed as a whole.
+  // null: this hep has no overview, or there is no hep.
   overview?: Overview | null;
   workspaces?: Workspace[]; checkedAt?: number;
   // A switch that hep has not finished: nothing said about workspaces counts until it does.
@@ -150,7 +157,7 @@ function hepmItem({ target: { server, environment, harness }, live: { mcp }, can
   const base = { id: "hepm", label: "hepm", group: "connections" as const, command: harness === "omp" ? `/mcp test ${server}` : "/mcp" };
   const facts = [`${server} gives your agent hepos tools: Brain, Todo, Approvals, Registry and Chat.`, "hepm has its own sign-in. Its workspace is not checked here."];
   switch (mcp.state) {
-  case "connected": return { ...base, value: `${plural(mcp.tools ?? 0, "tool")} ready`, tone: "ok", action: can.mcp ? "Test again" : undefined, command: can.mcp ? undefined : base.command,
+  case "connected": return { ...base, value: `${plural(mcp.tools ?? 0, "tool")} ready`, tone: "ok", action: can.mcp ? "Reconnect" : undefined, command: can.mcp ? undefined : base.command,
     detail: `Connected to hepos ${environment.toUpperCase()} in this session.${mcp.hidden ? ` ${plural(mcp.hidden, "more is", "more are")} switched off in ${app}.` : ""}`, facts };
   case "connecting": return { ...base, value: "Connecting…", tone: "busy", detail: `${app} is reading its tools.`, facts, command: undefined };
   case "signed_out": return { ...base, value: "Signed out", tone: "warn", action: "Sign in", facts,
@@ -176,11 +183,13 @@ function gatewayItem({ target, live: { gateway: g }, can, report }: State): Item
   const signIn = { tone: g.ours ? "bad" as const : "warn" as const, action: "Sign in", command: can.gatewaySignIn ? undefined : login, facts };
   switch (g.state) {
   case "ready": return { ...base, value, tone: "ok", action: "Choose a model", command: can.models ? undefined : picker, facts,
-    detail: `${g.gone ? "Your workspace no longer lists this model. " : !g.model || g.ours ? "" : "This session uses a model outside hepos. "}${plural(g.count, "hepos model")} available.` };
+    detail: `${g.gone ? "Your workspace no longer lists this model. " : !g.model || g.ours ? "" : "This session uses a model outside hepos. "}${plural(g.count, "hepos model")} available.${g.key ? " It uses a workspace key, so it needs no sign-in." : ""}` };
   case "pending": return { ...base, value, tone: "busy", detail: "Reading the hepos model list…", facts };
   // Never signed in, and working with another provider: an offer, not a repair.
   case "signed_out": return { ...base, ...signIn, ...(g.ours ? {} : { tone: "note" as const }), value, detail: `${saved} You are signed out of the Gateway.` };
   case "expired": return { ...base, ...signIn, value, detail: `${saved} Could not refresh: the sign-in expired.` };
+  case "refused": return { ...base, value, tone: g.ours ? "bad" : "warn", action: "Refresh", command: can.gatewayRefresh ? undefined : picker,
+    facts: [...facts, `To store another key, run in a terminal: hep install gateway --auth key ${flags(target)}`], detail: `${saved} Could not refresh: its workspace key does not work.` };
   case "stale": case "unreachable": return { ...base, value, tone: "warn", action: "Refresh", command: can.gatewayRefresh ? undefined : picker, facts,
     detail: `${saved} Could not refresh: ${g.state === "stale" ? "it is out of date" : "hepos did not answer"}.` };
   case "off": return { ...base, value, tone: "off", detail: `hepos models are turned off in ${app}'s settings.`, facts };
@@ -245,15 +254,22 @@ function brainItem({ report, overview }: State): Item {
     detail: `${project ? `Project ${project.slug}. ` : ""}${written ? "Its guidance is in this checkout." : "Its guidance is not in this checkout yet."}` };
 }
 
-function overviewItems({ overview, report }: State): Item[] {
+function overviewItems(state: State): Item[] {
+  const { overview, report } = state;
   if (overview === null) return [];
   if (!overview) return report && ["missing", "unsupported"].includes(report.status) ? [] : [
     { id: "approvals", label: "Approvals", value: "Checking…", tone: "busy", group: "glance", detail: "Reading what waits for you." },
   ];
   const { approvals, todo } = overview;
   const items: Item[] = [];
-  const silent = (id: string, label: string, state: keyof typeof quiet) =>
-    items.push({ id, label, value: quiet[state], tone: "off", group: "glance", detail: state === "signed_out" ? "Sign in on the Workspace row." : "Nothing is shown rather than a guess." });
+  const silent = (id: string, label: string, why: keyof typeof quiet | "signed_out") => {
+    const lacking = lacks(state);
+    const [value, detail] = why !== "signed_out" ? [quiet[why], "Nothing is shown rather than a guess."]
+      : lacking === "access" ? ["No access with this sign-in", `hep is signed in, but may not read ${label} in this workspace. A workspace admin can change that.`]
+      : lacking ? ["Not known for this sign-in", "Check the Workspace row: hep is signed in, but named no workspace."]
+      : ["Sign in with hep to see this", "Sign in on the Workspace row."];
+    items.push({ id, label, value, tone: "off", group: "glance", detail });
+  };
   if (approvals?.state === "ok") {
     const { waiting, more, items: open, url } = approvals;
     const action = url || open.some(item => item.url) ? "Open" : undefined;
@@ -278,11 +294,12 @@ const price = (n: number) => n > 0 ? money(n) : "cost not known";
 // The whole line, a shorter one, and what it has to do with the amounts above it.
 function sessionLine({ session: s }: State): Item["session"] {
   if (!s) return;
-  const ours = s.models.filter(m => m.ours).length;
-  const least = s.cost > 0 && s.models.some(m => !m.cost) ? "+" : "";
-  const line = (cached: string) => `This session: ${tokens(s.input)} in${cached}, ${tokens(s.output)} out, ${price(s.cost)}${least}`;
+  const ours = s.models.filter(m => m.ours).length, more = s.hidden ? "+" : "";
+  const least = s.cost > 0 && (s.hidden || s.models.some(m => !m.cost) || (s.subagents && !s.subagents.cost)) ? "+" : "";
+  const line = (cached: string) => `This session: ${tokens(s.input)}${more} in${cached}, ${tokens(s.output)}${more} out, ${price(s.cost)}${least}`;
+  // Which models subagents used is not known for sure, so with them the note promises only what always holds.
   return { used: [line(share(s)), line("")],
-    apart: ours === s.models.length ? undefined : ours ? "Only its hepos part is counted above" : "Outside hepos, so not counted above" };
+    apart: s.subagents || s.hidden ? "Any hepos part is counted above" : ours === s.models.length ? undefined : ours ? "Only its hepos part is counted above" : "Outside hepos, so not counted above" };
 }
 
 // Always the first block. What is not known keeps its place and says why.
@@ -292,13 +309,18 @@ function spendItem(state: State): Item {
   const app = target.harness === "omp" ? "omp" : "Pi";
   const used = s ? ["", `This session, as ${app} counts it:`,
     ...s.models.map(m => `${m.name}${m.ours ? " through hepos" : ", not through hepos"}: ${tokens(m.input)} in${share(m)}, ${tokens(m.output)} out, ${price(m.cost)}`),
-    ...(s.subagents ? [`Subagents: ${money(s.subagents)}`] : [])] : ["", "This session has used no tokens yet."];
+    ...(s.subagents ? [`Subagents, any model: ${tokens(s.subagents.input)} in${share(s.subagents)}, ${tokens(s.subagents.output)} out, ${price(s.subagents.cost)}`] : []),
+    ...(s.hidden ? [`${app} does not tell the panel what background or nested subagents used, so "+" marks the least.`] : [])] : ["", "This session has used no tokens yet."];
   const without = (value: string, brief: string, tone: Tone = "off"): Item => ({ ...base, value, brief, tone, facts: used.slice(1) });
   if (report?.status === "missing") return without("Install hep to see your spending", "Install hep to see it");
   if (overview === undefined) return without("Reading your spending…", "Reading…", "busy");
   if (overview === null) return without("Update hep to see your spending", "Update hep to see it");
   const spending = overview.spending;
-  if (spending?.state === "signed_out") return without("Sign in with hep to see your spending", "Sign in to see it");
+  if (spending?.state === "signed_out") {
+    const lacking = lacks(state);
+    return lacking === "access" ? without("No access to spending with this sign-in", "No access")
+      : lacking ? without("Spending is not known for this sign-in", "Not known") : without("Sign in with hep to see your spending", "Sign in to see it");
+  }
   if (spending?.state === "unsupported") return without("Your Gateway does not report spending yet", "Not reported yet");
   if (spending?.state !== "ok") return without("Spending did not load. Press r to try again", "Did not load. Press r");
   const { today, month, unpriced, openToday, budgets } = spending;

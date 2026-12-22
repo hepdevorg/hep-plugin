@@ -124,20 +124,29 @@ The panel shows your spending first, then what needs you, then Brain and the con
 works before you choose a model and makes no model request. Add `doctor`, `setup`, `workspace`,
 `registry` or `brain` to open it on that row. With a draft open, use Ctrl+Alt+H (QA: Ctrl+Alt+J) in a
 terminal that delivers the chord. Arrow keys move, Enter does what the row offers, → shows its details,
-`r` reads everything again and Esc goes back or stops the step under way.
+`r` reads everything again and Esc goes back or stops the step under way. Opening it and `r` only read:
+they never reconnect an MCP server, and the other rows stay usable meanwhile.
 
 - **It does the step itself where omp lets it.** It asks first when a step opens your browser to sign in,
-  writes files, spends a model turn, shares something or changes a setting other terminals use. On an omp
-  without the needed API it puts the command in the prompt instead, never over a draft.
+  writes files, spends a model turn, shares something, reconnects hepm or changes a setting other terminals
+  use. Every question starts on Cancel. On an omp without the needed API it puts the command in the prompt
+  instead, never over a draft. Over SSH or without a display it opens no browser and shows the address.
 - **hepm:** signing in uses omp's own OAuth and brings the tools into the running session. The panel does
-  this only for the server name and address the plugin ships. omp may ask your model once for a one-line
+  this only for the server name and address the plugin ships. *Reconnect* and *Try again* restart the
+  connection for every omp session that shares it. omp may ask your model once for a one-line
   hint when more than a dozen tools arrive, as it does after `/mcp reauth`.
-- **Brain:** *Set up* suggests the project that matches the repository, names the files, asks once, runs
-  `hep brain init` and `hep brain sync`, and lists what to commit. It never replaces a `.brain.yaml`.
+- **Gateway with a key** (`hep install gateway --auth key`): the row says so and offers no sign-in.
+- **Brain:** *Set up* suggests the project that matches the repository, names the workspace and the files,
+  asks once, runs `hep brain init` and `hep brain sync`, and lists what to commit and what Git ignores. It
+  never replaces a `.brain.yaml`. The workspace is that of the credential `hep brain` uses, which a stored
+  key can make another one than hep's sign-in. The panel checks it again right before each write and stops
+  if it changed. It cannot prevent a switch in another terminal between that check and hep's own request,
+  but it checks once more after the guidance is written and warns you.
 - **Spend** has today, this month and your budget from hepos, for every tool you use. *This session* below it
-  is omp's own count and never part of those amounts: it says when the
+  is omp's own count, with subagents, and never part of those amounts: it says when the
   session, or part of it, went around hepos. "+" marks an amount that leaves out requests without a known
-  price, which an older hep does not give for hepos models.
+  price, which an older hep does not give for hepos models, or subagents in the background, whose use omp
+  does not record in the session.
 - **Approvals, decisions and spending** come from `hep overview`. With an older hep those rows are absent.
   A part that did not answer says so instead of showing a number.
 - **Workspace:** a switch affects every CLI terminal of that environment, not the Gateway or hepm. After

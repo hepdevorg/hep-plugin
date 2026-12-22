@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { directory, hepCommands, text } from "./panel-state.ts";
 import { doctor, readReport, type Report, type Result, type Scope } from "./report.ts";
 
 const limit = 512 * 1024;
@@ -56,6 +57,34 @@ export function startHep(args: string[], cwd: string, signal: AbortSignal, timeo
 
 export async function runHep(args: string[], cwd: string, signal: AbortSignal, timeout: number, input?: string): Promise<Result> {
   return startHep(args, cwd, signal, timeout, input).result;
+}
+
+// With hep's own last sentence on stderr, for a failure only hep can explain.
+export type Said = { code: number; said: string };
+export async function askHep(args: string[], cwd: string, signal: AbortSignal, timeout: number): Promise<Said> {
+  let heard = "";
+  const { code } = await startHep(args, cwd, signal, timeout, undefined, { heard: chunk => { heard = (heard + chunk).slice(-4096); } }).result;
+  const last = heard.split("\n").map(line => text(line)).filter(line => line && !line.startsWith("hep: warning:")).at(-1) ?? "";
+  return { code, said: last.replace(/^hep: (?:error: )?/, "").slice(0, 300) };
+}
+
+// The workspace hep's Brain commands act in. HEP_BRAIN_API_KEY or a stored key comes before hep's
+// sign-in there, so the workspace of the sign-in can be another one.
+export async function brainWorkspaceId(env: "prod" | "qa", cwd: string, signal: AbortSignal): Promise<string | undefined> {
+  const { code, stdout } = await runHep(["brain", "api", "GET", "/v1/workspace", "--json", "--env", env], cwd, signal, 10_000);
+  if (code !== 0) return;
+  try {
+    const id = JSON.parse(stdout)?.id;
+    return typeof id === "string" && id ? id : undefined;
+  } catch {}
+}
+export async function brainWorkspace(env: "prod" | "qa", cwd: string, signal: AbortSignal): Promise<{ id: string; name: string } | undefined> {
+  const id = await brainWorkspaceId(env, cwd, signal);
+  if (!id) return;
+  const { args, timeout } = hepCommands.list(env);
+  const { code, stdout } = await runHep(args, cwd, signal, timeout);
+  const entry = code === 0 ? directory(stdout, env)?.find(w => w.id === id) : undefined;
+  return { id, name: entry?.name ?? text(id) };
 }
 
 export async function diagnose(scope: Scope, cwd: string, signal: AbortSignal, probe = false): Promise<Report> {

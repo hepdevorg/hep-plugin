@@ -1,32 +1,84 @@
 // Sets Brain up for a checkout from the panel, by the brain-init skill's rules: hep writes every file,
 // an existing .brain.yaml is never replaced, and nothing is written before the person agrees.
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { runHep } from "./diagnostics.ts";
+import { askHep, brainWorkspace, brainWorkspaceId, runHep, type Said } from "./diagnostics.ts";
 import type { Control } from "./panel.ts";
 
 const run = promisify(execFile);
 const slugs = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const git = (cwd: string, ...args: string[]) => run("git", args, { cwd, maxBuffer: 4 * 1024 * 1024 }).then(({ stdout }) => stdout, () => undefined);
+const limit = 1024 * 1024;
+const git = (cwd: string, ...args: string[]) => run("git", args, { cwd, maxBuffer: limit }).then(({ stdout }) => stdout, () => undefined);
 
-// "XY path" entries, with a rename's old name dropped.
-async function dirty(root: string) {
-  const status = await git(root, "status", "--porcelain", "-z", "--untracked-files=all");
+function small(path: string): string {
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() && stat.size <= limit ? readFileSync(path, "utf8") : "";
+  } catch { return ""; }
+}
+// hep takes only plain paths here, so this needs no YAML reader.
+const setting = (body: string, name: string) => new RegExp(`(?:^|[\\s{,"'])${name}["']?\\s*:\\s*["']?([\\w.][\\w./-]*)`, "m").exec(body)?.[1];
+
+interface Places { shared: string[]; personal: string; older: string[]; unread: boolean }
+// Every path hep brain sync can write or clean up in this checkout.
+async function places(root: string): Promise<Places> {
+  const configuration = (path: string) => small(path).replace(/(?:^|\s)#.*$/gm, "");
+  const config = configuration(join(root, ".brain.yaml"));
+  const base = process.env.XDG_CONFIG_HOME;
+  // The checkout's own personal file wins over the one for every checkout.
+  const own = [join(root, ".brain.local.yaml"), join(base && isAbsolute(base) ? base : join(homedir(), ".config"), "hep", "brain.yaml")].map(configuration);
+  const agents = setting(config, "agents_md"), rules = setting(config, "path_rules")?.replace(/\/$/, "");
+  const local = own.map(body => setting(body, "local")).find(Boolean);
+  const shared = [...new Set([agents ?? "AGENTS.md", "AGENTS.md", "LEARNINGS.md", `${rules ?? ".claude/rules/brain"}/`, ".claude/rules/brain/", "docs/"])];
+  // hep also takes its parts out of files that no longer hold guidance. They carry its marks.
+  const marked = await git(root, "grep", "--cached", "-l", "-z", "-F", ...["agents", "file", "rule"].flatMap(kind => ["-e", `<!-- hep-brain:${kind} `]), "--", "*.md");
+  const older = (marked?.split("\0") ?? []).filter(file => file && !shared.some(path => path.endsWith("/") ? file.startsWith(path) : file === path));
+  return { shared, personal: local ?? "CLAUDE.local.md", older, unread: (!agents && !rules && /\boutputs\b/.test(config)) || (!local && own.some(body => /\boutputs\b/.test(body))) };
+}
+
+// What Git sees at those paths, ignored files too, each with a stamp that every write by hep changes.
+// No file is read: one of them can be very large.
+interface Seen { files: Map<string, string>; partial: boolean }
+async function look(root: string, { shared, personal, older }: Places): Promise<Seen> {
+  const status = await git(root, "--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=traditional", "--", ".brain.yaml", ".gitignore", ...shared, personal, ...older);
   const files = new Map<string, string>();
   const parts = status?.split("\0") ?? [];
   for (let i = 0; i < parts.length; i++) {
     if (!parts[i]) continue;
-    files.set(parts[i].slice(3), parts[i].slice(0, 2));
-    if (/^[RC]/.test(parts[i])) i++;
+    const state = parts[i].slice(0, 2), file = parts[i].slice(3);
+    // A rename is followed by its old name.
+    if (/^[RC]/.test(state)) i++;
+    files.set(file, `${state} ${stamp(join(root, file))}`);
   }
-  return files;
+  return { files, partial: status === undefined };
 }
-const contents = (root: string, file: string) => { try { return readFileSync(join(root, file)).toString("base64"); } catch { return ""; } };
+function stamp(path: string): string {
+  try {
+    const { ino, size, mtimeMs, ctimeMs } = lstatSync(path);
+    return `${ino} ${size} ${mtimeMs} ${ctimeMs}`;
+  } catch { return ""; }
+}
 
-export async function setupBrain(control: Control, { cwd, env, workspace, create, sync = false }: {
-  cwd: string; env: "prod" | "qa"; workspace?: string; create?: () => Promise<void>; sync?: boolean;
+const some = (files: string[], most = 12) => files.length > most ? [...files.slice(0, most - 1), `and ${files.length - most + 1} more`] : files;
+function changes(root: string, before: Seen, after: Seen): string[] {
+  if (before.partial || after.partial) return ["This list is not complete, because Git did not list every file.", "See them all with git status --ignored."];
+  const shared: string[] = [], own: string[] = [];
+  for (const file of new Set([...before.files.keys(), ...after.files.keys()])) {
+    const was = before.files.get(file), now = after.files.get(file);
+    if (was === now) continue;
+    ((now ?? was)!.startsWith("!!") ? own : shared).push(existsSync(join(root, file)) ? file : `${file} (removed)`);
+  }
+  return [...(shared.length ? ["Review and commit:", ...some(shared.sort())] : []),
+    ...(own.length ? [...(shared.length ? [""] : []), "Only on this computer, Git ignores it:", ...some(own.sort())] : [])];
+}
+
+type Written = Said | { code: "moved" | "unchecked"; said: string };
+
+export async function setupBrain(control: Control, { cwd, env, project, create, sync = false }: {
+  cwd: string; env: "prod" | "qa"; project?: string; create?: () => Promise<void>; sync?: boolean;
 }): Promise<void> {
   const title = "Set up Brain";
   const stop = async (head: string, ...lines: string[]) => { await control.page({ title, tone: "warn", head, lines }); };
@@ -35,79 +87,106 @@ export async function setupBrain(control: Control, { cwd, env, workspace, create
   const exists = () => existsSync(join(root, ".brain.yaml"));
   if (!sync && exists()) return stop("This repository already has .brain.yaml.", "It is left as it is. Refresh the panel to see its state.");
 
-  if (!sync) {
-    const listing = await control.run(title, async (signal, say) => {
-      say("Reading the Brain projects you can use…");
-      return runHep(["brain", "scope", "tree", "--json", "--env", env], root, signal, 20_000);
-    });
-    if (!listing) return;
-    if (listing.code === 5) return stop("hep is signed out, or has no Brain access.", "Sign in on the Workspace row, then try again. Nothing changed.");
-    const projects = listing.code === 0 ? readProjects(listing.stdout) : undefined;
-    if (!projects) return stop("Brain did not list its projects.", "Try again later. Nothing changed.");
+  const read = await control.run(title, async (signal, say) => {
+    say(sync ? "Checking the workspace…" : "Reading the Brain projects you can use…");
+    // The workspace first: a switch after this is then found before anything is written.
+    const place = await brainWorkspace(env, root, signal);
+    return { place, listing: sync ? undefined : await runHep(["brain", "scope", "tree", "--json", "--env", env], root, signal, 20_000), paths: await places(root) };
+  });
+  if (!read) return;
+  const { place, listing, paths } = read;
+  if (listing?.code === 5) return stop("hep is signed out, or has no Brain access.", "Sign in on the Workspace row, then try again. Nothing changed.");
+  if (!place) return stop("hep could not tell which workspace Brain uses.", "Check hep's sign-in on the Workspace row, then try again. Nothing changed.");
 
-    // The repository's own names, best first.
-    const origin = (await git(root, "remote", "get-url", "origin"))?.trim().replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).at(-1);
-    const names = [origin, basename(root)].flatMap(name => name ? [name.toLowerCase()] : []);
-    const rank = (slug: string) => { const at = names.indexOf(slug); return at < 0 ? names.length : at; };
-    projects.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-    const options = [...projects.map(slug => ({ id: `/projects/${slug}`, label: slug, note: names.includes(slug) ? "matches this repository" : undefined })),
-      { id: "none", label: "None of these fits", note: create ? "Create one in the browser" : undefined }];
-    const choice = await control.page({ title: "Which Brain project is this repository?", filter: "", lines: [root, ...(projects.length ? [] : ["You cannot read any Brain project in this workspace."])], options });
-    if (!choice) return;
-    if (choice === "none") {
-      if (create) return create();
-      return stop("Brain needs a project first.", "Create it in the hepos Brain console, then come back here. Nothing changed.");
-    }
-    const slug = choice.slice("/projects/".length);
-    const ignored = /(?:^|\n)\/\.brain\.local\.yaml\n\/CLAUDE\.local\.md\n$/.test(existsSync(join(root, ".gitignore")) ? readFileSync(join(root, ".gitignore"), "utf8") : "");
-    if (!await control.ask(`Set up Brain with ${slug}?`, [
-      ...(workspace ? [`Workspace: ${workspace}`] : []), `Repository: ${root}`, "", "hep writes:",
-      "- .brain.yaml: a new file that names the project and your company",
-      ...(ignored ? [] : ["- .gitignore: two more lines, so personal Brain files stay out of Git"]),
-      "- AGENTS.md, LEARNINGS.md, .claude/rules/brain/, docs/: only the parts Brain has guidance for",
-      "", "Your own text in those files stays. Everyone who can read the repository can read them. You commit them yourself.",
-    ], "Set up")) return;
-    // The question stayed open for a while: another tool may have set Brain up meanwhile.
-    if (exists()) return stop("This repository has a .brain.yaml now.", "It is left as it is.");
-    const before = await snapshot(root);
-    const done = await control.run(title, async (signal, say) => {
-      say("Creating .brain.yaml…");
-      return runHep(["brain", "init", "--project", slug, "--env", env], root, signal, 30_000);
-    });
-    if (done?.code !== 0) {
-      if (exists()) return stop(done ? "hep did not confirm the setup." : "Canceled. .brain.yaml was already written.", "Check the new files with git status before you go on.");
-      return stop(done ? "hep could not set Brain up." : "Canceled.", done?.code === 3 ? `Brain no longer finds ${slug}.` : done?.code === 5 ? "Sign in on the Workspace row, then try again." : "Nothing was set up.");
-    }
-    return render(before, slug);
+  // hep takes no workspace for these commands, so each one checks it again just before hep starts. A switch
+  // in another terminal after that check is only noticed when hep has ended (see render).
+  const write = async (args: string[], signal: AbortSignal, timeout: number): Promise<Written> => {
+    const now = await brainWorkspaceId(env, root, signal);
+    return now === place.id ? askHep(["brain", ...args, "--env", env], root, signal, timeout) : { code: now ? "moved" : "unchecked", said: "" };
+  };
+  const why = ({ code, said }: Written, slug = project): string[] => [
+    ...(code === "moved" ? [`hep uses another workspace now, not ${place.name}. Start again to see which one.`]
+      : code === "unchecked" ? ["hep could not confirm the workspace, so it was not asked to write."]
+      : code === 3 ? [`Brain finds no project ${slug ?? "of that name"} in ${place.name}.`]
+      : code === 5 ? ["Brain refused hep's sign-in or key. Check the Workspace row. A stored key cannot write guidance."]
+      : code === -2 ? ["hep did not finish."]
+      : code === 2 || code === 4 ? ["Trying again helps only after you fix this:"] : []),
+    ...(said ? [`hep: ${said}`] : code === 1 || code === 2 || code === 4 ? ["hep gave no reason."] : []),
+  ];
+  const written = [
+    `- ${paths.shared.join(", ")}: only the parts Brain manages`,
+    `- ${paths.personal}: guidance only for you, if Brain has any. Git ignores it.`,
+    ...(paths.older.length ? [`- ${some(paths.older).join(", ")}: older Brain parts are taken out, if any`] : []),
+    ...(paths.unread ? ["- the other paths that outputs names in your Brain settings"] : []),
+  ];
+
+  if (sync) {
+    if (!await control.ask("Update this checkout's guidance?", [`Workspace: ${place.name}`, ...(project ? [`Project: ${project}`] : []), `Repository: ${root}`, "",
+      "hep can change these files:", ...written, "", "Your own text in them stays. You commit them yourself."], "Update")) return;
+    return render(await look(root, paths));
   }
-  if (!await control.ask("Update this checkout's guidance?", [`Repository: ${root}`, "", "hep rewrites only the parts of these files that Brain manages:", "AGENTS.md, LEARNINGS.md, .claude/rules/brain/ and docs/", "", "You commit them yourself."], "Update")) return;
-  return render(await snapshot(root));
 
-  async function render(before: Map<string, string>, slug?: string): Promise<void> {
+  const projects = listing?.code === 0 ? readProjects(listing.stdout) : undefined;
+  if (!projects) return stop("Brain did not list its projects.", "Try again later. Nothing changed.");
+  // The repository's own names, best first.
+  const origin = (await git(root, "remote", "get-url", "origin"))?.trim().replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).at(-1);
+  const names = [origin, basename(root)].flatMap(name => name ? [name.toLowerCase()] : []);
+  const rank = (slug: string) => { const at = names.indexOf(slug); return at < 0 ? names.length : at; };
+  projects.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const options = [...projects.map(slug => ({ id: `/projects/${slug}`, label: slug, note: names.includes(slug) ? "matches this repository" : undefined })),
+    { id: "none", label: "None of these fits", note: create ? "Create one in the browser" : undefined }];
+  const choice = await control.page({ title: "Which Brain project is this repository?", filter: "", lines: [root, ...(projects.length ? [] : ["You cannot read any Brain project in this workspace."])], options });
+  if (!choice) return;
+  if (choice === "none") {
+    if (create) return create();
+    return stop("Brain needs a project first.", "Create it in the hepos Brain console, then come back here. Nothing changed.");
+  }
+  const slug = choice.slice("/projects/".length);
+  const ignored = /(?:^|\n)\/\.brain\.local\.yaml\n\/CLAUDE\.local\.md\n$/.test(small(join(root, ".gitignore")));
+  if (!await control.ask(`Set up Brain with ${slug}?`, [
+    `Workspace: ${place.name}`, `Repository: ${root}`, "", "hep writes:",
+    "- .brain.yaml: a new file that names the project and your company",
+    ...(ignored ? [] : ["- .gitignore: two more lines, so personal Brain files stay out of Git"]),
+    ...written,
+    "", "Your own text in those files stays. Everyone who can read the repository can read them. You commit them yourself.",
+  ], "Set up")) return;
+  // The question stayed open for a while: another tool may have set Brain up meanwhile.
+  if (exists()) return stop("This repository has a .brain.yaml now.", "It is left as it is.");
+  const before = await look(root, paths);
+  const done = await control.run(title, async (signal, say) => {
+    say("Creating .brain.yaml…");
+    return write(["init", "--project", slug], signal, 30_000);
+  });
+  if (done?.code !== 0) {
+    if (exists()) return stop(done ? "hep did not confirm the setup." : "Canceled. .brain.yaml was already written.", ...(done ? why(done, slug) : []), "Check the new files with git status before you go on.");
+    return stop(!done ? "Canceled." : done.code === "moved" ? "The workspace changed." : "hep could not set Brain up.", ...(done ? why(done, slug) : []), "Nothing was set up.");
+  }
+  return render(before, slug);
+
+  async function render(before: Seen, slug?: string): Promise<void> {
     for (;;) {
       const done = await control.run(title, async (signal, say) => {
         say("Writing the guidance…");
-        return runHep(["brain", "sync", "--env", env], root!, signal, 60_000);
+        const result = await write(["sync"], signal, 60_000);
+        const now = result.code === 0 ? await brainWorkspaceId(env, root!, signal) : undefined;
+        return { ...result, switched: now !== undefined && now !== place!.id };
       });
-      const files = [...await dirty(root!)].filter(([file, state]) => before.get(file) !== `${state} ${contents(root!, file)}`).map(([file]) => file).sort();
-      const shown = files.length > 12 ? [...files.slice(0, 11), `and ${files.length - 11} more`] : files;
+      const files = changes(root!, before, await look(root!, paths));
+      if (done?.code === 0 && done.switched) {
+        return stop("The workspace changed while hep wrote.", `The guidance may not come from ${place!.name}. Compare the files before you commit them.`, ...(files.length ? ["", ...files] : []));
+      }
       if (done?.code === 0) {
-        const lines = files.length ? ["Review and commit:", ...shown, "", ...(slug ? ["Your agent sees this from its next session. Automatic recall is a separate choice: ask for it with the brain-init skill."] : [])]
+        const lines = files.length ? [...files, "", ...(slug ? ["Your agent sees this from its next session. Automatic recall is a separate choice: ask for it with the brain-init skill."] : [])]
           : ["Nothing changed. The guidance was already current."];
         await control.page({ title, tone: "ok", head: slug ? `Brain is set up with ${slug}.` : "This checkout is up to date.", lines });
         return;
       }
-      const choice = await control.page({ title, tone: "warn", head: slug ? "Brain is set up, but its guidance is not written yet." : "The guidance was not updated.",
-        lines: files.length ? ["Changed so far:", ...shown] : [], options: [{ id: "again", label: "Try again" }, { id: "later", label: "Later" }] });
+      const choice = await control.page({ title, tone: "warn", head: slug ? "Brain is set up, but its guidance is not written yet." : "The guidance was not updated.", index: 1,
+        lines: [...(done ? why(done, slug) : ["Canceled."]), ...(files.length ? ["", "Changed so far:", ...files] : [])],
+        options: done?.code === "moved" ? [] : [{ id: "again", label: "Try again" }, { id: "later", label: "Later" }] });
       if (choice !== "again") return;
     }
   }
-}
-
-async function snapshot(root: string) {
-  const files = await dirty(root);
-  for (const [file, state] of files) files.set(file, `${state} ${contents(root, file)}`);
-  return files;
 }
 
 function readProjects(stdout: string): string[] | undefined {

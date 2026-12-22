@@ -1,6 +1,7 @@
 // What this omp session knows about hepos, and the steps it lets the panel take. omp has no way to
 // run its own slash commands from an extension, so the panel calls what /mcp test, /mcp reauth and
 // /login call. Every one of those is looked up when used: an omp without it keeps the command.
+import { spawn } from "node:child_process";
 import type { Can, Gateway, Live, Mcp } from "./hub.ts";
 import type { Actions } from "./panel.ts";
 import { sessionUsage, type SessionRecords } from "./session-usage.ts";
@@ -8,8 +9,10 @@ import { sessionUsage, type SessionRecords } from "./session-usage.ts";
 interface Model { provider: string; id: string; name?: string }
 interface AuthStorage {
   credentials?: { hasOAuth?(provider: string): boolean };
+  // The kind of credential, never the credential.
+  keys?: { source?(provider: string): { kind: string } | undefined };
   oauth?: { login?(provider: string, callbacks: {
-    signal: AbortSignal; onAuth(info: { url: string }): void; onProgress?(message: string): void; onPrompt?(prompt: unknown): Promise<string>;
+    signal: AbortSignal; onAuth(info: { url: string; instructions?: string }): void; onProgress?(message: string): void; onPrompt?(prompt: unknown): Promise<string>;
   }): Promise<unknown> };
 }
 interface Host {
@@ -56,6 +59,24 @@ const managers = (): Promise<{ MCPManager?: { instance?(): Manager | undefined }
 const reauth = (): Promise<Reauth | undefined> => import("@oh-my-pi/pi-coding-agent/mcp/oauth-reauth").catch(() => undefined);
 // @ts-ignore: resolved by omp at run time
 const opener = (): Promise<{ openPath?(url: string): void } | undefined> => import("@oh-my-pi/pi-coding-agent/utils/open").catch(() => undefined);
+// omp's own opener does not tell when it failed, and hep's extension and hep itself open nothing where
+// nobody would see it. So this follows hep's rules: not over SSH, on Linux only with a screen, and a
+// browser that did not refuse within two seconds counts as open.
+async function browse(address: string): Promise<boolean> {
+  const { env, platform } = process;
+  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return false;
+  if (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.WSL_DISTRO_NAME) return false;
+  if (platform === "win32") {
+    const open = (await opener())?.openPath;
+    open?.(address);
+    return open !== undefined;
+  }
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const child = spawn(platform === "darwin" ? "open" : "xdg-open", [address], { stdio: "ignore", detached: true });
+  const timer = setTimeout(() => resolve(true), 2000);
+  child.on("error", () => resolve(false)).on("exit", code => resolve(code === 0)).unref();
+  return promise.finally(() => clearTimeout(timer));
+}
 // @ts-ignore: resolved by omp at run time
 const registry = (): Promise<{ lookup(id: string): { get(scope: unknown): unknown } | undefined } | undefined> => import("@oh-my-pi/pi-coding-agent/config/registry").catch(() => undefined);
 // @ts-ignore: resolved by omp at run time
@@ -70,7 +91,7 @@ async function setting(host: Host, id: string): Promise<unknown> {
 function failure(error: string | undefined): Mcp {
   const status = /\bHTTP (\d{3})\b/.exec(error ?? "")?.[1];
   if (status === "401" || /log in again/.test(error ?? "")) return { state: "signed_out" };
-  return { state: "failed", why: status === "403" ? "This account has no access" : status?.startsWith("5") || status === "429" ? "hepm is not answering" :
+  return { state: "failed", why: error === undefined ? "Not connected" : status === "403" ? "This account has no access" : status?.startsWith("5") || status === "429" ? "hepm is not answering" :
     /time(?:d )?out/i.test(error ?? "") ? "hepm took too long to answer" : "Could not reach hepm" };
 }
 
@@ -115,10 +136,12 @@ export function ompActions(host: Host, provider: string, server: string, url: st
     const rows = registry?.getProviderModels?.(provider) ?? registry?.getAll?.().filter(m => m.provider === provider) ?? [];
     const off = await setting(host, "disabledProviders");
     const seen = registry?.getProviderDiscoveryState?.(provider);
-    const signedIn = registry?.authStorage?.credentials?.hasOAuth?.(provider);
+    const auth = registry?.authStorage, signedIn = auth?.credentials?.hasOAuth?.(provider);
+    // Any credential but a sign-in is the key hep's install names. It has no sign-in to renew or to offer.
+    const kind = auth?.keys?.source?.(provider)?.kind, key = signedIn === false && kind !== undefined && kind !== "oauth";
     const id = selected?.provider ?? "";
     const facts = {
-      model: selected && (selected.name || selected.id), ours: id === provider, count: rows.length,
+      model: selected && (selected.name || selected.id), ours: id === provider, count: rows.length, key,
       gone: id === provider && rows.length > 0 && !rows.some(m => m.id === selected?.id),
       provider: (await names())?.providerDisplayName?.(id) ?? id,
     };
@@ -126,6 +149,11 @@ export function ompActions(host: Host, provider: string, server: string, url: st
       if (Array.isArray(off) && off.includes(provider)) return "off";
       if (!rows.length && registry?.hasProvider?.(provider) !== true) return "missing";
       if (registry?.isProviderDiscoveryPending?.(provider) || seen?.status === "idle") return "pending";
+      if (key) {
+        if (seen?.status === "unauthenticated" || /\b40[13]\b/.test(seen?.error ?? "")) return "refused";
+        if (seen?.status === "unavailable" || seen?.error) return "unreachable";
+        return seen?.stale || seen?.status === "cached" ? "stale" : "ready";
+      }
       // The provider says when a renewal failed. Without a stored sign-in there is nothing to renew.
       if (signedIn === false) return "signed_out";
       if (/sign-in could not be renewed|refused the sign-in/.test(seen?.error ?? "")) return "expired";
@@ -143,7 +171,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
       mcp: manager?.restartServer !== undefined, gatewayRefresh: ctx.modelRegistry?.refreshDiscoverableProviders !== undefined,
       gatewaySignIn: ctx.modelRegistry?.authStorage?.oauth?.login !== undefined, models: host.setModel !== undefined,
     }),
-    async testMcp() {
+    async reconnectMcp() {
       const before = await mcp();
       if (before.state === "other" || before.state === "off" || !manager?.restartServer) return before;
       // omp gives no way to stop a reconnect. After Esc its result is only no longer waited for.
@@ -152,7 +180,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
       return after.state === "connected" ? after : failure(error);
     },
     async signInMcp(ctx, signal, opened) {
-      const [oauth, open] = [await reauth(), await opener()];
+      const oauth = await reauth();
       const auth = ctx.modelRegistry?.authStorage;
       const before = await mcp();
       if (before.state === "other" || before.state === "off") return before;
@@ -162,7 +190,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
       if (!found || !ours(found.config)) return { state: "other" };
       try {
         await oauth.reauthorizeMcpServer(server, found, { authStorage: auth, mcpManager: manager, cwd: ctx.cwd, signal, silent: true,
-          onAuth(info) { open?.openPath?.(info.url); opened(info.url); } });
+          onAuth({ url }) { opened(url); void browse(url); } });
       } catch {
         // Its message can quote the server. A refusal and a lost connection read the same to the person.
         return signal.aborted ? { state: "signed_out" } : { state: "failed", why: "The sign-in did not finish" };
@@ -176,9 +204,8 @@ export function ompActions(host: Host, provider: string, server: string, url: st
       await ctx.modelRegistry?.refreshDiscoverableProviders?.([provider], "online").catch(() => {});
     },
     async signInGateway(ctx, signal, opened) {
-      const open = await opener();
       await ctx.modelRegistry!.authStorage!.oauth!.login!(provider, {
-        signal, onAuth(info) { open?.openPath?.(info.url); opened(info.url); },
+        signal, onAuth({ url, instructions }) { opened(url, instructions); void browse(url); },
         onPrompt: () => Promise.reject(new Error("The panel cannot answer this")),
       });
       await (ctx.modelRegistry?.refreshProvider?.(provider, "online") ?? actions.refreshModels!(ctx, signal)).catch(() => {});
@@ -189,11 +216,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
       return model !== undefined && await host.setModel!(model);
     },
     session: ctx => sessionUsage(ctx.sessionManager, provider),
-    async openPage(address) {
-      const open = await opener();
-      open?.openPath?.(address);
-      return open?.openPath !== undefined;
-    },
+    openPage: browse,
   };
   return actions;
 }
