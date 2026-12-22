@@ -61,6 +61,7 @@ function connection(source: "accounts" | "gateway") {
     ["failed", "permission_denied", source],
     ["unknown", "workspace_unconfirmed", source],
     ["unavailable", "service_unreachable", source],
+    ["unavailable", "unsupported_by_service", source],
   ] as const;
 }
 const gateway = [
@@ -178,11 +179,14 @@ function parse(stdout: string, scope: Scope, probe: boolean, started: number): M
   const checks = new Map<string, Check>();
   for (const row of report.checks) {
     const id = row?.id;
-    if (typeof id !== "string" || !Object.hasOwn(facts, id) || checks.has(id)) return;
+    if (typeof id !== "string" || checks.has(id)) return;
+    // A newer hep adds checks within v1. They are no evidence here, and never void the ones known.
+    if (!Object.hasOwn(facts, id)) continue;
     const check = readCheck(id as keyof typeof facts, row, probe);
     if (!check) return;
     checks.set(id, check);
   }
+  if (!checks.size) return;
   const cli = checks.get("cli.workspace");
   for (const [id, check] of checks) {
     if (id.startsWith("cli.product.") && (cli?.state === "ok") !== (check.reason !== "workspace_unverified")) return;

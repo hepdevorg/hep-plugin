@@ -113,6 +113,33 @@ test("invalid scope, schema or check discards the entire report", async (t) => {
   assert.deepEqual(await diagnose(omp, f.cwd, signal), { status: "incompatible", checks: new Map() });
 });
 
+test("checks a newer hep adds are ignored, and never loosen the known ones", async (t) => {
+  const f = fixture(t);
+  f.install();
+  const access = { id: "brain.access", state: "not_applicable", reason: "no_installer", source: "cli" };
+  const future = { id: "future.check", state: "ok", reason: "private", source: "private", workspace_id: "private", age_seconds: -1 };
+  const { id, ...known } = session;
+  f.report(omp, [access, session, future]);
+  assert.deepEqual(await diagnose(omp, f.cwd, signal), { status: "ok", checks: new Map([[id, known]]) });
+  for (const checks of [[access], [access, { ...session, reason: "private" }], [access, session, session]]) {
+    f.report(omp, checks);
+    assert.deepEqual(await diagnose(omp, f.cwd, signal), { status: "incompatible", checks: new Map() });
+  }
+});
+
+test("a probe a service does not offer yet is evidence of nothing else", async (t) => {
+  const f = fixture(t);
+  f.install();
+  const missing = { id: "gateway.workspace", state: "unavailable", reason: "unsupported_by_service", source: "gateway" };
+  const comparison = { id: "gateway.comparison", state: "unknown", reason: "insufficient_evidence", source: "comparison" };
+  f.report(omp, [session, missing, comparison]);
+  const { status, checks } = await diagnose(omp, f.cwd, signal, true);
+  assert.equal(status, "ok");
+  assert.equal(checks.get("gateway.workspace").reason, "unsupported_by_service");
+  f.report(omp, [session, missing, { ...comparison, state: "ok", reason: "match" }]);
+  assert.equal((await diagnose(omp, f.cwd, signal, true)).status, "incompatible");
+});
+
 test("missing, older, interrupted and failing commands stay distinct and do not retry", async (t) => {
   const f = fixture(t);
   assert.equal((await diagnose(omp, f.cwd, signal)).status, "missing");
