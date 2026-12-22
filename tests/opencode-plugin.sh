@@ -107,7 +107,7 @@ opencode "$case_dir/project" '' none
 check 'OpenCode plugin: its id is hepos.plugin.hep' eq "$(field 'id')" 'hepos.plugin.hep'
 check 'OpenCode plugin: adds the plugin'"'"'s skills under their folder names' \
   eq "$(field 'sorted((s["id"], s["name"]) for s in skills)')" \
-  "$(for skill in brain-init doctor setup $(sed -n 's/^skill //p' "$repo_root/src/skills.lock"); do
+  "$(for skill in brain-init doctor hepos-todo hepos-todo-grill-me hepos-todo-implement hepos-todo-spec hepos-todo-tickets setup $(sed -n 's/^skill //p' "$repo_root/src/skills.lock"); do
       echo "hep-${skill#hepos-}"
     done | LC_ALL=C sort | awk -v q="'" '{ printf "%s(%s%s%s, %s%s%s)", (NR > 1 ? ", " : "["), q, $0, q, q, $0, q } END { print "]" }')"
 check 'OpenCode plugin: a skill has its SKILL.md path, its description and the Markdown after the frontmatter' \

@@ -12,7 +12,7 @@
 # Own skills in src/skills are templates (see render); the Built-in skills listed in
 # src/skills.lock are copied as they are, with a usage note added in Hermes and
 # OpenClaw. Codex, like Claude Code, namespaces a plugin's
-# skills itself; elsewhere a skill is named <plugin>-<name>, a Built-in skill hepos-<name>
+# skills itself; elsewhere a skill is named <plugin>-<name>, a skill hepos-<name>
 # <plugin>-<name>.
 # --check generates into a scratch directory and fails when a committed output
 # differs from it. --paths prints the paths it writes, one per line.
@@ -312,7 +312,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     (frontmatter_field($text, 'name') // '') eq $skill or fail("src/skills/$skill/SKILL.md is not named $skill");
     my $only = $built_in{$skill} ? undef : frontmatter_field($text, 'harnesses');
     next if defined $only && !grep { $_ eq $harness } split ' ', $only;
-    my $name = $namespaced ? $skill : "$plugin-" . ($built_in{$skill} ? $skill =~ s/^hepos-//r : $skill);
+    my $name = $namespaced ? $skill : "$plugin-" . $skill =~ s/^hepos-//r;
     $name =~ /^[a-z0-9]+(?:-[a-z0-9]+)*$/ && length $name <= 64 or fail("skill name $name is not lowercase-hyphen within 64 characters");
     grep { $_ eq $name } values %name_of and fail("two skills of $plugin in $h->{name} are named $name");
     $name_of{$skill} = $name;
