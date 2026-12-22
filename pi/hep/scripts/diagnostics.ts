@@ -9,7 +9,7 @@ const run = promisify(execFile);
 
 // Only ENOENT permits a second attempt. A workspace switch may have succeeded
 // even if the caller saw a timeout, an interruption or an incomplete response.
-export async function runHep(args: string[], cwd: string, signal: AbortSignal, timeout: number): Promise<{ code: number; stdout: string }> {
+export async function runHep(args: string[], cwd: string, signal: AbortSignal, timeout: number, input?: string): Promise<{ code: number; stdout: string }> {
   // Aborting returns at once and sends SIGTERM, never SIGKILL: hep may still be storing
   // a sign-in Accounts already rotated, and losing it ends the hepos session.
   const stop = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
@@ -18,17 +18,20 @@ export async function runHep(args: string[], cwd: string, signal: AbortSignal, t
   while (!signal.aborted) {
     try {
       const result = run(file, args, options);
-      result.child.stdin?.end();
+      // hep can exit before it reads its input.
+      result.child.stdin?.on("error", () => {}).end(input);
       const { stdout } = await result;
       if (!signal.aborted) return { code: 0, stdout };
     } catch (error) {
       if (signal.aborted) break;
-      const code = (error as ExecFileException).code;
+      const { code, stdout } = error as ExecFileException & { stdout: string };
       if (code === "ENOENT" && file === "hep") {
         file = join(homedir(), ".local", "bin", "hep");
         continue;
       }
-      return { code: typeof code === "number" ? code : code === "ENOENT" ? -1 : -2, stdout: "" };
+      if (typeof code !== "number") return { code: code === "ENOENT" ? -1 : -2, stdout: "" };
+      // Only a request on stdin has an answer in a refusal: the entries still to classify.
+      return { code, stdout: input === undefined ? "" : stdout };
     }
   }
   return { code: 130, stdout: "" };

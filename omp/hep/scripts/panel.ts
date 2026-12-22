@@ -1,6 +1,6 @@
 import { diagnose, runHep } from "./diagnostics.ts";
 import { directory, flags, summarize, type Live, type Target, type Workspace } from "./panel-state.ts";
-import { view, type Custom, type Screen } from "./panel-view.ts";
+import { view, type Custom, type Intent, type Row, type Screen } from "./panel-view.ts";
 
 interface Dialog { signal: AbortSignal }
 export interface PanelContext {
@@ -32,6 +32,19 @@ export interface PanelHost<C extends PanelContext> {
     handler(args: string, ctx: C): Promise<void>;
   }): void;
   registerShortcut?(shortcut: string, config: { description: string; handler(ctx: C): Promise<void> }): void;
+}
+export interface Ask {
+  signal: AbortSignal;
+  workspace?: string;
+  // Shows a list until the person acts on the focused row.
+  pick(list: Screen, focus: { index: number }): Promise<Intent | undefined>;
+  // Shows a notice over the panel until the work settles. False when the person cancels.
+  wait(notice: string, work: Promise<unknown>): Promise<boolean>;
+}
+// Only omp has a side turn to draft with, so only its extension passes this.
+export interface Lesson<C> {
+  row(ctx: C, paused: boolean): Row;
+  save(ctx: C, ask: Ask): Promise<{ row?: Row; notice?: string }>;
 }
 const sections = ["doctor", "setup", "workspace", "registry", "brain"];
 
@@ -71,7 +84,8 @@ async function choose(ctx: PanelContext, target: Target, values: Workspace[], si
 }
 
 export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: string, target: Target,
-  live: (ctx: C, reload?: AbortSignal) => Promise<Live>, measure: () => Promise<(s: string) => number>, beforeReload?: (ctx: C) => void) {
+  live: (ctx: C, reload?: AbortSignal) => Promise<Live>, measure: () => Promise<(s: string) => number>,
+  { beforeReload, lesson }: { beforeReload?: (ctx: C) => void; lesson?: Lesson<C> } = {}) {
   let active: AbortController | undefined;
   function reset() {
     active?.abort();
@@ -96,12 +110,22 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       const overlay = target.harness === "pi"
         ? { signal, overlay: true, overlayOptions: { width: "100%", anchor: "bottom-center" } }
         : { signal, overlay: true };
-      let screen: Screen | undefined, workspaces: Workspace[] | undefined;
+      let screen: Screen | undefined, workspaces: Workspace[] | undefined, receipt: Row | undefined;
       let probe = false, expected: string | undefined;
       let notice = reloaded ? "Pi reloaded · Session checked again" : undefined;
       const list = async () => {
         const result = await runHep(["workspaces", "list", "--json", "--env", target.environment], cwd, signal, 5000);
         return result.code === 0 ? directory(result.stdout, target.environment) : undefined;
+      };
+      const wait = async (notice: string, work: Promise<unknown>) => {
+        const busy = view({ ...screen!, notice }, focus, cells, signal, true);
+        const result = await ui.custom!((term, theme, keys, done) => {
+          const component = busy(term, theme, keys, done);
+          const finish = () => { if (!signal.aborted) done("refresh"); };
+          void work.then(finish, finish);
+          return component;
+        }, overlay);
+        return result === "refresh";
       };
       while (!signal.aborted) {
         ui.setStatus(key, probe ? "hepos · Verifying workspaces…" : "hepos · Checking session…");
@@ -111,16 +135,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
           ? memberships.then(() => diagnose(target, cwd, signal, true))
           : diagnose(target, cwd, signal);
         const request = Promise.all([reportAfterList, live(ctx, reloaded && !screen ? signal : undefined), memberships] as const);
-        if (probe && screen && ui.custom) {
-          const busy = view({ ...screen, notice: "Verifying workspace access…" }, focus, cells, signal, true);
-          const result = await ui.custom((term, theme, keys, done) => {
-            const component = busy(term, theme, keys, done);
-            const finish = () => { if (!signal.aborted) done("refresh"); };
-            void request.then(finish, finish);
-            return component;
-          }, overlay);
-          if (result !== "refresh") { controller.abort(); return; }
-        }
+        if (probe && screen && ui.custom && !await wait("Verifying workspace access…", request)) { controller.abort(); return; }
         const [report, session, values] = await request;
         if (signal.aborted) return;
         ui.setStatus(key, undefined);
@@ -135,6 +150,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
           expected = undefined;
         }
         const next = summarize(target, report, session, workspaces);
+        if (lesson) next.rows.push(receipt ?? lesson.row(ctx, next.rows[5].action === "Paused"));
         if (section === "setup") next.title = "hepos · Setup";
         if (!screen) {
           const index = reloaded ? 2 : section === "workspace" ? 0 : section === "registry" ? 4 : section === "brain" ? 5 :
@@ -181,6 +197,17 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
             if (consent !== true) continue;
             probe = true;
             break;
+          }
+          if (intent === "lesson" && lesson) {
+            const saved = await lesson.save(ctx, {
+              signal, wait, workspace: workspaces?.find(w => w.current)?.name,
+              pick: (list, at) => ui.custom!(view(list, at, cells, signal), overlay),
+            });
+            if (signal.aborted) return;
+            ui.setStatus(key, undefined);
+            if (saved.row) screen.rows[focus.index] = receipt = saved.row;
+            screen.notice = saved.notice;
+            continue;
           }
           if (intent === "stage") {
             const command = screen.rows[focus.index].command;

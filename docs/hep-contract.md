@@ -116,6 +116,9 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep brain sync --env <env>` | `brain-init` | exists |
 | `hep brain sync --check --env <env>` | `hepos-brain` | exists. Exit 4: the committed output is out of date |
 | `hep brain context`, `recall`, `scope show /projects/<slug> --json` | `hepos-brain` | exists |
+| `hep brain capture --help`, then `hep brain scope show /projects/<slug> --json --env <env>` | omp panel (Lesson) | exists. Before the model turn: help without `--compare` means an older hep; exit 5 no Brain access, 3 no such project |
+| `hep brain compare --stdin --json --env <env>`, then `hep brain capture --stdin --compare --json --env <env>` | omp panel (Lesson), after the person confirms | exists. Comparing first gives the proof, so a retry after a lost answer is the same request with the same `operation_id`. Exit 4 with `comparison`, `items` and `considered` asks for new classifications; 2, 3 and 5 saved nothing; any other failure is unconfirmed |
+| `hep brain write /me/learnings/<slug>-<id>.md --idempotency-key <uuid> --json --env <env>` | omp panel (Lesson), private memory | exists. A write without `--if-match` replaces the entry at its path, so the path is unique |
 | `hep brain search` (with `--state`, `--history` and the other filters), `related`, `compare`, `capture`, `promote`, `attest`, `challenge`, `findings`, `resolve-objection`, `activity`, `revert-preview`, `dream-history` | `hepos-brain` | hepdevorg/hep-cli#145, which merges at the Brain open-memory cutover; this plugin release ships with it |
 
 The plugin never runs `hep install hepm`. In Hermes and OpenClaw it ships no server: the person adds

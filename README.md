@@ -99,6 +99,15 @@ all CLI terminals in that environment, not independent Gateway or hepm grants. P
 command never submits it or replaces an existing draft. Use the scoped terminal picker for Registry
 agents; only hep writes configuration. No panel opens in automation.
 
+The **Lesson** row (`/hep brain`) saves a lesson from the session to Brain. It needs `.brain.yaml` in the
+checkout and a hep with `brain capture`; otherwise it offers `/skill:hep-brain`. After you agree, one model
+turn drafts a title, trigger, remedy, evidence and exception from the conversation. You edit the draft,
+then pick who can read it: the project, the company or only you. The panel warns about likely secrets,
+personal data, dates and links, but Brain makes the final check. Brain compares a shared lesson with
+existing entries and you classify each similar one. "Recorded" means provisional, not accepted.
+Canceling before you confirm sends nothing to Brain, and your unsent prompt stays as it was. omp keeps
+neither the draft nor the cost of that turn in the session, because it would record both together.
+
 The plugin never writes omp's configuration: `hep` does. omp upgrades a marketplace plugin when the
 catalog's version changes. `upgrade` alone can reinstall the cached version. Run
 `omp plugin marketplace update hepos && omp plugin upgrade hep@hepos`
@@ -647,7 +656,7 @@ src/                              the Plugin source; edit only here
   omp-marketplace.json              the omp catalog, without sources and versions
   hooks/hooks.json                  Claude Code's hooks
   scripts/                          session-start, the subagent's Brain line, task recall, the commit note, brain-decline (Claude Code only)
-  extension.ts                      the omp and Pi extension (a template)
+  extension.ts                      the omp and Pi extension (a template); only omp gets scripts/lesson.ts
   opencode.ts                       the OpenCode plugin's server part (a template)
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)
   copilot/, cursor/                 native manifest, MCP server and hook templates

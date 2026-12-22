@@ -2,10 +2,11 @@ import { stripVTControlCharacters } from "node:util";
 
 export type Row = {
   label: string; value: string; detail: string; action: string;
-  warning?: boolean; evidence: string[]; command?: string; reload?: boolean;
+  warning?: boolean; evidence: string[]; command?: string; reload?: boolean; lesson?: boolean;
 };
-export type Screen = { title: string; scope: string; rows: Row[]; notice?: string };
-export type Intent = "refresh" | "probe" | "switch" | "stage" | "reload" | "close";
+// A list only picks one of its rows: there is no session to verify or refresh.
+export type Screen = { title: string; scope: string; rows: Row[]; notice?: string; list?: boolean };
+export type Intent = "refresh" | "probe" | "switch" | "stage" | "reload" | "lesson" | "close";
 type Theme = { fg(color: string, text: string): string; bold(text: string): string };
 type Keys = { keysFor?(action: string): string[]; getKeys?(action: string): string[] };
 type Terminal = { requestRender(): void; size?(): { rows: number }; terminal?: { rows: number } };
@@ -103,12 +104,13 @@ export function view(screen: Screen, focus: { index: number }, cells: Cells, sig
         } else if (enter.includes(key)) {
           const row = screen.rows[focus.index];
           if (!review) { review = true; scroll = 0; }
+          else if (row.lesson) return done("lesson");
           else if (row.command) return done("stage");
           else if (row.action === "Switch") return done("switch");
           else if (row.action === "Verify") return done("probe");
           else review = false;
-        } else if (key === "r") return done("refresh");
-        else if (key === "v" && !review) return done("probe");
+        } else if (key === "r" && !screen.list) return done("refresh");
+        else if (key === "v" && !review && !screen.list) return done("probe");
         else if (key === "l" && review && screen.rows[focus.index].reload) return done("reload");
         else return;
         terminal.requestRender();
@@ -132,7 +134,7 @@ export function view(screen: Screen, focus: { index: number }, cells: Cells, sig
           scroll = Math.min(maxScroll, scroll);
           lines.push(...instructions.slice(scroll, scroll + count).map((s, i) => i + scroll ? s : bold(s)));
           if (reload) lines.push(muted("l Reload Pi when idle"));
-          const verb = row.command ? "Prepare command" : ["Switch", "Verify"].includes(row.action) ? row.action : "Back";
+          const verb = row.command ? "Prepare command" : row.lesson || ["Switch", "Verify"].includes(row.action) ? row.action : "Back";
           const hint = `${maxScroll ? "↑↓ Scroll  " : ""}Enter ${verb}  Esc Back`;
           lines.push("", muted(cells(hint) > width ? "↑↓  Enter  Esc Back" : hint));
         } else {
@@ -159,7 +161,7 @@ export function view(screen: Screen, focus: { index: number }, cells: Cells, sig
             }
             if (!compact && i === 0) lines.push("");
           }
-          const keys = busy ? "Esc Cancel" : compact ? "↑↓ Move  Enter Review  r Refresh  Esc Back" : "↑↓ Move    Enter Review    v Verify    r Refresh    Esc Back";
+          const keys = busy ? "Esc Cancel" : screen.list ? "↑↓ Move  Enter Review  Esc Stop" : compact ? "↑↓ Move  Enter Review  r Refresh  Esc Back" : "↑↓ Move    Enter Review    v Verify    r Refresh    Esc Back";
           const gap = lines.length + 2 <= height;
           const overflow = lines.length + 1 - height;
           if (overflow > 0) {
@@ -167,7 +169,7 @@ export function view(screen: Screen, focus: { index: number }, cells: Cells, sig
             lines.length = Math.min(lines.length, height - 1);
           }
           if (gap) lines.push("");
-          lines.push(muted(cells(keys) <= width ? keys : "↑↓  Enter  r  Esc Back"));
+          lines.push(muted(cells(keys) <= width ? keys : screen.list ? "↑↓  Enter  Esc Stop" : "↑↓  Enter  r  Esc Back"));
         }
         return lines.map(line => " " + line);
       },
