@@ -1,0 +1,17 @@
+{
+  "name": "@hepdevorg/hep",
+  "version": "0.3.0",
+  "type": "module",
+  "openclaw": {
+    "extensions": ["./index.js"],
+    "providers": ["hep"],
+    "compat": {
+      "pluginApi": ">=2026.12.17",
+      "minGatewayVersion": "2026.12.17"
+    },
+    "build": {
+      "openclawVersion": "2026.12.17",
+      "pluginSdkVersion": "2026.12.17"
+    }
+  }
+}
