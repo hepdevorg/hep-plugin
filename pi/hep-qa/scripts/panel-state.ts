@@ -26,6 +26,48 @@ export function text(s: string) {
   return s.replace(sequences, "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, " ").trim();
 }
 
+// How many terminal cells a text takes: each harness measures it its own way.
+export type Cells = (s: string) => number;
+const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+export const graphemes = (s: string) => Array.from(segments.segment(s), part => part.segment);
+export function fit(s: string, width: number, cells: Cells) {
+  if (width <= 0) return "";
+  if (cells(s) <= width) return s;
+  let left = "", right = "";
+  const parts = graphemes(s);
+  let room = width - 1;
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const w = cells(parts[i]!);
+    if (room - w < width * .6) break;
+    right = parts[i]! + right;
+    room -= w;
+  }
+  for (const part of parts) {
+    room -= cells(part);
+    if (room < 0) break;
+    left += part;
+  }
+  return left + "…" + right;
+}
+export function wrap(value: string, width: number, cells: Cells) {
+  const lines: string[] = [];
+  let line = "", used = 0;
+  for (const word of value.split(" ")) {
+    if (line && used + 1 + cells(word) > width) {
+      lines.push(line); line = ""; used = 0;
+    }
+    if (line) { line += " "; used++; }
+    if (cells(word) <= width) { line += word; used += cells(word); continue; }
+    for (const segment of graphemes(word)) {
+      const n = cells(segment);
+      if (used + n > width) { lines.push(line); line = ""; used = 0; }
+      line += segment; used += n;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 // The only other hep commands a panel runs, and how long it waits for each.
 export const hepCommands = {
   list: (env: string) => ({ args: ["workspaces", "list", "--json", "--env", env], timeout: 5000 }),
@@ -75,6 +117,14 @@ export const switchDetail = (env: string, from: Workspace, to: Workspace) => [
   `Changes every ${env.toUpperCase()} CLI terminal. Gateway and hepm keep their grants.`,
 ];
 
+// The same switch as one question. room is the most cells a name may take: names shorten, never the effect.
+export function switchQuestion(env: string, from: Workspace, to: Workspace, room: number, cells: Cells) {
+  const a = fit(from.name, room, cells), b = fit(to.name, room, cells);
+  const id = (w: Workspace) => a === b ? ` · ${w.id.slice(-8)}` : "";
+  return `Switch every ${env.toUpperCase()} CLI terminal from ${a}${id(from)} to ${b}${id(to)}?`;
+}
+export const switchEffect = "Gateway and hepm keep their own workspace.";
+
 // A listing counts only when Doctor verified the same current workspace. expected is the one a switch chose.
 export function verified(report: Report, values: Workspace[] | undefined, expected?: string): { workspaces?: Workspace[]; notice?: string } {
   const current = values?.find(w => w.current)?.id;
@@ -83,6 +133,11 @@ export function verified(report: Report, values: Workspace[] | undefined, expect
   const workspaces = trusted ? values : undefined;
   if (expected) return { workspaces, notice: trusted && current === expected ? "CLI workspace changed · Recheck other grants" : "Switch unverified · Check before retrying" };
   return { workspaces, notice: !values ? "Workspace list unavailable" : !values.length ? "No workspace memberships" : trusted ? undefined : "Workspace changed · Verify again" };
+}
+
+// What a verification said about workspaces is no longer known once a switch may have happened.
+export function forget({ status, checks }: Report): Report {
+  return { status, checks: new Map([...checks].filter(([id]) => !/^(?:cli\.(?!session$)|gateway\.(?!config$))/.test(id))) };
 }
 
 // Nothing moved between the question and the answer.
@@ -147,8 +202,8 @@ function words({ harness, profile, provider, server }: Target) {
 
 function brainAccess(report: Report): Pick<Row, "value" | "detail" | "warning"> | undefined {
   switch (report.checks.get("brain.access")?.reason) {
-  case "preapproved": return { value: "Reads allowed", detail: "Claude Code reads Brain without asking. Writes still ask." };
-  case "approval_required": return { value: "Asks before reads", detail: "Claude Code asks before each Brain read and refuses it in unattended runs." };
+  case "preapproved": return { value: "Allowed in your settings", detail: "Your user settings allow Brain reads. Project or organization rules can differ." };
+  case "approval_required": return { value: "Not allowed in advance", detail: "Your user settings do not allow Brain reads in advance. Project or organization rules can differ." };
   case "restricted_by_rule": return { value: "Reads limited", detail: "A deny or ask rule in your own settings covers Brain reads. hep leaves it alone." };
   case "configuration_changed": return { value: "Read access changed", detail: "Rules that hep added are gone from your settings.", warning: true };
   case "install_incomplete": return { value: "Incomplete install", detail: "Run the Brain install again to finish it.", warning: true };
@@ -258,7 +313,7 @@ export function summarize(target: Target, report: Report, live: Live, workspaces
       action: blocked ? "Paused" : "Review", detail: blocked ? "Resolve the workspace conflict first." : access ? `${access.detail} This checkout: ${guidance.toLowerCase()}.` :
         configured ? "Check this checkout before updating shared guidance." : "Optional project guidance. Setup requires a project slug.",
       evidence: [...(blocked ? [] : [
-        ...(access && access.value !== "Reads allowed" && access.value !== "Reads limited" ? [`Allow four Brain reads, preview first: hep install brain ${flags(target)} --dry-run`] : []),
+        ...(access && !["preapproved", "restricted_by_rule"].includes(checks.get("brain.access")!.reason) ? [`Allow four Brain reads, preview first: hep install brain ${flags(target)} --dry-run`, "Claude Code asks before other reads. An unattended run refuses them."] : []),
         ...(configured ? [`Terminal: hep brain sync --check --env ${env}`, `Preview: hep brain sync --dry-run --env ${env}`, "Reload context after applying reviewed changes."] : [`Terminal: hep brain init --project <slug> --env ${env}`, "Confirm this checkout and replace <slug> with the intended project."]),
       ]), ...evidence("brain.config", "brain.render", ...(access ? ["brain.access"] : []))],
     },

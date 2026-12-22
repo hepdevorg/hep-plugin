@@ -83,14 +83,15 @@ terminal, without a model turn: workspace, hep sign-in, Gateway and model, hepm,
 and updates, opened on the one thing to repair. Add `doctor`, `setup`, `workspace`, `registry` or
 `brain` to jump to a section. Arrow keys move, Enter reviews, Esc goes back one level, `r` refreshes and
 `v` verifies workspace access with permission. Switching the CLI workspace asks first and affects every
-CLI terminal in that environment, not the Gateway or hepm grants. A prepared command such as `/mcp` is
+CLI terminal in that environment, not the Gateway or hepm grants. A switch you cancel midway can still
+happen: the panel then forgets the workspace, and neither verifies nor switches again until hep ends. A prepared command such as `/mcp` is
 never submitted and never replaces a draft. Nothing the panel shows is sent to the model.
 
 The panel is an optional [mod](https://code.claude.com/docs/en/plugins/mods/overview), code that runs in
 Claude Code with your permissions; `claude plugin validate` on the plugin lists what it calls. It needs
-Claude Code 2.1.337 or later; from 2.1.287 `/hep` prints the same facts as text, as it does in
-`claude -p`. Where mods are off (an older version, `disableAllHooks`, `--safe-mode`, `--bare`, or your
-organization's policy) there is no `/hep`: the skills keep working, and `/hep:doctor` or
+Claude Code 2.1.337 or later; 2.1.333 to 2.1.336, and `claude -p`, print the same facts as text that
+Claude does not read. Where mods are off (an older version, `disableAllHooks`, `--safe-mode`, `--bare`, or
+your organization's policy) there is no `/hep`: the skills keep working, and `/hep:doctor` or
 `hep doctor --harness claude-code --env prod` in a terminal answers the same question. Anthropic
 documents panels for the Desktop app's local sessions and for the VS Code extension 2.1.299 or later,
 where you click instead of pressing keys; we have tested the terminal. Desktop's WSL sessions load no plugins.

@@ -1,7 +1,7 @@
 import { text, type Live, type Target } from "./panel-state.ts";
 import type { Report } from "./report.ts";
 
-export type Session = { baseUrl?: string; model: string; tools: readonly string[] };
+export type Session = { cloud?: string; baseUrl?: string; model: string; tools: readonly string[] };
 export type Gateways = Record<"prod" | "qa", string>;
 
 // Claude Code gives a mod its tool names, not its MCP servers. A server that waits for sign-in
@@ -17,12 +17,16 @@ function hepm(tools: readonly string[], { plugin, server }: Target) {
 }
 
 // The base URL this process uses now: settings files, --settings and the shell already merged.
-function gateway({ baseUrl, model }: Session, { environment }: Target, gateways: Gateways, report: Report) {
-  const uses = (env: "prod" | "qa") => Boolean(baseUrl && URL.canParse(baseUrl) && new URL(baseUrl).origin === gateways[env]);
+function gateway({ cloud, baseUrl, model }: Session, { environment }: Target, gateways: Gateways, report: Report) {
+  const uses = (env: "prod" | "qa") => Boolean(!cloud && baseUrl && URL.canParse(baseUrl) && new URL(baseUrl).origin === gateways[env]);
   const on = uses(environment), other = environment === "prod" ? "qa" : "prod";
   const name = text(model) || "Unknown model";
   const state = { gatewaySelected: on, gatewayLoaded: on, catalogSize: 0 };
   if (on) return { ...state, model: name, modelDetail: "This session uses hepos Gateway. No inference tested.", gatewayAction: "models" as const };
+  if (cloud) return {
+    ...state, model: `Uses ${cloud}`, gatewayAction: "inspect" as const, gatewayWarning: report.checks.get("gateway.config")?.state === "ok",
+    modelDetail: `This session sends ${name} to ${cloud}, not to hepos Gateway.`,
+  };
   if (uses(other)) return {
     ...state, model: `Uses ${other.toUpperCase()}`, gatewayAction: "inspect" as const, gatewayWarning: true,
     modelDetail: `This session sends ${name} to the ${other.toUpperCase()} Gateway. Claude Code has one Gateway for both.`,

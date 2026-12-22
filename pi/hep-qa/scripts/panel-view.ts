@@ -1,53 +1,13 @@
-import { text, type Screen } from "./panel-state.ts";
+import { fit, text, wrap, type Cells, type Screen } from "./panel-state.ts";
 
 export type Intent = "refresh" | "probe" | "switch" | "stage" | "reload" | "close";
 type Theme = { fg(color: string, text: string): string; bold(text: string): string };
 type Keys = { keysFor?(action: string): string[]; getKeys?(action: string): string[] };
 type Terminal = { requestRender(): void; size?(): { rows: number }; terminal?: { rows: number } };
-type Cells = (s: string) => number;
 type Factory = (terminal: Terminal, theme: Theme, keys: Keys, done: (intent: Intent) => void) => {
   render(width: number): string[]; handleInput(data: string): void; invalidate(): void; dispose(): void;
 };
 export type Custom = (factory: Factory, options: { overlay: boolean; signal: AbortSignal }) => Promise<Intent | undefined>;
-
-const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-function fit(s: string, width: number, cells: Cells) {
-  if (width <= 0) return "";
-  if (cells(s) <= width) return s;
-  let left = "", right = "";
-  const parts = Array.from(segments.segment(s), part => part.segment);
-  let room = width - 1;
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const w = cells(parts[i]);
-    if (room - w < width * .6) break;
-    right = parts[i] + right;
-    room -= w;
-  }
-  for (const part of parts) {
-    room -= cells(part);
-    if (room < 0) break;
-    left += part;
-  }
-  return left + "…" + right;
-}
-function wrap(value: string, width: number, cells: Cells) {
-  const lines = [];
-  let line = "", used = 0;
-  for (const word of value.split(" ")) {
-    if (line && used + 1 + cells(word) > width) {
-      lines.push(line); line = ""; used = 0;
-    }
-    if (line) { line += " "; used++; }
-    if (cells(word) <= width) { line += word; used += cells(word); continue; }
-    for (const { segment } of segments.segment(word)) {
-      const n = cells(segment);
-      if (used + n > width) { lines.push(line); line = ""; used = 0; }
-      line += segment; used += n;
-    }
-  }
-  if (line) lines.push(line);
-  return lines;
-}
 
 // omp hands rows raw input, not the parsed KeyEvent expected by its keybindings manager.
 function chord(data: string): string {
