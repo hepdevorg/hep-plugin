@@ -106,10 +106,10 @@ test("the Gateway's own words, with the device code, reach the panel", async () 
 test("a canceled or refused sign-in connects nothing and quotes nothing", async t => {
   const stop = new AbortController();
   const canceled = omp(t, { approve: async () => { stop.abort(); throw new Error("private"); } });
-  assert.deepEqual(await canceled.actions.signInMcp(canceled.ctx, stop.signal, () => {}), { state: "signed_out" });
+  assert.deepEqual(await canceled.actions.signInMcp(canceled.ctx, stop.signal, () => {}), { state: "signed_out", why: undefined });
   assert.ok(!canceled.calls.includes("reconnect"));
   const failed = omp(t, { approve: async () => { throw new Error("private token"); } });
-  assert.deepEqual(await failed.actions.signInMcp(failed.ctx, signal, () => {}), { state: "failed", why: "The sign-in did not finish" });
+  assert.deepEqual(await failed.actions.signInMcp(failed.ctx, signal, () => {}), { state: "signed_out", why: "The sign-in did not finish" });
 });
 
 for (const [why, options] of [

@@ -193,7 +193,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
           onAuth({ url }) { opened(url); void browse(url); } });
       } catch {
         // Its message can quote the server. A refusal and a lost connection read the same to the person.
-        return signal.aborted ? { state: "signed_out" } : { state: "failed", why: "The sign-in did not finish" };
+        return { state: "signed_out", why: signal.aborted ? undefined : "The sign-in did not finish" };
       }
       const state = await oauth.reconnectMcpManagerServer(manager, server, found.config);
       // omp hands the new tools to the session just after it connects.

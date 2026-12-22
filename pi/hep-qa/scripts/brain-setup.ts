@@ -5,7 +5,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { askHep, brainWorkspace, brainWorkspaceId, runHep, type Said } from "./diagnostics.ts";
+import { askHep, brainWorkspace, brainWorkspaceId, guardsWorkspace, runHep, wrongWorkspace, type Said } from "./diagnostics.ts";
 import type { Control } from "./panel.ts";
 
 const run = promisify(execFile);
@@ -90,17 +90,21 @@ export async function setupBrain(control: Control, { cwd, env, project, create, 
   const read = await control.run(title, async (signal, say) => {
     say(sync ? "Checking the workspace…" : "Reading the Brain projects you can use…");
     // The workspace first: a switch after this is then found before anything is written.
-    const place = await brainWorkspace(env, root, signal);
-    return { place, listing: sync ? undefined : await runHep(["brain", "scope", "tree", "--json", "--env", env], root, signal, 20_000), paths: await places(root) };
+    const [place, guarded] = await Promise.all([brainWorkspace(env, root, signal), guardsWorkspace(root, signal)]);
+    return { place, guarded, listing: sync ? undefined : await runHep(["brain", "scope", "tree", "--json", "--env", env], root, signal, 20_000), paths: await places(root) };
   });
   if (!read) return;
-  const { place, listing, paths } = read;
+  const { place, guarded, listing, paths } = read;
   if (listing?.code === 5) return stop("hep is signed out, or has no Brain access.", "Sign in on the Workspace row, then try again. Nothing changed.");
   if (!place) return stop("hep could not tell which workspace Brain uses.", "Check hep's sign-in on the Workspace row, then try again. Nothing changed.");
 
-  // hep takes no workspace for these commands, so each one checks it again just before hep starts. A switch
-  // in another terminal after that check is only noticed when hep has ended (see render).
+  // hep refuses another workspace than the one it is given. An older hep takes none: then the workspace is
+  // checked just before hep starts, and a switch after that is only noticed when hep has ended (see render).
   const write = async (args: string[], signal: AbortSignal, timeout: number): Promise<Written> => {
+    if (guarded) {
+      const done = await askHep(["brain", ...args, "--workspace", place.id, "--env", env], root, signal, timeout);
+      return done.code === wrongWorkspace ? { code: "moved", said: "" } : done;
+    }
     const now = await brainWorkspaceId(env, root, signal);
     return now === place.id ? askHep(["brain", ...args, "--env", env], root, signal, timeout) : { code: now ? "moved" : "unchecked", said: "" };
   };
@@ -168,7 +172,7 @@ export async function setupBrain(control: Control, { cwd, env, project, create, 
       const done = await control.run(title, async (signal, say) => {
         say("Writing the guidance…");
         const result = await write(["sync"], signal, 60_000);
-        const now = result.code === 0 ? await brainWorkspaceId(env, root!, signal) : undefined;
+        const now = result.code === 0 && !guarded ? await brainWorkspaceId(env, root!, signal) : undefined;
         return { ...result, switched: now !== undefined && now !== place!.id };
       });
       const files = changes(root!, before, await look(root!, paths));

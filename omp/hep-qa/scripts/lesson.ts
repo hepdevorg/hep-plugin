@@ -1,10 +1,11 @@
 // "Save a lesson" in the panel: one side turn drafts it, the person edits it and picks who can
 // read it, and hep records it. Nothing here runs, spends or sends before the person asks.
 import { randomUUID } from "node:crypto";
-import { brainWorkspace, brainWorkspaceId, runHep } from "./diagnostics.ts";
+import { brainWorkspace, brainWorkspaceId, runHep, wrongWorkspace } from "./diagnostics.ts";
 import type { Item as Row } from "./hub.ts";
 import type { Control, Lesson, PanelContext, Saved } from "./panel.ts";
 import { text } from "./panel-state.ts";
+import type { Result } from "./report.ts";
 
 interface Model { provider: string; id: string }
 export interface LessonContext extends PanelContext {
@@ -169,8 +170,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
   });
 
   // Local help and one read, before the person pays for a turn hep could not save.
-  async function unavailable(cwd: string, slug: string, signal: AbortSignal): Promise<Row | undefined> {
-    const help = await runHep(["brain", "capture", "--help"], cwd, signal, 5000);
+  async function unavailable(cwd: string, slug: string, help: Result, signal: AbortSignal): Promise<Row | undefined> {
     const release = "https://github.com/hepdevorg/hep-cli/releases/latest";
     if (help.code === -1) return fallback("hep not found", "Install hep to save from here.", `Install: ${release}`);
     if (!help.stdout.includes("--compare")) return fallback("Needs a newer hep", "This hep cannot save shared lessons. Update it.", `Update: ${release}`);
@@ -209,7 +209,10 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
       control.run("Save a lesson", (s, say) => { say(notice); return work(s); });
     const confirm = (title: string, detail: string, yes: string) => control.ask(title, detail.split("\n"), yes);
 
-    const checked = await step("Checking Brain access…", async s => ({ row: await unavailable(cwd, slug, s) }));
+    const checked = await step("Checking Brain access…", async s => {
+      const help = await runHep(["brain", "capture", "--help"], cwd, s, 5000);
+      return { row: await unavailable(cwd, slug, help, s), guarded: help.stdout.includes("--workspace") };
+    });
     if (!checked || signal.aborted) return canceled;
     if (checked.row) return { row: checked.row };
     // The person agrees to one model. If it changes while they decide, ask about the new one.
@@ -305,7 +308,9 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
         const now = await brainWorkspaceId(environment, cwd, s);
         if (now !== id) return { code: now ? "moved" : "unchecked", stdout: "" };
         contacted = true;
-        return runHep(["brain", ...args, "--json", "--env", environment], cwd, s, 60_000, input);
+        // A hep that takes the workspace also refuses a switch after that check. Comparing saves nothing. A refused save can have arrived first.
+        const { code, stdout } = await runHep(["brain", ...args, ...(checked.guarded ? ["--workspace", id] : []), "--json", "--env", environment], cwd, s, 60_000, input);
+        return { code: code === wrongWorkspace && args[0] === "compare" ? "moved" : code, stdout };
       };
       const own: Row = {
         id: "lesson", group: "glance", label: "Lesson", tone: "ok", value: title, detail: "", facts: [path, ...fields.slice(1).map(field => `${field}: ${lesson[field]}`)],
@@ -365,9 +370,9 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
               if (answer === edit) continue editing;
               if (answer !== again) return stopped;
               if (page) continue comparing;
-            } else if (code === "moved" || await choose("Brain did not confirm the save\nIt may be saved. Trying again cannot save it twice.", [again], "Stop · It may be saved") !== again) {
+            } else if (code === "moved" || code === wrongWorkspace || await choose("Brain did not confirm the save\nIt may be saved. Trying again cannot save it twice.", [again], "Stop · It may be saved") !== again) {
               return { receipt: { ...own, value: "Not confirmed", tone: "warn",
-                detail: `${code === "moved" ? "The workspace changed. " : ""}It may be saved in ${at}. Search there before saving it again.` } };
+                detail: `${code === "moved" || code === wrongWorkspace ? "The workspace changed. " : ""}It may be saved in ${at}. Search there before saving it again.` } };
             }
           }
         }

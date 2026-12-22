@@ -49,8 +49,10 @@ case "$1 $2" in
  while [ ! -f $d/approve ]; do sleep .05; done;;
 "brain scope") [ -f $d/refused ] && exit 5; echo '{"scopes":[{"path":"/company"},{"path":"/projects/accounts"},{"path":"/projects/repo"},{"path":"/projects/BAD SLUG"},{"path":"/teams/core"}]}';;
 "brain api") [ -f $d/refused ] && exit 5; echo '{"id":"'$(cat $d/key 2>/dev/null || echo $current)'"}';;
-"brain init") echo "project: $4" > .brain.yaml; printf '/.brain.local.yaml\\n/CLAUDE.local.md\\n' >> .gitignore; [ -f $d/moves ] && echo ${beta} > $d/current;;
-"brain sync") [ "$3" = --check ] && { [ -f $d/drift ] && exit 4; exit 0; }
+"brain init") echo $@ | grep -q -- "--workspace $current" || ! echo $@ | grep -q -- --workspace || exit 10; echo "project: $4" > .brain.yaml; printf '/.brain.local.yaml\\n/CLAUDE.local.md\\n' >> .gitignore; [ -f $d/moves ] && echo ${beta} > $d/current;;
+"brain sync") [ "$3" = --help ] && { [ -f $d/guard ] && echo '      --workspace string'; exit 0; }
+ echo $@ | grep -q -- "--workspace $current" || ! echo $@ | grep -q -- --workspace || exit 10
+ [ "$3" = --check ] && { [ -f $d/drift ] && exit 4; exit 0; }
  [ -f $d/syncfail ] && { read -r code said < $d/syncfail; echo "hep: $said" >&2; echo 'hep: warning: something else' >&2; exit \${code:-1}; }
  echo x >> AGENTS.md; echo x >> CLAUDE.local.md; [ -f $d/moves ] && echo ${beta} > $d/current;;
 "install gateway") case " $* " in *" --dry-run "*) echo '{"harnesses":[{"files":["~/.omp/agent/extensions/x/index.ts"]}]}';; *) echo '{}';; esac;;
@@ -93,7 +95,7 @@ test("the panel paints before hep answers, then fills in, and closing stops the 
   f.put("linger", "");
   const done = f.open();
   await f.until(/Checking…/);
-  await f.until(/Spend +\$45\.60 this month/);
+  await f.until(/Spend +Charged by hepos: \$45\.60 this month/);
   assert.match(f.shown(), /◆ Approvals +2 waiting for you/);
   assert.match(f.shown(), /1 thing needs you/);
   assert.match(f.log(), /overview --env qa --project launch --json/);
@@ -127,7 +129,7 @@ test("spending is always the first row, and focus starts on what needs the perso
   await f.until(/› ▲ hepm/);
   const lines = (await f.until(/\$45\.60/)).split("\n");
   assert.ok(lines.findIndex(l => / Spend /.test(l)) < lines.findIndex(l => /need you/.test(l)));
-  assert.match(lines.join("\n"), /45% of your \$100\.00 monthly budget, resets Jan 1\n +This session: 182k in \(78% cached\), 9\.4k out, \$0\.42\n +Outside hepos, so not counted above\n/);
+  assert.match(lines.join("\n"), /45% of your \$100\.00 monthly budget, resets Jan 1\n +This session, outside hepos: 182k in, 9\.4k out, \$0\.42\n/);
   f.press("esc"); await done;
 });
 
@@ -153,7 +155,7 @@ test("without spending the block keeps its place, says why and shows no amount, 
     assert.match(first.value, why);
     assert.doesNotMatch(first.value, /\$|\d/);
     assert.equal(first.meter, undefined);
-    assert.match(first.session.used[0], /^This session: 182k in/);
+    assert.match(first.session[0], /^This session, outside hepos: 182k in/);
   }
 });
 
@@ -170,9 +172,10 @@ test("this session is counted by model from the harness's records and kept apart
   assert.deepEqual(usage.models.map(m => [m.name, m.ours, m.input, m.cached, m.output]), [["gpt", true, 1000, 0, 50], ["opus", false, 200, 180, 10]]);
   assert.deepEqual([usage.input, usage.cached, usage.output, usage.cost], [1200, 180, 60, .5]);
   const [spend] = hub({}, { session: usage }).items;
-  assert.deepEqual(spend.session, { used: ["This session: 1.2k in (15% cached), 60 out, $0.50+", "This session: 1.2k in, 60 out, $0.50+"], apart: "Only its hepos part is counted above" });
-  assert.equal(hub({}, { session: { ...usage, models: usage.models.filter(m => m.ours) } }).items[0].session.apart, undefined);
-  assert.equal(spend.value, "$45.60 this month");
+  assert.deepEqual(spend.session, ["This session, partly hepos: 1.2k in (15% cached), 60 out, $0.50+", "This session, partly hepos: 1.2k in, 60 out, $0.50+", "Session, partly hepos: 1.2k in, $0.50+"]);
+  assert.ok(spend.facts.includes("Only its hepos part is counted above."));
+  assert.match(hub({}, { session: { ...usage, models: usage.models.filter(m => m.ours) } }).items[0].session[0], /^This session: /);
+  assert.equal(spend.value, "Charged by hepos: $45.60 this month");
   assert.ok(spend.facts.includes("gpt through hepos: 1.0k in, 50 out, cost not known"));
   assert.equal(sessionUsage({ getEntries: () => [] }, "hep"), undefined);
   assert.equal(sessionUsage(undefined, "hep"), undefined);
@@ -191,7 +194,7 @@ test("a section that was not read says so and never shows a number", () => {
 test("an amount or a share with unpriced requests is only a lower bound", () => {
   const spending = { state: "ok", today_usd: "1.2", today_unpriced_requests: 1, month_usd: "45.6", unpriced_requests: 2, budgets: [{ name: "Yours", kind: "own", period: "month", used_percent: 45, limit_usd: "100", unpriced_requests: 2 }, { name: "Shared", kind: "shared", period: "week", used_percent: 60, limit_usd: "9" }] };
   const spend = describe({ target: omp, live: connected, can: {}, now: 0, overview: readOverview(JSON.stringify(overview({ spending })), "qa", 0) }).items.find(i => i.id === "spend");
-  assert.equal(spend.value, "$1.20+ today · $45.60+ this month");
+  assert.equal(spend.value, "Charged by hepos: $1.20+ today, $45.60+ this month");
   assert.equal(spend.meter.text, "at least 45% of your $100.00 monthly budget");
   assert.ok(spend.facts.includes("A shared weekly budget: 60% used"), "a shared budget has no amounts");
   assert.match(spend.facts.join(), /2 requests this month have no known price/);
@@ -432,7 +435,7 @@ for (const [step, keys, screen] of [["the project list", ["esc"], /Which Brain p
     await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which Brain project/);
     for (const key of keys) if (key === "wait") await f.until(screen); else f.press(key);
     await f.until(/At a glance/);
-    assert.doesNotMatch(f.log(), /brain init|brain sync/);
+    assert.doesNotMatch(f.log(), /brain init|brain sync --env/);
     f.press("esc"); await done;
   });
 }
@@ -489,7 +492,7 @@ test("every width and height keeps the focused row, its action and a way out, in
       assert.ok(lines.length <= rows, `${cols}x${rows}: ${lines.length} lines`);
       assert.equal(lines.filter(line => line.startsWith(" ›")).length, 1, `${cols}x${rows}`);
       assert.match(lines.at(-1), /Esc/);
-      assert.match(lines.join("\n"), rows < 8 ? / Spend / : / Spend [^]*45%[^]*This session/, `${cols}x${rows} drops spending`);
+      assert.match(lines.join("\n"), rows < 8 ? / Spend / : / Spend [^]*45%[^]*(This s|S)ession/, `${cols}x${rows} drops spending`);
       f.press("down");
     }
   }
@@ -550,6 +553,21 @@ test("opening and refreshing only read hepm. Its own row connects again, after a
   f.press("esc"); await done;
 });
 
+test("after an unfinished sign-in the row asks to sign in again, and can check for one made in another session", async t => {
+  let signIns = 0, checks = 0;
+  const f = fixture(t, { live: signedOut, actions: { signInMcp: async () => { signIns++; return { state: "signed_out", why: "The sign-in did not finish" }; }, reconnectMcp: async () => { checks++; return checks > 1 ? connected.mcp : { state: "signed_out" }; } } });
+  const done = f.open();
+  await f.until(/› ▲ hepm +Signed out/); f.press("enter"); await f.until(/› +Cancel/);
+  f.yes();
+  await f.until(/The sign-in did not finish/);
+  f.press("enter"); await f.until(/Sign in to hepm\?[^]*Check again +if you signed in in another omp session[^]*Sign in[^]*› +Cancel/);
+  f.press("up", "up", "enter"); await f.until(/hepm still needs a sign-in/);
+  f.press("enter"); await f.until(/› +Cancel/); f.press("up", "up", "enter");
+  await f.until(/hepm +14 tools ready/);
+  assert.deepEqual([signIns, checks], [1, 2]);
+  f.press("esc"); await done;
+});
+
 test("a server that is still connecting is followed until its tools are there, without a restart", async t => {
   const states = [{ state: "connecting", pending: Promise.resolve() }, { state: "connecting", pending: Promise.resolve() }, connected.mcp];
   const f = fixture(t, { actions: { live: async () => ({ ...connected, mcp: states.length > 1 ? states.shift() : states[0] }), reconnectMcp: () => assert.fail("restarted") } });
@@ -565,7 +583,7 @@ test("every row works while a slow service holds up a refresh", async t => {
   await f.until(/Approvals +2/); await f.focus("Spend");
   f.put("slow", "");
   f.press("r"); await f.until(/Refreshing/);
-  f.press("enter"); await f.until(/Your own requests through hepos/);
+  f.press("enter"); await f.until(/What hepos charged you/);
   f.press("esc"); await f.until(/At a glance/);
   f.press("r"); // Still the same refresh.
   await sleep(100);
@@ -671,7 +689,7 @@ test("a workspace switched under a question or between two writes stops the next
     f.put("current", beta);
     f.yes(); await f.until(/The workspace changed\.[^]*Nothing was set up/);
     assert.equal(existsSync(join(f.root, ".brain.yaml")), false);
-    assert.doesNotMatch(f.log(), /brain init|brain sync/);
+    assert.doesNotMatch(f.log(), /brain init|brain sync --env/);
     f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
   });
   await t.test("between init and sync", async t => {
@@ -680,7 +698,7 @@ test("a workspace switched under a question or between two writes stops the next
     const done = f.open("brain");
     await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Workspace: Acme/); f.yes();
     await f.until(/not written yet[^]*another workspace now, not Acme/);
-    assert.doesNotMatch(f.log(), /brain sync/);
+    assert.doesNotMatch(f.log(), /brain sync --env/);
     f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
   });
   await t.test("while hep writes, it says so", async t => {
@@ -691,6 +709,17 @@ test("a workspace switched under a question or between two writes stops the next
     await f.until(/The workspace changed while hep wrote[^]*may not come from Acme[^]*AGENTS\.md/);
     f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
   });
+});
+
+test("a hep that takes the workspace guards every write itself, also against a switch no check could see", async t => {
+  const f = fixture(t, { checks: bare });
+  f.put("guard", ""); f.put("moves", ""); // The switch comes right after init.
+  const done = f.open("brain");
+  await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Workspace: Acme/); f.yes();
+  await f.until(/not written yet[^]*another workspace now, not Acme/);
+  assert.equal(existsSync(join(f.root, "AGENTS.md")), false);
+  assert.match(f.log(), new RegExp(`brain init --project repo --workspace ${acme} --env qa\nbrain sync --workspace ${acme} --env qa`));
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
 });
 
 test("a failure only the person can repair comes with hep's own reason", async t => {
@@ -748,17 +777,78 @@ test("subagents count in tokens and in cost, and the hepos note holds for every 
   const line = (...entries) => hub({}, { session: sessionUsage({ getEntries: () => entries }, "hep-qa-infra") }).items[0];
   for (const provider of ["anthropic", "hep-qa-infra"]) {
     const { session, facts } = line(main(provider), task({ results: [{}], usage: usage(4000, 3) }));
-    assert.deepEqual(session, { used: Array(2).fill("This session: 5.0k in, 20 out, $5.00"), apart: "Any hepos part is counted above" });
+    assert.equal(session[0], "This session: 5.0k in, 20 out, $5.00");
+    assert.ok(facts.includes("Any hepos part of it is counted above too."));
     assert.ok(facts.includes("Subagents, any model: 4.0k in, 10 out, $3.00"));
   }
-  assert.equal(line(main("anthropic")).session.apart, "Outside hepos, so not counted above");
+  assert.match(line(main("anthropic")).session[0], /^This session, outside hepos: /);
   // omp records nothing for subagents in the background or below another one.
-  for (const details of [{ results: [], async: { state: "running" } }, { results: [{ extractedToolData: { task: [{}] } }], usage: usage(4000, 3) }]) {
-    const { session, facts } = line(main("anthropic"), task(details));
-    assert.match(session.used[0], /k\+ in, \d+\+ out, \$\d\.00\+$/);
-    assert.equal(session.apart, "Any hepos part is counted above");
+  const cell = c => ({ type: "message", message: { role: "toolResult", toolName: "eval", details: { cells: [c] } } });
+  assert.match(line(main("anthropic"), cell({ code: "print(1)" })).session[0], /^This session, outside hepos: 1\.0k in/);
+  for (const entry of [task({ results: [], async: { state: "running" } }), task({ results: [{ extractedToolData: { task: [{}] } }], usage: usage(4000, 3) }),
+    cell({ code: "x", statusEvents: [{ op: "agent", id: "A" }] }), cell({ code: "h = await agent('look')" })]) {
+    const { session, facts } = line(main("anthropic"), entry);
+    assert.match(session[0], /k\+ in, \d+\+ out, \$\d\.00\+$/);
+    assert.doesNotMatch([session, ...facts].join("\n"), /outside hepos|went around/);
     assert.match(facts.join("\n"), /background or nested subagents/);
   }
+});
+
+const known = (n, unknown = 0) => ({ count: n, unknown }), usd = (n, unknown = 0) => ({ micros: Math.round(n * 1e6), unknown });
+const used = more => ({ requests: 84, input_tokens: known(12_100_000), cached_input_tokens: known(10_600_000), output_tokens: known(96_000), charged: usd(0),
+  own_connection_cost: usd(0), own_connection_estimate: usd(0), workspace_key_cost: usd(0), workspace_key_estimate: usd(0), ...more });
+const spent = (today, month, more = {}, budgets = []) => ({ spending: { state: "ok", today_usd: "0.00", month_usd: "45.60", budgets, usage: { since: "2026-12-01T00:00:00Z", today: used(today), month: used({ charged: usd(45.6), ...month }), models: [], ...more } } });
+const block = (sections, cols, session_ = session) => {
+  const lines = view({ hub: hub(sections, { session: session_ }), focus: "brain" }, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows: 40 }) }, { fg: (_, s) => s, bold: s => s }, {}, () => {}).render(cols).map(l => l.trim());
+  return lines.slice(2, lines.indexOf("", 2));
+};
+const plan = { own_connection_cost: usd(0, 84), own_connection_estimate: usd(4.75) }, planMonth = { own_connection_cost: usd(4.1, 900), own_connection_estimate: usd(98.1) };
+const opus = { ...used(planMonth), model: "claude-opus-5.5", paid_by: "own_connection" };
+
+test("hepos and BYOK stand side by side, never as one sum, in at most four lines", () => {
+  const sections = spent(plan, planMonth, { models: [opus] });
+  assert.deepEqual(block(sections, 80), ["● Spend       hepos $0.00 · BYOK ~$4.75 today", "Today: 12.1M in (88% cached), 96k out, 84 requests",
+    "Month: hepos $45.60 · BYOK ~$98.10, mostly claude-opus-5.5", "This session, outside hepos: 182k in, 9.4k out, $0.42"]);
+  assert.deepEqual(block(sections, 48), ["● Spend      hepos $0.00 · BYOK ~$4.75 today", "Today: 12.1M in, 96k out, 84 requests",
+    "Month: hepos $45.60 · BYOK ~$98.10", "Session, outside hepos: 182k in, $0.42"]);
+  assert.doesNotMatch(JSON.stringify(hub(sections).items[0]), /143\.70|102\.20/, "an amount hepos and BYOK or a cost and its estimate add up to");
+  const budget = spent(plan, planMonth, { models: [opus] }, [{ name: "Yours", kind: "own", period: "month", used_percent: 45, limit_usd: "100" }]);
+  for (const cols of [80, 48]) { const lines = block(budget, cols); assert.equal(lines.length, 4); assert.match(lines.join("\n"), /BYOK ~\$4\.75[^]*Today:[^]*45% of[^]*ession, outside hepos/); }
+});
+
+test("BYOK says what is an estimate, what is missing and what nobody knows, and stays away without such use", () => {
+  const line = (today, month) => hub(spent(today, month)).items[0];
+  for (const [today, says] of [
+    [plan, "~$4.75"], [{ own_connection_cost: usd(0, 84), own_connection_estimate: usd(4.75, 2) }, "~$4.75+"], [{ own_connection_cost: usd(0, 84), own_connection_estimate: usd(0, 84) }, "cost not known"],
+    // The provider told every price: no estimate. The workspace's key is BYOK too.
+    [{ own_connection_cost: usd(2), own_connection_estimate: usd(2) }, "$2.00"], [{ ...plan, workspace_key_cost: usd(1), workspace_key_estimate: usd(1) }, "~$5.75"],
+    // A Gateway from before the estimates.
+    [{ own_connection_cost: usd(4.1, 9), own_connection_estimate: undefined }, "$4.10+"],
+  ]) assert.equal(line(today, planMonth).brief[0], `hepos $0.00 · BYOK ${says} today`);
+  const without = line({}, {});
+  assert.equal(without.value, "hepos $0.00 today, $45.60 this month");
+  assert.doesNotMatch(JSON.stringify(without), /BYOK|~/);
+  assert.match(line({ requests: 0, input_tokens: known(0), output_tokens: known(0) }, planMonth).under[0].full[0], /^Today: no requests yet$/);
+});
+
+test("the details keep who paid apart and explain the estimate once", () => {
+  const { facts } = hub(spent(plan, { ...planMonth, workspace_key_cost: usd(.7), workspace_key_estimate: usd(.7) }, { since: "2026-12-10T00:00:00Z", models: [opus,
+    { ...used({ charged: usd(45.6) }), model: "openai/gpt-5.4", paid_by: "hepos" }, { ...used({ workspace_key_cost: usd(.7), workspace_key_estimate: usd(.7) }), model: "claude-opus-5.5", paid_by: "workspace_key" },
+    { ...used(), model: "new\x1b[31m", paid_by: "somebody" }], other_models: { ...used(planMonth), count: 3 } })).items[0];
+  const load = "12.1M in (88% cached), 96k out";
+  assert.deepEqual(facts.slice(0, 6), ["This month by model:", `claude-opus-5.5: ${load}, ~$98.10, your own key or subscription`, `openai/gpt-5.4: ${load}, $45.60, charged by hepos`,
+    `claude-opus-5.5: ${load}, $0.70, the workspace's key`, `new: ${load}, cost not known, payer not known`, `3 others: ${load}, BYOK ~$98.10`]);
+  assert.ok(facts.includes("Your own keys and subscriptions: ~$4.75 today, ~$98.10 this month"));
+  assert.ok(facts.includes("The workspace's key: $0.70 this month"));
+  assert.equal(facts.filter(f => /estimate at list prices, not a bill/.test(f)).length, 1);
+  assert.ok(facts.includes("Tokens and models are counted since Dec 10."));
+});
+
+test("without the usage a zero says whose it is", () => {
+  const old = { spending: { state: "ok", today_usd: "0.00", month_usd: "0.00", budgets: [] } };
+  assert.match(block(old, 80)[0], /Charged by hepos: \$0\.00 today, \$0\.00 this month/);
+  assert.match(block(old, 48)[0], /Charged by hepos: \$0\.00 today/);
+  assert.match(hub(old).items[0].facts[0], /own keys and subscriptions are not in it/);
 });
 
 test("a Gateway with a workspace key is healthy and never offers a sign-in", () => {

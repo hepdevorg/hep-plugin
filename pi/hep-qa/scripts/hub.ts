@@ -8,8 +8,8 @@ export type Tone = "ok" | "wait" | "warn" | "bad" | "note" | "off" | "busy";
 export type Group = "spend" | "needs" | "glance" | "connections";
 export interface Item {
   id: string; label: string; value: string; tone: Tone;
-  // The value where the whole one does not fit.
-  brief?: string; group: Group; detail: string;
+  // The value where the whole one does not fit, the best first.
+  brief?: string[]; group: Group; detail: string;
   // What Enter does. Without it Enter shows the facts.
   action?: string;
   facts?: string[];
@@ -19,8 +19,10 @@ export interface Item {
   limit?: string;
   // The budget under the spending, as a bar and in words.
   meter?: { percent: number; text: string; brief: string };
-  // What the harness counted in this session, never added to the Gateway's amounts above it.
-  session?: { used: string[]; apart?: string };
+  // More lines about the spending, each the longest first. brief replaces a line whose value had to be shortened.
+  under?: { full: string[]; brief?: string[] }[];
+  // What the harness counted in this session, the longest first. Never added to the Gateway's amounts above it.
+  session?: string[];
 }
 // start is the row to focus: the first that needs the person, or else the spending on top.
 export interface Hub { env: string; scope: string; headline: string; tone: Tone; items: Item[]; start: string; notice?: string }
@@ -49,10 +51,18 @@ export interface Can { mcp: boolean; gatewayRefresh: boolean; gatewaySignIn: boo
 
 type Section<T> = ({ state: "ok" } & T) | { state: "signed_out" | "unsupported" | "unavailable" };
 export interface Link { title: string; url?: string; note?: string }
+// unknown is how many requests the number leaves out, because nobody knows theirs.
+export interface Known { n: number; unknown: number }
+export interface Usage {
+  requests?: number; input?: Known; cached?: Known; output?: Known;
+  charged?: Known; own?: Known; ownEstimate?: Known; workspace?: Known; workspaceEstimate?: Known;
+}
+export interface ModelRow extends Usage { model: string; payer?: "hepos" | "own_connection" | "workspace_key" }
 export interface Overview {
   at: number;
   workspace?: { id: string; name: string };
-  spending?: Section<{ today?: number; month?: number; unpriced?: number; openToday: boolean; budgets: { name: string; own: boolean; period?: string; used: number; least: boolean; limit?: number; resets?: string }[]; url?: string }>;
+  spending?: Section<{ today?: number; month?: number; unpriced?: number; openToday: boolean; budgets: { name: string; own: boolean; period?: string; used: number; least: boolean; limit?: number; resets?: string }[]; url?: string;
+    usage?: { since?: string; today?: Usage; month?: Usage; models: ModelRow[]; others?: Usage & { count: number } } }>;
   approvals?: Section<{ waiting?: number; more: boolean; items: Link[]; url?: string }>;
   brain?: Section<{ entries?: number; attention?: number; changed?: number; more: boolean; project?: { slug: string; exists: boolean }; url?: string }>;
   todo?: Section<{ decisions?: number; more: boolean; all: boolean; items: Link[]; url?: string }>;
@@ -69,10 +79,11 @@ const link = (value: unknown) => {
 };
 // The shape hep promises, with every value still to be checked.
 type Maybe<K extends string> = { [key in K]?: unknown };
+type WireUsage = { [key: string]: unknown };
 type WireLink = Maybe<"id" | "title" | "project" | "url"> | null;
 interface Wire extends Maybe<"schema" | "env"> {
   workspace?: Maybe<"id" | "name">;
-  spending?: Maybe<"state" | "today_usd" | "month_usd" | "unpriced_requests" | "today_unpriced_requests" | "url"> & { budgets?: (Maybe<"name" | "kind" | "period" | "used_percent" | "limit_usd" | "unpriced_requests" | "resets_at"> | null)[] };
+  spending?: Maybe<"state" | "today_usd" | "month_usd" | "unpriced_requests" | "today_unpriced_requests" | "url"> & { budgets?: (Maybe<"name" | "kind" | "period" | "used_percent" | "limit_usd" | "unpriced_requests" | "resets_at"> | null)[]; usage?: { since?: unknown; today?: WireUsage; month?: WireUsage; models?: (WireUsage & Maybe<"model" | "paid_by"> | null)[]; other_models?: WireUsage & Maybe<"count"> } };
   approvals?: Maybe<"state" | "waiting" | "more" | "url"> & { items?: WireLink[] };
   brain?: Maybe<"state" | "entries" | "needs_attention" | "changed_7d" | "changed_7d_more" | "url"> & { project?: Maybe<"slug" | "exists"> };
   todo?: Maybe<"state" | "scope" | "decisions" | "more" | "url"> & { items?: WireLink[] };
@@ -85,6 +96,16 @@ function links(items: WireLink[] | undefined): Link[] {
   }
   return result;
 }
+
+function known(value: unknown): Known | undefined {
+  const { count: n, micros, unknown } = (value ?? {}) as Maybe<"count" | "micros" | "unknown">;
+  const amount = count(n) ?? (count(micros) === undefined ? undefined : count(micros)! / 1_000_000), without = count(unknown);
+  if (amount !== undefined && without !== undefined) return { n: amount, unknown: without };
+}
+const usage = (u: WireUsage): Usage => ({
+  requests: count(u.requests), input: known(u.input_tokens), cached: known(u.cached_input_tokens), output: known(u.output_tokens), charged: known(u.charged),
+  own: known(u.own_connection_cost), ownEstimate: known(u.own_connection_estimate), workspace: known(u.workspace_key_cost), workspaceEstimate: known(u.workspace_key_estimate),
+});
 
 const periods: Record<string, string | undefined> = { day: "daily", week: "weekly", month: "monthly", lifetime: "total" };
 // hep overview v1. A section counts only with a known state, and a number only when it was read.
@@ -109,7 +130,14 @@ export function readOverview(stdout: string, env: string, now: number): Overview
         budgets.push({ name: words(b.name, 40), own, period: periods[words(b.period)], used: Math.round(b.used_percent), least: !!count(b.unpriced_requests), limit: own ? usd(b.limit_usd) : undefined,
           resets: Number.isFinite(resets.getTime()) ? resets.toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" }) : undefined });
       }
-      return { today: usd(s.today_usd), month: usd(s.month_usd), unpriced: count(s.unpriced_requests), openToday: !!count(s.today_unpriced_requests), budgets, url: link(s.url) };
+      return { today: usd(s.today_usd), month: usd(s.month_usd), unpriced: count(s.unpriced_requests), openToday: !!count(s.today_unpriced_requests), budgets, url: link(s.url), usage: s.usage && {
+        since: typeof s.usage.since === "string" ? s.usage.since : undefined, today: s.usage.today && usage(s.usage.today), month: s.usage.month && usage(s.usage.month),
+        models: (Array.isArray(s.usage.models) ? s.usage.models.slice(0, 5) : []).flatMap(m => {
+          const model = words(m?.model, 60);
+          return m && model ? [{ ...usage(m), model, payer: (["hepos", "own_connection", "workspace_key"] as const).find(payer => payer === m.paid_by) }] : [];
+        }),
+        others: s.usage.other_models && count(s.usage.other_models.count) ? { ...usage(s.usage.other_models), count: count(s.usage.other_models.count)! } : undefined,
+      } };
     }),
     approvals: section(data.approvals, a => ({ waiting: count(a.waiting), more: a.more === true, items: links(a.items), url: link(a.url) })),
     brain: section(data.brain, b => {
@@ -175,7 +203,7 @@ function gatewayItem({ target, live: { gateway: g }, can, report }: State): Item
   const { harness, provider } = target;
   const app = harness === "omp" ? "omp" : "Pi";
   const login = harness === "omp" ? `/login ${provider}` : "/login", picker = harness === "omp" ? "/switch" : "/model";
-  const base = { id: "gateway", label: "Gateway", group: "connections" as const, brief: !g.model || g.ours ? undefined : `${g.model} · not hepos` };
+  const base = { id: "gateway", label: "Gateway", group: "connections" as const, brief: !g.model || g.ours ? undefined : [`${g.model} · not hepos`] };
   const value = !g.model ? "No model chosen" : g.ours ? `${g.model} · hepos` : `${g.model} · ${g.provider}, not hepos`;
   const saved = g.count ? `${plural(g.count, "hepos model")} saved earlier.` : "No hepos models yet.";
   const facts = ["Requests to hepos models go through your workspace's Gateway. Other models do not.",
@@ -238,7 +266,7 @@ function brainItem({ report, overview }: State): Item {
   const brain = overview?.brain;
   const stats = brain?.state === "ok" && brain.entries !== undefined
     ? [plural(brain.entries, "entry", "entries"), brain.changed ? `${brain.changed}${brain.more ? "+" : ""} active this week` : "", brain.attention ? `${brain.attention} disputed or on hold` : ""].filter(Boolean).join(" · ") : "";
-  const brief = brain?.state === "ok" && brain.entries !== undefined ? plural(brain.entries, "entry", "entries") : undefined;
+  const brief = brain?.state === "ok" && brain.entries !== undefined ? [plural(brain.entries, "entry", "entries")] : undefined;
   const facts = ["Brain keeps your company's decisions and verified fixes. Your agent recalls them before it works.",
     ...(brain?.state === "ok" && brain.attention ? [`${plural(brain.attention, "entry is", "entries are")} disputed, suspended or held back until someone looks.`] : [])];
   if (!report) return { ...base, value: stats || "Checking…", tone: "busy", detail: "Reading this checkout.", facts };
@@ -291,15 +319,94 @@ const tokens = (n: number) => n < 1000 ? `${n}` : n < 999_500 ? `${(n / 1000).to
 const share = (u: { input: number; cached: number }) => u.cached ? ` (${Math.round(u.cached / u.input * 100)}% cached)` : "";
 // A price of nothing means that the harness knows none.
 const price = (n: number) => n > 0 ? money(n) : "cost not known";
-// The whole line, a shorter one, and what it has to do with the amounts above it.
+// The line, then shorter ones. It says itself when the amounts above it do not have this session.
 function sessionLine({ session: s }: State): Item["session"] {
   if (!s) return;
   const ours = s.models.filter(m => m.ours).length, more = s.hidden ? "+" : "";
   const least = s.cost > 0 && (s.hidden || s.models.some(m => !m.cost) || (s.subagents && !s.subagents.cost)) ? "+" : "";
-  const line = (cached: string) => `This session: ${tokens(s.input)}${more} in${cached}, ${tokens(s.output)}${more} out, ${price(s.cost)}${least}`;
-  // Which models subagents used is not known for sure, so with them the note promises only what always holds.
-  return { used: [line(share(s)), line("")],
-    apart: s.subagents || s.hidden ? "Any hepos part is counted above" : ours === s.models.length ? undefined : ours ? "Only its hepos part is counted above" : "Outside hepos, so not counted above" };
+  // Which models subagents used is not known for sure, so with them only the details say something.
+  const apart = s.subagents || s.hidden || ours === s.models.length ? "" : ours ? ", partly hepos" : ", outside hepos";
+  const cost = `${price(s.cost)}${least}`;
+  const line = (cached: string) => `This session${apart}: ${tokens(s.input)}${more} in${cached}, ${tokens(s.output)}${more} out, ${cost}`;
+  return [line(share(s)), line(""), `Session${apart}: ${tokens(s.input)}${more} in, ${cost}`];
+}
+
+type Paid = { usd: number; unknown: number; estimate: boolean };
+// What requests cost outside hepos. The estimate includes the known cost, so it replaces one that is not complete, as with a subscription.
+function outside(...parts: [cost: Known | undefined, estimate: Known | undefined][]): Paid | undefined {
+  const all = { usd: 0, unknown: 0, estimate: false };
+  let any = false;
+  for (const [cost, estimate] of parts) {
+    const best = cost && !cost.unknown ? cost : estimate ?? cost;
+    if (!best) continue;
+    all.usd += best.n;
+    all.unknown += best.unknown;
+    all.estimate ||= best === estimate && best.n > 0;
+    any ||= best.n > 0 || best.unknown > 0 || !!cost?.unknown;
+  }
+  return any ? all : undefined;
+}
+const byok = (u: Usage | undefined) => u && outside([u.own, u.ownEstimate], [u.workspace, u.workspaceEstimate]);
+const paid = ({ usd, unknown, estimate }: Paid) => !usd && unknown ? "cost not known" : `${estimate ? "~" : ""}${money(usd)}${unknown ? "+" : ""}`;
+const charge = ({ n, unknown }: Known) => paid({ usd: n, unknown, estimate: false });
+const load = (u: Usage, cached = true) => {
+  const part = (k: Known | undefined, word: string) => !k ? [] : [!k.n && k.unknown ? `${word}put not known` : `${tokens(k.n)}${k.unknown ? "+" : ""} ${word}`];
+  const hit = cached && u.input && u.cached?.n ? ` (${Math.round(Math.min(1, u.cached.n / u.input.n) * 100)}% cached)` : "";
+  return [...part(u.input, "in").map(s => s + hit), ...part(u.output, "out")];
+};
+
+// The two amounts side by side, never one sum, and what they paid for.
+function spent({ today, month, unpriced, openToday, usage: u }: Extract<Overview["spending"], { state: "ok" }>, budget: boolean): Pick<Item, "value" | "brief" | "under"> & { facts: string[] } {
+  const hepos = (n: number | undefined, unknown: boolean | undefined, from: Known | undefined) => n === undefined ? from && charge(from) : charge({ n, unknown: unknown ? 1 : 0 });
+  const now = hepos(today, openToday, u?.today?.charged), whole = hepos(month, !!unpriced, u?.month?.charged);
+  const long = [now && `${now} today`, whole && `${whole} this month`].filter(Boolean).join(", "), charged = long || "not known";
+  if (!u) {
+    return { value: long ? `Charged by hepos: ${long}` : "Amount not known", brief: long ? [`Charged by hepos: ${now ? `${now} today` : `${whole} month`}`, `By hepos: ${now ? `${now} today` : `${whole} month`}`] : undefined,
+      facts: long ? ["What hepos charged you, from every tool you use. Requests on your own keys and subscriptions are not in it, until hep and your Gateway report them."] : [] };
+  }
+  const own = byok(u.today), ownMonth = byok(u.month);
+  const pair = (hep: string | undefined, other: Paid | undefined) => [hep && `hepos ${hep}`, other && `BYOK ${paid(other)}`].filter(Boolean).join(" · ");
+  const day = pair(now, own) || "hepos not known", all = pair(whole, ownMonth);
+  // One model paid in two ways is two rows, but one model to the person.
+  const sums = new Map<string, number>();
+  for (const { model, input, output } of u.models) {
+    const name = model.replace(/^.*\//, "");
+    sums.set(name, (sums.get(name) ?? 0) + (input?.n ?? 0) + (output?.n ?? 0));
+  }
+  const models = [...sums].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  const mostly = models.length ? [...(models.length > 1 ? [`Mostly ${models[0]} and ${models[1]} this month`] : []), `Mostly ${models[0]} this month`, `Mostly ${models[0]}`] : [];
+  const shared = !own && !ownMonth;
+  const requests = u.today?.requests ? [plural(u.today.requests, "request")] : [];
+  const used = u.today && (u.today.requests === 0 ? ["Today: no requests yet"]
+    : [[...load(u.today), ...requests], [...load(u.today, false), ...requests], load(u.today, false)].map(parts => `Today: ${parts.join(", ")}`));
+  // At most four lines with the session: a budget takes the place of the models.
+  const third = budget ? [] : shared ? (mostly.length ? [{ full: mostly }] : [])
+    : [{ full: mostly.length ? mostly : [`Month: ${all}`], brief: [...(models.length ? [`Month: ${all}, mostly ${models[0]}`] : []), `Month: ${all}`] }];
+  const payers = { hepos: "charged by hepos", own_connection: "your own key or subscription", workspace_key: "the workspace's key" };
+  const cost = (m: ModelRow) => m.payer === "hepos" ? m.charged && charge(m.charged) : m.payer && paid((m.payer === "own_connection" ? outside([m.own, m.ownEstimate]) : outside([m.workspace, m.workspaceEstimate])) ?? { usd: 0, unknown: 0, estimate: false });
+  const both = (label: string, of: (u: Usage) => string | undefined) => {
+    if (u.today && u.month && of(u.today) === "cost not known" && of(u.month) === "cost not known") return [`${label}: cost not known`];
+    const parts = [u.today && of(u.today) && `${of(u.today)} today`, u.month && of(u.month) && `${of(u.month)} this month`].filter(Boolean);
+    return parts.length ? [`${label}: ${parts.join(", ")}`] : [];
+  };
+  const other = (a: "own" | "workspace") => (u: Usage) => { const p = outside([u[a], u[`${a}Estimate`]]); return p && paid(p); };
+  const others = u.others && [u.others.charged?.n || u.others.charged?.unknown ? `hepos ${charge(u.others.charged)}` : "", byok(u.others) ? `BYOK ${paid(byok(u.others)!)}` : ""].filter(Boolean).join(" · ");
+  const since = u.since ? new Date(u.since) : undefined;
+  return {
+    ...(shared ? { value: `hepos ${charged}`, brief: [...(now && whole ? [`hepos ${now} today, ${whole} month`] : []), now ? `hepos ${now} today` : `hepos ${charged}`] }
+      : { value: `Today: ${day}. Month: ${all}`, brief: [`${day} today`, day, day.replace("cost not known", "not known")] }),
+    under: [...(used ? [{ full: used }] : []), ...third],
+    facts: [
+      ...(u.models.length ? ["This month by model:", ...u.models.map(m => [`${m.model}: ${load(m).join(", ")}`, cost(m) ?? "cost not known", m.payer ? payers[m.payer] : "payer not known"].join(", ")),
+        ...(u.others ? [`${plural(u.others.count, "other")}: ${[...load(u.others), others].filter(Boolean).join(", ")}`] : []), ""] : []),
+      `Charged by hepos: ${charged}`,
+      ...both("Your own keys and subscriptions", other("own")), ...both("The workspace's key", other("workspace")),
+      ...(shared ? [] : ["BYOK is your own keys and subscriptions plus the workspace's key. The provider bills it, not hepos."]),
+      ...([own, ownMonth].some(p => p?.estimate) ? ['"~" is an estimate at list prices, not a bill.'] : []),
+      ...([own, ownMonth].some(p => p?.unknown) ? ["Some BYOK requests have no known price. The amounts leave them out."] : []),
+      ...(since && Number.isFinite(since.getTime()) && since.getUTCDate() > 1 ? [`Tokens and models are counted since ${since.toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" })}.`] : []),
+    ],
+  };
 }
 
 // Always the first block. What is not known keeps its place and says why.
@@ -308,10 +415,11 @@ function spendItem(state: State): Item {
   const base = { id: "spend", label: "Spend", group: "spend" as const, action: "Details", detail: "", session: sessionLine(state) };
   const app = target.harness === "omp" ? "omp" : "Pi";
   const used = s ? ["", `This session, as ${app} counts it:`,
+    ...(s.subagents || s.hidden ? ["Any hepos part of it is counted above too."] : s.models.every(m => m.ours) ? ["It is counted above too."] : s.models.some(m => m.ours) ? ["Only its hepos part is counted above."] : ["It went around hepos, so it is not counted above."]),
     ...s.models.map(m => `${m.name}${m.ours ? " through hepos" : ", not through hepos"}: ${tokens(m.input)} in${share(m)}, ${tokens(m.output)} out, ${price(m.cost)}`),
     ...(s.subagents ? [`Subagents, any model: ${tokens(s.subagents.input)} in${share(s.subagents)}, ${tokens(s.subagents.output)} out, ${price(s.subagents.cost)}`] : []),
     ...(s.hidden ? [`${app} does not tell the panel what background or nested subagents used, so "+" marks the least.`] : [])] : ["", "This session has used no tokens yet."];
-  const without = (value: string, brief: string, tone: Tone = "off"): Item => ({ ...base, value, brief, tone, facts: used.slice(1) });
+  const without = (value: string, brief: string, tone: Tone = "off"): Item => ({ ...base, value, brief: [brief], tone, facts: used.slice(1) });
   if (report?.status === "missing") return without("Install hep to see your spending", "Install hep to see it");
   if (overview === undefined) return without("Reading your spending…", "Reading…", "busy");
   if (overview === null) return without("Update hep to see your spending", "Update hep to see it");
@@ -323,15 +431,15 @@ function spendItem(state: State): Item {
   }
   if (spending?.state === "unsupported") return without("Your Gateway does not report spending yet", "Not reported yet");
   if (spending?.state !== "ok") return without("Spending did not load. Press r to try again", "Did not load. Press r");
-  const { today, month, unpriced, openToday, budgets } = spending;
-  const amounts = [today === undefined ? "" : `${money(today)}${openToday ? "+" : ""} today`, month === undefined ? "" : `${money(month)}${unpriced ? "+" : ""} this month`].filter(Boolean).join(" · ");
+  const { unpriced, budgets } = spending;
   const own = budgets.filter(b => b.own).sort((a, b) => b.used - a.used)[0];
+  const { facts, ...amounts } = spent(spending, own !== undefined);
   const least = own?.least ? "at least " : "";
   const line = (b: typeof budgets[number]) => `${b.own ? "Your" : "A shared"} ${b.period ? `${b.period} ` : ""}budget: ${b.least ? "at least " : ""}${b.used}% used${b.limit === undefined ? "" : ` of ${money(b.limit)}`}${b.resets ? `, resets ${b.resets}` : ""}`;
-  return { ...base, limit: `Your ${own?.period ? `${own.period} ` : ""}limit`, value: amounts || "Amount not known", tone: !own ? amounts ? "ok" : "off" : own.used >= 100 ? "bad" : own.used >= 80 ? "warn" : "ok",
+  return { ...base, limit: `Your ${own?.period ? `${own.period} ` : ""}limit`, ...amounts, tone: !own ? amounts.value !== "Amount not known" ? "ok" : "off" : own.used >= 100 ? "bad" : own.used >= 80 ? "warn" : "ok",
     meter: own && { percent: own.used, brief: `${least}${own.used}%${own.limit === undefined ? "" : ` of ${money(own.limit)}`}${own.resets ? `, resets ${own.resets}` : ""}`,
       text: `${least}${own.used}% of your ${own.limit === undefined ? "" : `${money(own.limit)} `}${own.period ? `${own.period} ` : ""}budget${own.resets ? `, resets ${own.resets}` : ""}` },
-    facts: ["Your own requests through hepos, from every tool you use.", ...budgets.map(line),
+    facts: [...facts, ...budgets.map(line),
       ...(unpriced ? [`${plural(unpriced, "request")} this month ${unpriced === 1 ? "has" : "have"} no known price and ${unpriced === 1 ? "is" : "are"} not counted.`] : []), ...used] };
 }
 

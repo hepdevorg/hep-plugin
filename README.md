@@ -139,14 +139,15 @@ they never reconnect an MCP server, and the other rows stay usable meanwhile.
 - **Brain:** *Set up* suggests the project that matches the repository, names the workspace and the files,
   asks once, runs `hep brain init` and `hep brain sync`, and lists what to commit and what Git ignores. It
   never replaces a `.brain.yaml`. The workspace is that of the credential `hep brain` uses, which a stored
-  key can make another one than hep's sign-in. The panel checks it again right before each write and stops
-  if it changed. It cannot prevent a switch in another terminal between that check and hep's own request,
-  but it checks once more after the guidance is written and warns you.
-- **Spend** has today, this month and your budget from hepos, for every tool you use. *This session* below it
-  is omp's own count, with subagents, and never part of those amounts: it says when the
-  session, or part of it, went around hepos. "+" marks an amount that leaves out requests without a known
-  price, which an older hep does not give for hepos models, or subagents in the background, whose use omp
-  does not record in the session.
+  key can make another one than hep's sign-in. A hep with `hep brain --workspace` refuses to write from any
+  other. With an older hep the panel checks right before each write, cannot prevent a switch in another
+  terminal just after that, and checks once more afterwards to warn you.
+- **Spend** shows what hepos charged and, beside it, BYOK: your own keys and subscriptions plus the
+  workspace's key. The two are never added up. "~" marks an estimate at list prices, not a bill, and "+" an
+  amount that leaves something out. Enter shows this month by model and who paid. A Gateway or hep that does
+  not report this yet shows only what hepos charged. *This session* is omp's own count, with subagents; it
+  says when the session, or part of it, went around hepos. omp keeps no usage there of subagents in the
+  background, nested ones or ones an eval cell started, so "+" marks the count then.
 - **Approvals, decisions and spending** come from `hep overview`. With an older hep those rows are absent.
   A part that did not answer says so instead of showing a number.
 - **Workspace:** a switch affects every CLI terminal of that environment, not the Gateway or hepm. After
@@ -161,8 +162,8 @@ turn drafts a title, trigger, remedy, evidence and exception from the conversati
 then pick who can read it: the project, the company or only you. The panel warns about likely secrets,
 personal data, dates and links, but Brain makes the final check. Brain compares a shared lesson with
 existing entries and you classify each similar one. "Recorded" means provisional, not accepted. The send
-question names the workspace, and the panel checks it again before each request. It cannot notice a switch
-in another terminal in the moment between that check and hep's request.
+question names the workspace, and the panel checks it again before each request. A hep without
+`hep brain --workspace` cannot notice a switch in another terminal just after that check.
 Canceling before you confirm sends nothing to Brain, and your unsent prompt stays as it was. omp keeps
 neither the draft nor the cost of that turn in the session, because it would record both together.
 

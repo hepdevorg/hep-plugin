@@ -106,7 +106,7 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
       if (!ui.custom) {
         [state.report, state.overview] = await Promise.all([diagnose(target, cwd, signal), askOverview()]);
         const { headline, scope, items } = describe(state);
-        return ui.notify([`hepos · ${env.toUpperCase()} · ${scope}`, headline, ...items.flatMap(item => [`${item.label}: ${item.value}`, ...(item.session ? [item.session.used[0], ...(item.session.apart ? [item.session.apart] : [])] : [])])].join("\n"), "info");
+        return ui.notify([`hepos · ${env.toUpperCase()} · ${scope}`, headline, ...items.flatMap(item => [`${item.label}: ${item.value}`, ...(item.under ?? []).map(({ full }) => full[0]), ...(item.session ? [item.session[0]] : [])])].join("\n"), "info");
       }
       const none = () => {};
       // Every open page and step ends with the panel.
@@ -295,21 +295,28 @@ export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: 
         if (!actions.reconnectMcp) return;
         const again = state.live.mcp.state === "connected" ? "Reconnect" : "Try again";
         if (!await control.ask("Connect to hepm again?", ["omp restarts this connection, also for your other omp sessions. A hepm request that is running there or here stops.", hint], again)) return;
+        await connectMcp();
+      };
+      const connectMcp = async () => {
         const mcp = await control.run("hepm", async (step, say) => {
           say("Connecting…");
           return actions.reconnectMcp!(ctx, step);
         });
-        if (mcp) update({ live: { ...state.live, mcp } });
+        if (mcp) update({ live: { ...state.live, mcp }, notice: mcp.state === "signed_out" ? "hepm still needs a sign-in" : undefined });
         else await readLive();
       };
       const signInMcp = async () => {
-        if (!await control.ask("Sign in to hepm?", ["Opens your browser. omp keeps the sign-in.", "Your agent gets hepos tools in this session, without a restart.", hint], "Sign in")) return;
+        // Another omp session can have signed in already. Then connecting is enough.
+        const choice = await control.page({ title: "Sign in to hepm?", index: 2, lines: ["Opens your browser. omp keeps the sign-in.", "Your agent gets hepos tools in this session, without a restart.", hint],
+          options: [...(actions.reconnectMcp ? [{ id: "check", label: "Check again", note: "if you signed in in another omp session" }] : []), { id: "yes", label: "Sign in" }, { id: "no", label: "Cancel" }] });
+        if (choice === "check") return connectMcp();
+        if (choice !== "yes") return;
         const mcp = await control.run("Sign in to hepm", async (step, say) => {
           say("Asking hepm how to sign in…");
           return actions.signInMcp!(ctx, step, waiting(say));
         });
         if (!mcp) return update({ notice: "Sign-in canceled" });
-        update({ live: { ...state.live, mcp }, notice: mcp.state === "connected" ? "hepm is connected" : undefined });
+        update({ live: { ...state.live, mcp }, notice: mcp.state === "connected" ? "hepm is connected" : mcp.state === "signed_out" ? mcp.why : undefined });
       };
       const refreshModels = async (quietly = false) => {
         if (!actions.refreshModels) return;

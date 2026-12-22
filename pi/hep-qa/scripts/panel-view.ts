@@ -89,9 +89,10 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
       while (cells(line()) > width && kept.length > 2) kept.splice(-2, 1);
       return kept.map(([key, does]) => `${bold(key)} ${muted(does)}`).join("   ");
     };
+    const longest = (list: string[], room: number) => list.find(s => cells(s) <= room) ?? list.at(-1)!;
     const row = (item: Item, active: boolean, width: number, name: number) => {
-      const value = text(item.brief && cells(text(item.value)) > width - 4 - name ? item.brief : item.value);
       const room = width - 4 - name;
+      const value = longest([item.value, ...(item.brief ?? [])].map(text), room);
       const strong = active || item.group === "needs" || item.group === "spend";
       const action = item.action && (active ? `⏎ ${item.action}` : item.group === "needs" ? item.action : "");
       const tail = action && cells(value) + cells(action) + 3 <= room ? action : "";
@@ -101,9 +102,11 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
       const full = line + " ".repeat(Math.max(0, width - 4 - name - cells(main) - (tail ? 3 + cells(tail) : 0)));
       return active && color && theme.bg ? theme.bg("selectedBg", full) : full;
     };
-    // The bar, its words and this session, always under the amounts.
+    // What the amounts paid for, the budget and this session, always under them.
     const spend = (item: Item, active: boolean, width: number, name: number, indent: number) => {
       const lines = [row(item, active, width, name)], room = width - indent, left = " ".repeat(indent);
+      const short = cells(text(item.value)) > width - 4 - name;
+      for (const { full, brief } of item.under ?? []) lines.push(left + muted(fit(text(longest((short && brief) || full, room)), room, cells)));
       if (item.meter) {
         const { percent, text: long, brief } = item.meter;
         const words = cells(long) + 12 <= room ? long : fit(brief, room - 12, cells);
@@ -111,13 +114,7 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
         const bar = "▰".repeat(Math.min(10, Math.round(percent / 10))).padEnd(10, "▱");
         lines.push(`${left}${paint(tone, bar)}  ${item.tone === "ok" ? words : paint(tone, bold(words))}`);
       }
-      if (item.session) {
-        const { used, apart } = item.session;
-        // A wide terminal has room for both on one line.
-        const both = apart && `${used[0]}. ${apart}`;
-        const shown = both && cells(both) <= room ? [both] : [used.find(s => cells(s) <= room) ?? used.at(-1)!, ...(apart ? [apart] : [])];
-        lines.push(...shown.map(s => left + muted(fit(s, room, cells))));
-      }
+      if (item.session) lines.push(left + muted(fit(longest(item.session, room), room, cells)));
       return lines;
     };
     const top = (width: number) => {

@@ -78,6 +78,11 @@ export async function brainWorkspaceId(env: "prod" | "qa", cwd: string, signal: 
     return typeof id === "string" && id ? id : undefined;
   } catch {}
 }
+// hep brain takes the workspace it must act in, and refuses any other with exit code 10. An older hep has no such flag.
+export const wrongWorkspace = 10;
+export async function guardsWorkspace(cwd: string, signal: AbortSignal): Promise<boolean> {
+  return (await runHep(["brain", "sync", "--help"], cwd, signal, 5000)).stdout.includes("--workspace");
+}
 export async function brainWorkspace(env: "prod" | "qa", cwd: string, signal: AbortSignal): Promise<{ id: string; name: string } | undefined> {
   const id = await brainWorkspaceId(env, cwd, signal);
   if (!id) return;

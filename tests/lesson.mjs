@@ -139,6 +139,21 @@ test("a failed save starts on Stop, so a second Enter does not send the lesson a
   assert.equal(f.count("capture"), 1);
 });
 
+test("a hep that takes the workspace gets it with every send, and its refusal never reads as saved or as a plain failure", async t => {
+  const help = [[0, "      --compare   Compare first\n      --workspace string"]];
+  const f = fixture(t, { replies: { "capture-help": help }, answers: ["Company"] });
+  await f.run();
+  for (const name of ["compare", "capture"]) assert.match(f.log(), new RegExp(`brain ${name} .*--workspace ${acme}`));
+  const early = fixture(t, { replies: { "capture-help": help, compare: [[10, {}]] }, answers: ["Company", undefined] });
+  await early.run();
+  assert.match(early.asked.at(-1), /^The workspace changed\nNothing was saved/);
+  const late = fixture(t, { replies: { "capture-help": help, capture: [[10, {}]] }, answers: ["Company"] });
+  await late.run();
+  assert.match(late.end(), /Not confirmed · The workspace changed\. It may be saved in Acme/);
+  assert.doesNotMatch(late.asked.join("\n"), /did not confirm the save/, "another try would go to the workspace that was refused");
+  assert.equal(late.count("capture"), 1);
+});
+
 const exits = {
   "at the cost question": { confirms: [false], turns: 0 },
   "in the editor": { edits: [undefined], turns: 1 },

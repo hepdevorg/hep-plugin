@@ -5,11 +5,12 @@ export interface SessionUsage {
   input: number; cached: number; output: number; cost: number;
   // Subagents' part of the totals. One can use several models, so none is named.
   subagents?: { input: number; cached: number; output: number; cost: number };
-  // Subagents in the background, or below another one, leave no usage here: the totals are a lower bound.
+  // Subagents in the background, below another one or started by eval leave no usage here: the totals are a lower bound.
   hidden: boolean;
   models: ModelUsage[];
 }
 interface Usage { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: { total?: number } }
+interface Eval { cells?: readonly { code?: string; statusEvents?: readonly { op?: string }[] }[] }
 interface Task { usage?: Usage; async?: unknown; results?: readonly { extractedToolData?: { task?: unknown } }[] }
 interface Entry {
   type: string; provider?: string; model?: string; usage?: Usage;
@@ -22,6 +23,12 @@ export function sessionUsage(records: SessionRecords | undefined, provider: stri
   const models = new Map<string, ModelUsage>();
   let subagents: SessionUsage["subagents"], hidden = false;
   for (const entry of records?.getEntries?.() ?? []) {
+    // agent() and workpool() in an eval cell start subagents too, and omp keeps no usage of those here.
+    if (entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolName === "eval" && !hidden) {
+      const { cells } = (entry.message.details ?? {}) as Eval;
+      hidden = Array.isArray(cells) && cells.some(cell => cell?.statusEvents?.some((event: { op?: string }) => event?.op === "agent") || /\b(?:agent|workpool)\s*\(/.test(cell?.code ?? ""));
+      continue;
+    }
     if (entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolName === "task") {
       const { usage, async: background, results } = (entry.message.details ?? {}) as Task;
       hidden ||= background !== undefined || (Array.isArray(results) && results.some(result => result?.extractedToolData?.task !== undefined));
