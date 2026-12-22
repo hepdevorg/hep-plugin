@@ -124,9 +124,10 @@ EOF
 }
 set_up() { status_json "$1" "$claude_code_install" > "$case_dir/fake/status-$1.json"; }
 not_set_up() { status_json "$1" "$omp_install" > "$case_dir/fake/status-$1.json"; }
-set_manifest() { # set_manifest <field> <value>: in Claude Code's, Codex's or the root plugin.json (Kiro, Antigravity), else in package.json
+set_manifest() { # set_manifest <field> <value>: in Claude Code's, Codex's, Cursor's or the root plugin.json (Copilot, Kiro, Antigravity), else in package.json
   manifest=$case_dir/plugin/.claude-plugin/plugin.json
   [ -f "$manifest" ] || manifest=$case_dir/plugin/.codex-plugin/plugin.json
+  [ -f "$manifest" ] || manifest=$case_dir/plugin/.cursor-plugin/plugin.json
   [ -f "$manifest" ] || manifest=$case_dir/plugin/plugin.json
   [ -f "$manifest" ] || manifest=$case_dir/plugin/package.json
   sed "s#^\\(  \"$1\": \"\\)[^\"]*\"#\\1$2\"#" "$manifest" > "$case_dir/manifest" && mv "$case_dir/manifest" "$manifest"

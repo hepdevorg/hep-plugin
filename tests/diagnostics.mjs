@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { diagnose, runHep } from "../src/scripts/diagnostics.ts";
 
 const omp = { harness: "omp", environment: "qa", profile: "work" };
@@ -134,4 +135,18 @@ test("pre-cancellation avoids execution; active abort, timeout and oversized out
   assert.deepEqual(await runHep([], f.cwd, signal, 30), { code: -2, stdout: "" });
   f.install("printf '%1048576s' private");
   assert.deepEqual(await runHep([], f.cwd, signal, 1000), { code: -2, stdout: "" });
+});
+
+test("a timeout or an abort returns at once and lets hep store a rotated sign-in", async (t) => {
+  const f = fixture(t);
+  f.install("trap '/bin/sleep 0.3; : > stored; exit 130' TERM\n: > ready\n/bin/sleep 10 > /dev/null 2>&1 &\nwait");
+  for (const run of [() => runHep([], f.cwd, signal, 400), () => runHep([], f.cwd, AbortSignal.timeout(400), 5000)]) {
+    const started = Date.now();
+    assert.equal((await run()).stdout, "");
+    assert.ok(Date.now() - started < 3000);
+    assert.ok(existsSync(join(f.cwd, "ready")));
+    for (let i = 0; i < 60 && !existsSync(join(f.cwd, "stored")); i++) await sleep(50);
+    assert.ok(existsSync(join(f.cwd, "stored")));
+    rmSync(join(f.cwd, "stored"));
+  }
 });

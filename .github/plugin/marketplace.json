@@ -1,0 +1,39 @@
+{
+  "name": "hepos",
+  "owner": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "metadata": {
+    "description": "hepos for GitHub Copilot CLI: models through the hepos Gateway, hepm's tools including Brain, the workspace's Registry, and built-in skills that teach the agent hepos."
+  },
+  "plugins": [
+    {
+      "name": "hep",
+      "version": "0.2.0",
+      "description": "Sets GitHub Copilot CLI up for hepos (prod) through the hep command and keeps it current.",
+      "source": "./copilot/hep",
+      "category": "development",
+      "tags": [
+        "hepos",
+        "gateway",
+        "mcp",
+        "brain"
+      ]
+    },
+    {
+      "name": "hep-qa",
+      "version": "0.2.0",
+      "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
+      "source": "./copilot/hep-qa",
+      "category": "development",
+      "tags": [
+        "hepos",
+        "gateway",
+        "mcp",
+        "brain",
+        "qa"
+      ]
+    }
+  ]
+}

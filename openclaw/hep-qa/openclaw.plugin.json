@@ -1,0 +1,37 @@
+{
+  "id": "hep-qa",
+  "name": "hepos (qa)",
+  "version": "0.2.0",
+  "description": "hepos Gateway models, workspace tools and skills for qa.",
+  "categories": ["developer-tools"],
+  "activation": { "onStartup": true },
+  "skills": ["./skills"],
+  "cliCommands": [
+    { "name": "hep-qa", "description": "Check hepos (qa) and show setup steps", "hasSubcommands": false }
+  ],
+  "providers": ["hep-qa-infra"],
+  "providerNames": { "hep-qa-infra": "hepos Gateway (qa)" },
+  "setup": { "providers": [{ "id": "hep-qa-infra", "envVars": ["HEPOS_QA_GATEWAY_API_KEY"] }] },
+  "providerAuthChoices": [
+    {
+      "provider": "hep-qa-infra",
+      "method": "api-key",
+      "choiceId": "hep-qa-infra-api-key",
+      "choiceLabel": "hepos Gateway (qa) workspace key",
+      "groupId": "hep-qa-infra",
+      "groupLabel": "hepos Gateway (qa)"
+    }
+  ],
+  "modelCatalog": {
+    "discovery": { "hep-qa-infra": "refreshable" },
+    "providers": {
+      "hep-qa-infra": {
+        "baseUrl": "https://gw.llm.qa.hep.dev/v1",
+        "api": "openai-completions",
+        "headers": { "X-Harness-ID": "openclaw" },
+        "models": []
+      }
+    }
+  },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

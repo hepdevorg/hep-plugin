@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hep-qa",
+  "version": "0.2.0",
+  "description": "Set up hepos (qa) in GitHub Copilot CLI with Gateway models, hepm tools, Brain and Registry skills.",
+  "author": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "homepage": "https://github.com/hepdevorg/hep-plugin#readme",
+  "repository": "https://github.com/hepdevorg/hep-plugin",
+  "license": "MIT",
+  "keywords": ["hepos", "gateway", "mcp", "brain", "registry"]
+}

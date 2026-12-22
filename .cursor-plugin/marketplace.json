@@ -1,0 +1,37 @@
+{
+  "name": "hepos",
+  "owner": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "metadata": {
+    "description": "hepos for Cursor CLI: hepm's tools including Brain, Registry skills and built-in skills."
+  },
+  "plugins": [
+    {
+      "name": "hep",
+      "version": "0.2.0",
+      "description": "Sets Cursor CLI up for hepos (prod) through the hep command and keeps it current.",
+      "source": "./cursor/hep",
+      "category": "development",
+      "tags": [
+        "hepos",
+        "mcp",
+        "brain"
+      ]
+    },
+    {
+      "name": "hep-qa",
+      "version": "0.2.0",
+      "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
+      "source": "./cursor/hep-qa",
+      "category": "development",
+      "tags": [
+        "hepos",
+        "mcp",
+        "brain",
+        "qa"
+      ]
+    }
+  ]
+}

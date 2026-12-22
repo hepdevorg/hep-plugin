@@ -1,0 +1,6 @@
+name: hep-qa
+version: "0.2.0"
+kind: standalone
+requires_hermes: ">=1.0.8"
+description: hepos qa commands, local diagnostics and skills for Hermes Agent
+author: hepos

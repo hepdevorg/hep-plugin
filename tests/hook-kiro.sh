@@ -24,7 +24,7 @@ check 'Kiro, hep signed in without any Gateway install: Setup is done, says noth
 check 'Kiro: no private status retained under $XDG_STATE_HOME' [ ! -e "$case_dir/state/hep-plugin/kiro-hep/status-prod.json" ]
 check 'Kiro: leaves PLUGIN_DATA alone, which the skills cannot find' [ ! -e "$case_dir/data/status-prod.json" ]
 sleep 0.3
-check 'Kiro: never a Model refresh (Claude Code only)' eq "$(calls 'models-only')" 0
+check 'Kiro: never a Model refresh' eq "$(calls 'models-only')" 0
 check 'Kiro: never reads the other environment'"'"'s status' eq "$(calls '^status --json --env qa$')" 0
 
 new_case kiro-no-state kiro/hep

@@ -1,19 +1,20 @@
 # hepos plugins
 
-The `hepos` marketplace and its plugins, which leave a harness (Claude Code, omp, Pi, OpenCode, Codex, Kiro, Antigravity) ready to work with
+The `hepos` marketplace and its plugins, which leave a harness ready to work with
 hepos. The `hep` command's terms (Environment, Login mode, Key mode, Install target) are in the
 [hep-cli GLOSSARY](https://github.com/hepdevorg/hep-cli/blob/main/GLOSSARY.md).
 
 ## Language
 
 **Harness**:
-A coding agent the **Plugin** serves: Claude Code, omp, Pi, OpenCode, Codex, Kiro or Antigravity.
+An agent the **Plugin** serves: Claude Code, omp, Pi, OpenCode, Codex, GitHub Copilot CLI, Cursor CLI, Kiro, Antigravity, Hermes Agent or OpenClaw.
 _Avoid_: client, IDE, host
 
 **Marketplace** (`hepos`):
 The catalogue in this repository that a harness adds with `plugin marketplace add hepdevorg/hep-plugin`:
 `.claude-plugin/marketplace.json` for Claude Code, `.omp-plugin/marketplace.json` for omp,
-`.agents/plugins/marketplace.json` for Codex.
+`.agents/plugins/marketplace.json` for Codex, `.github/plugin/marketplace.json` for Copilot CLI and
+`.cursor-plugin/marketplace.json` for Cursor CLI.
 _Avoid_: store, registry (the Registry is the hepos skill product)
 
 **Plugin**:
@@ -23,6 +24,8 @@ the plugin package `opencode/hep` or `opencode/hep-qa`, installed from the repos
 it is `codex/hep` or `codex/hep-qa`, installed from the marketplace as `hep@hepos` or `hep-qa@hepos`. In
 Kiro it is the power `kiro/hep` or `kiro/hep-qa`, and in Antigravity the plugin `antigravity/hep` or
 `antigravity/hep-qa`, both installed from the directory's URL on `main`.
+Hermes Agent and OpenClaw use native plugins with a model provider for each **Plugin environment**; OpenClaw's
+are the branches `openclaw` and `openclaw-qa`.
 _Avoid_: extension, add-on
 
 **Plugin source**:
@@ -50,11 +53,11 @@ One of Claude Code's built-in Opus, Sonnet or Haiku rows, pointed at a Gateway m
 _Avoid_: alias, default model
 
 **Workspace model**:
-A model the workspace enabled in the Gateway that is offered as an extra row in Claude Code's model picker.
+A model the workspace enabled in the Gateway, offered in the harness's model picker: an extra row in Claude Code, an entry of `providers.json` in Copilot CLI.
 _Avoid_: custom model, extra model
 
 **Model refresh**:
-Rewriting the mapped models and workspace models from the Gateway's current model list.
+Rewriting the models hep configured (Claude Code's mapped and workspace models, Copilot CLI's workspace models) from the Gateway's current model list.
 _Avoid_: reload, sync
 
 **Built-in skill**:

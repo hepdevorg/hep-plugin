@@ -4,10 +4,11 @@
 # Releases the hep plugin from a clean main: sets the version in
 # src/plugin.json, re-vendors the Built-in skills at <skills commit> when given
 # (scripts/vendor-skills), regenerates every plugin (scripts/generate), commits,
-# moves the branch pi-qa to the commit's QA Pi package (scripts/pi-qa) and tags
-# the commit hep--vX.Y.Z. A version may stay the same only while it has no tag,
-# as the first release does. It pushes nothing; it prints the push command. A
-# refused or failed release leaves the tree, pi-qa and the tags as they were.
+# moves the package branches to the commit's packages (scripts/package-branches)
+# and tags the commit hep--vX.Y.Z. A version may stay the same only while it has
+# no tag, as the first release does. It pushes nothing; it prints the push
+# command. A refused or failed release leaves the tree, those branches and the
+# tags as they were.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -48,14 +49,21 @@ if git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null; then
   fail "the tag $tag exists"
 fi
 
-generated='src plugins omp .omp-plugin pi opencode codex .agents/plugins kiro antigravity package.json'
+paths=$(scripts/generate --paths)
+generated="src $(echo "$paths" | tr '\n' ' ')"
 start=$(git rev-parse HEAD)
-pi_qa=$(git rev-parse --verify --quiet refs/heads/pi-qa || true)
+names=$(scripts/package-branches --list)
+package_branches=$(echo "$names" | paste -s -d ' ' -)
+branches_before=$(for name in $package_branches; do
+  echo "$name $(git rev-parse --verify --quiet "refs/heads/$name" || true)"
+done)
 restore() {
   git reset --quiet --hard "$start"
   # shellcheck disable=SC2086 # the generated paths are words
   git clean --quiet -fd -- $generated
-  if [ -n "$pi_qa" ]; then git update-ref refs/heads/pi-qa "$pi_qa"; else git update-ref -d refs/heads/pi-qa; fi
+  echo "$branches_before" | while read -r name commit; do
+    if [ -n "$commit" ]; then git update-ref "refs/heads/$name" "$commit"; else git update-ref -d "refs/heads/$name"; fi
+  done
 }
 trap restore EXIT
 sed "s/^\\(  \"version\": *\\)\"[^\"]*\"/\\1\"$version\"/" "$manifest" > "$manifest.new"
@@ -65,9 +73,9 @@ scripts/generate
 # shellcheck disable=SC2086 # the generated paths are words
 git add --all -- $generated
 git diff --cached --quiet || git commit --quiet -m "Release hep $version"
-scripts/pi-qa > /dev/null
+scripts/package-branches --release > /dev/null
 git tag -a "$tag" -m "hep $version"
 trap - EXIT
 
-echo "Committed and tagged $tag, and moved pi-qa. Publish them with:"
-echo "  git push --atomic origin main $tag pi-qa"
+echo "Committed and tagged $tag, and moved the package branches. Publish them with:"
+echo "  git push --atomic origin main $tag $package_branches"

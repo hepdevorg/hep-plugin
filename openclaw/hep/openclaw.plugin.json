@@ -1,0 +1,37 @@
+{
+  "id": "hep",
+  "name": "hepos (prod)",
+  "version": "0.2.0",
+  "description": "hepos Gateway models, workspace tools and skills for prod.",
+  "categories": ["developer-tools"],
+  "activation": { "onStartup": true },
+  "skills": ["./skills"],
+  "cliCommands": [
+    { "name": "hep", "description": "Check hepos (prod) and show setup steps", "hasSubcommands": false }
+  ],
+  "providers": ["hep"],
+  "providerNames": { "hep": "hepos Gateway (prod)" },
+  "setup": { "providers": [{ "id": "hep", "envVars": ["HEPOS_GATEWAY_API_KEY"] }] },
+  "providerAuthChoices": [
+    {
+      "provider": "hep",
+      "method": "api-key",
+      "choiceId": "hep-api-key",
+      "choiceLabel": "hepos Gateway (prod) workspace key",
+      "groupId": "hep",
+      "groupLabel": "hepos Gateway (prod)"
+    }
+  ],
+  "modelCatalog": {
+    "discovery": { "hep": "refreshable" },
+    "providers": {
+      "hep": {
+        "baseUrl": "https://gw.llm.hep.dev/v1",
+        "api": "openai-completions",
+        "headers": { "X-Harness-ID": "openclaw" },
+        "models": []
+      }
+    }
+  },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

@@ -83,6 +83,7 @@ switch, reconnect, profile or root change; re-read in the new scope before proce
 
 Antigravity keeps its own models. Gateway and Registry installation are unsupported, not broken.
 
+
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
 `hep brain sync --check --env prod` there (exit 4: out of date). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `/hep-brain-init` skill.
