@@ -901,6 +901,17 @@ test("the os of hepos is the brand green at every color depth, and only in the n
   }
 });
 
+test("as a payer's label hepos keeps a plain hep and a green os, and only the amounts are all green", () => {
+  const theme = { ...plain, fg: (c, s) => `<${c}>${s}</>`, depth: "16", dark: true };
+  const sections = spent(plan, planMonth, { models: [opus] }), label = "hep\x1b[32mos\x1b[39m", green = s => `\x1b[32m${s}\x1b[39m`;
+  const screen = view({ hub: hub(sections), focus: "brain" }, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows: 40 }) }, theme, {}, () => {}).render(80);
+  assert.ok(screen.some(l => l.includes(`<muted>Today   </>${label} ${green(" $0.00")}`)), screen.join("\n"));
+  assert.ok(screen.some(l => l.includes(`<muted>Month   </>${label} ${green("$45.60")}`)));
+  const table = page(sections, 80, { theme });
+  assert.match(table[2], new RegExp(`^ +${label.replaceAll("[", "\\[")} +<mdLink>`));
+  assert.ok(table[4].includes(green("$45.60")));
+});
+
 test("emoji appear only where the terminal can draw them", () => {
   const sign = (env, theme = {}, platform = "linux") => inks({ ...plain, ...theme }, { TERM: "xterm", ...env }, platform).sign("🔑");
   assert.deepEqual([sign({ LANG: "en_US.UTF-8" }), sign({ LC_ALL: "C", LANG: "en_US.UTF-8" }), sign({}), sign({}, {}, "darwin"), sign({ LANG: "C.utf8" }, { symbols: { preset: "ascii" } })], ["🔑 ", "", "", "🔑 ", ""]);
