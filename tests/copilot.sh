@@ -3,15 +3,15 @@
 # shellcheck source=tests/lib
 . "$(dirname -- "$0")/lib"
 
-run_copilot_hook() {
+run_copilot_hook() { # run_copilot_hook [<source> [<session> [<hook> [<more JSON fields>]]]]
   command_line=$("$python" -c '
 import json, sys
 with open(sys.argv[1]) as file:
-    hook, = json.load(file)["hooks"]["sessionStart"]
+    hook, = json.load(file)["hooks"][sys.argv[2]]
 print(hook["bash"])
-' "$case_dir/plugin/com.github.copilot/hooks/hooks.json") || exit 1
-  printf '{"sessionId":"%s","timestamp":1797886019973,"cwd":"%s","source":"%s"}\n' \
-    "${2:-s1}" "$case_dir/project" "${1:-new}" > "$case_dir/in"
+' "$case_dir/plugin/com.github.copilot/hooks/hooks.json" "${3:-sessionStart}") || exit 1
+  printf '{"sessionId":"%s","timestamp":1797886019973,"cwd":"%s","source":"%s"%s}\n' \
+    "${2:-s1}" "$case_dir/project" "${1:-new}" "${4:-}" > "$case_dir/in"
   (
     cd "$case_dir/plugin" || exit 1
     env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
@@ -88,5 +88,8 @@ check 'Copilot: Brain offer uses the project and the namespaced skill' contains 
 check 'Copilot: the project path stays private' lacks "$context" "$case_dir/project"
 run_copilot_hook new s3
 check 'Copilot: no repeated Brain offer on a fresh session' eq "$context" ''
+: > "$case_dir/project/.brain.yaml"
+run_copilot_hook new s4 subagentStart ',"agentName":"explore"'
+check 'Copilot: a subagent hears that recall needs no request' contains "$context" 'subagents included, recall its guidance'
 
 exit "$failed"

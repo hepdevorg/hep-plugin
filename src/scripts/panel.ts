@@ -1,5 +1,5 @@
 import { diagnose, runHep } from "./diagnostics.ts";
-import { directory, summarize, type Live, type Target, type Workspace } from "./panel-state.ts";
+import { directory, flags, summarize, type Live, type Target, type Workspace } from "./panel-state.ts";
 import { view, type Custom, type Screen } from "./panel-view.ts";
 
 interface Dialog { signal: AbortSignal }

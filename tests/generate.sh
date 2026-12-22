@@ -229,7 +229,7 @@ check 'codex/hep-qa: the manifest is named hep-qa and has no version' \
   eq "$(json_field "$tree/codex/hep-qa/.codex-plugin/plugin.json" '(j["name"], "version" in j)')" "('hep-qa', False)"
 check 'codex/hep: the SessionStart hook runs the session start for Codex from the installed plugin' \
   eq "$(json_field "$tree/codex/hep/hooks/hooks.json" '[h["command"] for g in j["hooks"]["SessionStart"] for h in g["hooks"]]')" \
-  "['sh \"\${PLUGIN_ROOT}/scripts/session-start\" codex']"
+  "['sh -c \\'[ ! -r \"\$1\" ] || sh \"\$@\" || :\\' sh \"\${PLUGIN_ROOT}/scripts/session-start\" codex']"
 check 'Codex catalog: each plugin from codex/, named like the Claude Code catalog' \
   eq "$(json_field "$tree/.agents/plugins/marketplace.json" '(j["name"], [(p["name"], p["source"]["path"], p["policy"]["installation"]) for p in j["plugins"]])')" \
   "('$(json_field "$tree/.claude-plugin/marketplace.json" 'j["name"]')', [('hep', './codex/hep', 'AVAILABLE'), ('hep-qa', './codex/hep-qa', 'AVAILABLE')])"
@@ -279,6 +279,11 @@ for plugin in hep hep-qa; do
 done
 
 # --- generate --check -----------------------------------------------------------------
+
+setup_order() { grep -oE 'hep install brain .*--yes|For hepm only, finish here' "$1" | cut -d ' ' -f 1-3 | tr '\n' ';'; }
+check 'Setup: someone who wants hepm only also hears the offer to allow Brain reads' \
+  eq "$(setup_order "$tree/plugins/hep/skills/setup/SKILL.md")" 'hep install brain;For hepm only,;'
+check 'Setup: other harnesses have no such offer' eq "$(setup_order "$tree/codex/hep/skills/setup/SKILL.md")" 'For hepm only,;'
 
 check 'generate --check: passes on fresh outputs' "$tree/scripts/generate" --check
 

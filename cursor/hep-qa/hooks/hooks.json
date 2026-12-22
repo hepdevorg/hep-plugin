@@ -2,7 +2,7 @@
   "version": 1,
   "hooks": {
     "sessionStart": [
-      { "command": "sh \"$CURSOR_PLUGIN_ROOT/scripts/session-start\" cursor", "timeout": 5 }
+      { "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"$CURSOR_PLUGIN_ROOT/scripts/session-start\" cursor", "timeout": 5 }
     ]
   }
 }

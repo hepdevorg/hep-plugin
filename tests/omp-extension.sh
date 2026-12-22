@@ -50,6 +50,6 @@ start omp main ui
 check 'extension: no Brain offer after a decline from a subdirectory' eq "$(field 'sent + notices')" '[]'
 
 new_case extension-task omp/hep
-check 'omp: recalls once per user task in ephemeral user-role context, not in subagents or across sessions' recall_tasks omp hep
+check 'omp: one recall lasts a whole task, subagents and compaction included, beside a fixed Brain line' recall_tasks omp hep
 
 exit "$failed"

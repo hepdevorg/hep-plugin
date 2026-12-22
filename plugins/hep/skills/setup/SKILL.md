@@ -82,8 +82,33 @@ run `/mcp`, select `plugin:hep:hepm` and choose Authenticate. Choose the intende
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
 Separate hidden or deferred tools from missing registration and denied access. On a connected grant,
 with permission read `hepm://workspace/identity` via MCP `resources/read` as in Doctor. A confirmed
-workspace alone does not prove a product read. For hepm only, finish here. Otherwise a pending or
-unavailable connection need not block an independent CLI-only action.
+workspace alone does not prove a product read. A pending or unavailable connection need not block an
+independent CLI-only action.
+
+### Brain without a prompt for each read
+
+Offer this once hepm is connected and its workspace has `brain`, also when the user asked for hepm only.
+It needs hep; without it, mention the offer and go on. Claude Code asks before each hepm
+call and refuses it in unattended runs, so recall can fail there. With consent, hep adds these four read
+tools of this plugin to `permissions.allow` in the user's settings, and nothing that writes:
+
+- `mcp__plugin_hep_hepm__brain_recall`
+- `mcp__plugin_hep_hepm__brain_search`
+- `mcp__plugin_hep_hepm__brain_related`
+- `mcp__plugin_hep_hepm__brain_get`
+
+Name all four, say that it applies to every project of this user, and preview with
+`hep install brain --harness claude-code --env prod --dry-run`. Only after an explicit yes run:
+
+```sh
+hep install brain --harness claude-code --env prod --yes
+```
+
+An unknown command (exit 2) means hep is older: offer hep's upgrade, or leave Claude Code asking.
+Never edit the settings yourself, and leave the user's own deny and ask rules alone.
+`hep uninstall brain --harness claude-code --env prod` removes only what hep added. A decline is final for this setup.
+
+For hepm only, finish here.
 
 ## Gateway, only if requested
 

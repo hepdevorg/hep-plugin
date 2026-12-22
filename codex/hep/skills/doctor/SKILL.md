@@ -53,7 +53,7 @@ disabled, same-name, wrong-endpoint or stdio server; report a conflict for revie
 removing or enabling one. Discovery in progress or OAuth awaiting completion is pending. If **this**
 connection explicitly needs authentication, the user's action is: check `/mcp verbose` and run `/mcp login hepm` in Codex (older versions: `codex mcp login hepm` in a terminal).
 
-Check `/plugins`, `/hooks` for SessionStart review, and `/mcp verbose` before using a second terminal.
+Check `/plugins`, `/hooks` for hook review, and `/mcp verbose` before using a second terminal.
 Check for a `config.toml` override. A tool hidden or deferred on the first turn is not proof of a
 missing server. Separate ChatGPT login, Gateway authorization and MCP OAuth.
 A matching `hepm.installs` entry in status is hep's separate stdio install, not native OAuth.

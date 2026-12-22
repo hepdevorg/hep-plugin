@@ -116,6 +116,14 @@ test("older CLI guidance keeps QA and the active profile without offering the re
   assert.doesNotMatch(f.notices[0], /hep doctor|Verified/);
 });
 
+test("a panel the harness cannot draw names the terminal command instead of failing", async t => {
+  const f = fixture(t, []);
+  f.ctx.ui.custom = async () => { throw new Error("private"); };
+  await f.cmd.handler("doctor", f.ctx);
+  assert.deepEqual(f.notices, ["Panel unavailable. Terminal: hep doctor --harness omp --env qa --omp-profile work"]);
+  assert.equal(f.status, undefined);
+});
+
 test("native test preparation preserves a draft, headless modes make no calls", async t => {
   const f = fixture(t, [["\r", "\r"], ["\x1b"]]);
   for (const mode of ["rpc", "print", "json"]) await f.cmd.handler("doctor", { ...f.ctx, mode });

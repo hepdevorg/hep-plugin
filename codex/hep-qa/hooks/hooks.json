@@ -1,11 +1,34 @@
 {
   "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/commit\" codex",
+            "timeout": 5
+          }
+        ],
+        "matcher": "^Bash$"
+      }
+    ],
     "SessionStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${PLUGIN_ROOT}/scripts/session-start\" codex",
+            "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/session-start\" codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/subagent\" codex",
             "timeout": 5
           }
         ]

@@ -79,9 +79,10 @@ Remind the user to commit `.brain.yaml`, the `.gitignore` change and shared outp
 
 ## 5. Optional task recall
 
-Offer this once after successful setup. Explain that the plugin requests project guidance on
-each task, matches the prompt locally and shares up to five company or project excerpts with
-the agent's model. Provisional entries are hypotheses to verify. The hook sends no prompt text
+Offer this once after successful setup. Explain that the plugin requests project guidance for
+each task you type, matches it locally and shares up to five company or project excerpts with
+the agent's model.
+Provisional entries are hypotheses to verify. The hook sends no prompt text
 to Brain. The setting covers all linked worktrees. Only enable it with the user's explicit consent.
 
 Confirm the workspace and `project` slug in `.brain.yaml`. Run

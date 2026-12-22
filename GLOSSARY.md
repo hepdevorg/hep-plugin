@@ -68,6 +68,16 @@ _Avoid_: bundled skill, core skill
 A skill the workspace governs in the hepos Registry, installed per user by Setup.
 _Avoid_: workspace skill, marketplace skill
 
+**Brain line**:
+The fixed text that tells an agent or subagent, in a repository with `.brain.yaml`, that recalling from
+Brain needs no request. It holds no Brain content.
+_Avoid_: Brain prompt, Brain rule
+
+**Task recall**:
+Adding Brain excerpts that match a task to the agent's context, in a repository whose owner opted in
+with `hep.brainRecall`.
+_Avoid_: auto-recall, memory injection
+
 **Update notice**:
 A session-start message about a newer **Plugin** or `hep` release.
 _Avoid_: update alert, upgrade prompt

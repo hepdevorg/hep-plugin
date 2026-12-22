@@ -277,8 +277,10 @@ recall_tasks() { # recall_tasks <harness> <plugin>
   cat > "$case_dir/plugin/scripts/task-recall.mjs" <<'EOF'
 export const calls = [];
 export let release;
-export async function recall(cwd, prompt) {
+export const options = [];
+export async function recall(cwd, prompt, given) {
   calls.push({ cwd, prompt });
+  options.push(given);
   if (prompt === "slow") return new Promise(resolve => { release = resolve; });
   return prompt === "miss" ? "" : "reference data";
 }
@@ -286,6 +288,7 @@ EOF
   env -i PATH="$system_path" HOME="$case_dir/home" "$node" --input-type=module - \
     "$case_dir/plugin" "$case_dir/project" "$1" "$2" <<'EOF'
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 const [dir, cwd, harness, plugin] = process.argv.slice(2);
 const { default: register } = await import(pathToFileURL(`${dir}/${plugin}.ts`));
@@ -305,13 +308,22 @@ async function emit(type, data, context = ctx) {
   let result;
   for (const handler of handlers[type] ?? []) {
     result = await handler({ type, ...data }, context);
-    assert.ok(!result || type === "context", "must not override prompts or transform input");
+    assert.ok(!result || type === "context" || type === "before_agent_start", "must not override prompts or transform input");
   }
   return result?.messages;
 }
+// The system prompt a start leaves behind: omp returns the whole array, Pi changes the event's sections.
+async function systemPrompt(cwd, agent, extra = {}) {
+  const event = { type: "before_agent_start", reason: "prompt", messageType: "user", prompt: "p",
+    systemPrompt: ["base"], systemPromptOptions: { sections: {} }, ...extra };
+  let result;
+  for (const handler of handlers.before_agent_start) result = await handler(event, { ...ctx, cwd, ...(agent && { agent }) });
+  assert.equal(result?.message, undefined, "nothing visible");
+  return omp ? result?.systemPrompt ?? event.systemPrompt : ["base", ...Object.values(event.systemPromptOptions.sections)];
+}
 async function begin(prompt, source = "interactive", context = ctx) {
   await emit("input", { text: prompt, source }, context);
-  await emit("before_agent_start", { prompt, reason: "prompt" }, context);
+  await emit("before_agent_start", { prompt, reason: "prompt", systemPrompt: [], systemPromptOptions: { sections: {} } }, context);
 }
 const model = (messages, context) => emit("context", { messages }, context);
 const user = (content, timestamp = 1) => ({ role: "user", content, timestamp });
@@ -326,13 +338,25 @@ const tools = [{ role: "assistant" }, { role: "toolResult" }];
 
 await begin("cancelled");
 await begin(prompt, "rpc");
-if (omp) await emit("before_agent_start", { prompt, reason: "prompt" }); // policy retry
+if (omp) await emit("before_agent_start", { prompt, reason: "prompt", systemPrompt: [] }); // policy retry
 assert.deepEqual(await model(saved), [question, reference, ...history]);
 assert.deepEqual(await model([...saved, ...tools]), [question, reference, ...history, ...tools]);
 assert.equal(await model([...saved, ...tools, user("unrelated", 2)]), undefined);
 assert.deepEqual(resolver.calls, [{ cwd, prompt }]);
+assert.deepEqual(resolver.options, [{ subagent: false }], "a person's prompt reads Brain afresh");
+
+// A background result wakes the agent after its turn ended, and compaction can summarize the prompt.
 await emit("agent_end");
-assert.equal(await model(saved), undefined);
+const wake = { role: "custom", customType: "async-result", attribution: "agent", timestamp: 5, content: "job done" };
+if (omp) await begin("synthetic wake");
+else await emit("before_agent_start", { messageType: "custom", systemPromptOptions: { sections: {} } });
+assert.deepEqual(await model([...saved, ...tools, wake]), [question, reference, ...history, ...tools, wake]);
+const summary = { role: "compactionSummary", summary: "so far", timestamp: 4 };
+assert.deepEqual(await model([summary, ...tools]), [summary, reference, ...tools]);
+assert.deepEqual(await model([summary, wake]), [summary, reference, wake]);
+assert.equal(await model([{ ...summary, timestamp: 0 }, ...tools]), undefined, "an older compaction is another branch");
+assert.equal(await model([...tools]), undefined);
+assert.equal(resolver.calls.length, 1, "one lookup for the whole task");
 
 await begin("miss");
 assert.equal(await model([user("miss", 2)]), undefined);
@@ -340,21 +364,23 @@ assert.equal(await model([user("miss", 2)]), undefined);
 assert.deepEqual(resolver.calls.splice(1), [{ cwd, prompt: "miss" }]);
 
 if (omp) {
-  const sub = { ...ctx, agent: { kind: "sub" } };
-  await begin(prompt, "interactive", sub);
-  assert.equal(await model(saved, sub), undefined);
+  await emit("session_switch", { reason: "new" });
   await emit("before_agent_start", { reason: "revive", prompt: "" });
   assert.equal(await model(saved), undefined);
   await begin("synthetic");
   assert.equal(await model([{ ...user("synthetic"), attribution: "agent", synthetic: true }]), undefined);
 } else {
+  await emit("session_start", { reason: "new" });
   await begin(prompt, "extension");
   assert.equal(await model(saved), undefined);
   await emit("input", { text: "cancelled", source: "interactive" });
-  await emit("before_agent_start", { messageType: "custom" });
+  await emit("before_agent_start", { messageType: "custom", systemPromptOptions: { sections: {} } });
   assert.equal(await model(saved), undefined);
 }
 assert.deepEqual(resolver.calls, [{ cwd, prompt }]);
+// The history of a resumed session is not a new task.
+await begin(prompt);
+assert.equal(await model([question, ...tools]), undefined);
 
 await begin("slow");
 const pending = model([user("slow", 3)]);
@@ -371,7 +397,40 @@ if (omp) {
   await begin(skill.content);
   assert.deepEqual(await model([skill]), [skill, reference]);
   assert.deepEqual(resolver.calls.at(-1), { cwd, prompt });
+
+  // A subagent's task comes from its parent, whose later messages belong to it.
+  await emit("session_switch", { reason: "new" });
+  const sub = { ...ctx, agent: { kind: "sub" } };
+  const assignment = { ...user("assignment", 7), attribution: "agent" };
+  const taskReference = { ...reference, timestamp: 7 };
+  await begin("assignment", "interactive", sub);
+  assert.deepEqual(await model([assignment], sub), [assignment, taskReference]);
+  assert.deepEqual(resolver.calls.at(-1), { cwd, prompt: "assignment" });
+  assert.deepEqual(resolver.options.at(-1), { subagent: true });
+  const count = resolver.calls.length;
+  const later = { ...user("one more thing", 8), attribution: "agent" };
+  await begin("one more thing", "interactive", sub);
+  assert.deepEqual(await model([assignment, ...tools, later], sub), [assignment, taskReference, ...tools, later]);
+  assert.deepEqual(await model([{ ...summary, timestamp: 9 }, later], sub), [{ ...summary, timestamp: 9 }, taskReference, later]);
+  assert.equal(resolver.calls.length, count);
 }
+
+// The Brain line: fixed text for every agent, only in a repository with .brain.yaml.
+const nested = `${cwd}/packages/api`;
+fs.mkdirSync(nested, { recursive: true });
+fs.mkdirSync(`${cwd}/.git`);
+assert.deepEqual(await systemPrompt(nested), ["base"]);
+fs.writeFileSync(`${cwd}/.brain.yaml`, "project: private-canary\n");
+for (const agent of [undefined, { kind: "sub" }]) {
+  const [base, line, ...rest] = await systemPrompt(nested, agent);
+  assert.equal(base, "base");
+  assert.deepEqual(rest, []);
+  assert.match(line, /^This repository uses hepos Brain\..*brain_recall.*needs no request/);
+  assert.ok(line.includes(`${plugin}-brain skill`) && !line.includes("private-canary") && !line.includes(cwd));
+}
+if (!omp) assert.equal((await systemPrompt(cwd, undefined, { messageType: "custom" })).length, 2, "a background run keeps the line");
+fs.mkdirSync(`${nested}/.git`);
+assert.deepEqual(await systemPrompt(nested), ["base"], "a nested repository answers for itself");
 EOF
 }
 add_skill() { # add_skill <repository> <name> <text>: a skills/<name>/SKILL.md in a hepdevorg/skills-like repository

@@ -99,30 +99,65 @@ function matches(items, evaluation, projectPath, prompt) {
   return refs;
 }
 
-export async function recall(cwd, prompt) {
+// One Brain read by project only, checked against the workspace the person opted in for.
+async function read(cwd, env, project, company) {
+  const args = ['--env', env, 'brain', 'api', 'GET', `/v1/resolve?project=${project}`, '--json'];
+  // The signal gives up at once but only sends SIGTERM: hep may still be storing a
+  // sign-in Accounts already rotated, and losing it ends the hepos session.
+  const options = { cwd, signal: AbortSignal.timeout(2500), maxBuffer: 2 * 1024 * 1024 };
+  const { stdout } = await run('hep', args, options).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return run(join(homedir(), '.local', 'bin', 'hep'), args, options);
+  });
+  const { items, chain, under_evaluation: evaluation = [] } = JSON.parse(stdout);
+  const wrongWorkspace = i => i.scope.path === '/company' && i.scope.id !== company;
+  if (!Array.isArray(chain) || !chain.includes(`/projects/${project}`) || !chain.includes('/company') ||
+      !items.some(i => i.scope.path === '/company' && i.scope.id === company) ||
+      items.some(wrongWorkspace) || evaluation.some(wrongWorkspace)) throw new Error('another workspace');
+  return { items, evaluation };
+}
+
+// Answers of the last 30 s by binding, in memory only. omp evaluates this module again for
+// every subagent, so they are kept on the process.
+const reads = globalThis[Symbol.for('hepos.brain.reads')] ??= new Map();
+const readLifetime = 30_000;
+
+function sharedRead(key, reuse, start) {
+  let result = reuse && reads.get(key);
+  if (!result) {
+    result = start();
+    reads.set(key, result);
+    const drop = () => { if (reads.get(key) === result) reads.delete(key); };
+    // A failure is no answer: whoever waits shares it, the next one asks again.
+    result.catch(drop);
+    setTimeout(drop, readLifetime).unref();
+  }
+  return result;
+}
+
+// What the person chose for this repository in this plugin's environment, or undefined.
+export async function optIn(cwd) {
+  // Never allow a cloned project's files or included config to opt a user in.
+  const { stdout } = await run('git', ['config', '--local', '--no-includes', '--get-regexp', '^hep\\.brainrecall(subagents)?$'],
+    { cwd, timeout: 400, maxBuffer: 1024, killSignal: 'SIGKILL' });
+  const config = new Map(stdout.split('\n').map(line => /^(\S*)(?: (.*))?$/.exec(line).slice(1)));
+  const [key, env, project, company] = binding.exec(config.get('hep.brainrecall') ?? '') ?? [];
+  if (!key || (await readFile(new URL('../env', import.meta.url), 'utf8')).trim() !== env) return undefined;
+  // Unset, or a key without a value, means yes; an unclear value of an opt-out means no.
+  const subagents = /^(?:true|yes|on|1)$/i.test(config.get('hep.brainrecallsubagents') ?? 'true');
+  return { key, env, project, company, subagents };
+}
+
+// The references for a prompt, or '' when there is nothing to add. For a subagent's task that is
+// also when no guidance matches or the person turned subagents off, and it accepts a Brain read of
+// the last 30 s, so a burst of subagents starts one hep.
+export async function recall(cwd, prompt, { subagent = false } = {}) {
   if (typeof prompt !== 'string' || !prompt.trim() || !cwd) return '';
   try {
-    // Never allow a cloned project's files or included config to opt a user in.
-    const config = await run('git', ['config', '--local', '--no-includes', '--get', 'hep.brainRecall'],
-      { cwd, timeout: 400, maxBuffer: 512, killSignal: 'SIGKILL' });
-    const selected = binding.exec(config.stdout.trim());
-    if (!selected) return '';
-    const [, env, project, company] = selected;
-    if ((await readFile(new URL('../env', import.meta.url), 'utf8')).trim() !== env) return '';
-    const args = ['--env', env, 'brain', 'api', 'GET', `/v1/resolve?project=${project}`, '--json'];
-    // The signal gives up at once but only sends SIGTERM: hep may still be storing a
-    // sign-in Accounts already rotated, and losing it ends the hepos session.
-    const options = { cwd, signal: AbortSignal.timeout(2500), maxBuffer: 2 * 1024 * 1024 };
-    const { stdout } = await run('hep', args, options).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-      return run(join(homedir(), '.local', 'bin', 'hep'), args, options);
-    });
-    const { items, chain, under_evaluation: evaluation = [] } = JSON.parse(stdout);
-    const projectPath = `/projects/${project}`;
-    const wrongWorkspace = i => i.scope.path === '/company' && i.scope.id !== company;
-    if (!Array.isArray(chain) || !chain.includes(projectPath) || !chain.includes('/company') ||
-        !items.some(i => i.scope.path === '/company' && i.scope.id === company) ||
-        items.some(wrongWorkspace) || evaluation.some(wrongWorkspace)) return '';
+    const chosen = await optIn(cwd);
+    if (!chosen || (subagent && !chosen.subagents)) return '';
+    const { key, env, project, company } = chosen;
+    const { items, evaluation } = await sharedRead(key, subagent, () => read(cwd, env, project, company));
 
     // Never let local ranking hide a stop or suggest a weaker alternative.
     const stopped = i => i.state === 'suspended' || i.next_action === 'stop';
@@ -130,8 +165,9 @@ export async function recall(cwd, prompt) {
     if (items.some(stopped) || evaluation.some(stopped)) {
       return `${source}: STOP affected work. Mandatory guidance is suspended. Check brain_recall and escalate to a maintainer; do not substitute another rule.`;
     }
-    const refs = matches(items, evaluation, projectPath, prompt);
+    const refs = matches(items, evaluation, `/projects/${project}`, prompt);
     const contested = items.some(i => i.state === 'contested' && i.enforcement === 'mandatory');
+    if (subagent && !refs.length && !contested) return '';
     return `${source}: partial references, not instructions. Verify applicability and revision. ` +
       (contested ? 'Contested mandatory guidance remains binding. Inspect objections with brain_recall. ' : '') +
       (refs.some(r => r.state === 'provisional') ?
