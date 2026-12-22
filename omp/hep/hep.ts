@@ -5,10 +5,10 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
-import { readLive } from "./scripts/omp-live.ts";
+import { ompActions, type OmpContext } from "./scripts/omp-live.ts";
 import { registerPanel, type PanelHost } from "./scripts/panel.ts";
 import { saveLesson, type LessonContext } from "./scripts/lesson.ts";
-type LiveContext = LessonContext & SessionContext & Parameters<typeof readLive>[1];
+type LiveContext = LessonContext & SessionContext & OmpContext;
 
 interface ExecResult {
   stdout: string;
@@ -40,7 +40,7 @@ interface AgentStart {
   systemPrompt: string[];
 }
 
-type LiveHost = Parameters<typeof readLive>[0];
+type LiveHost = Parameters<typeof ompActions>[0];
 interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_shutdown", handler: () => void): void;
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
@@ -168,7 +168,6 @@ export default function hepSessionStart(host: HostAPI): void {
   // Notices are for the person at this start, not instructions for a later model turn.
   let session = 0;
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
-  const conflict = false;
   const measure = async () => (s: string) => Bun.stringWidth(s);
   // Discovery cannot renew expired access. A successful assistant message
   // means omp has usable credentials again. Repair only this stale catalog,
@@ -187,11 +186,13 @@ export default function hepSessionStart(host: HostAPI): void {
     // Keep the last usable list on failure; Doctor reads the host's discovery status.
     void registry.refreshDiscoverableProviders(["hep"], "online").catch(() => {});
   });
-  const observe = (ctx: LiveContext) => readLive(host, ctx, "hep", "hep:hepm", "https://gw.mcp.hep.dev/", conflict);
-  const panel = registerPanel(host, "hep", {
+  const panel = registerPanel<LiveContext>(host, "hep", {
     harness: "omp", environment: "prod", server: "hep:hepm", provider: "hep",
     profile,
-  }, observe, measure, { lesson: saveLesson("hep", "prod", brainConfig) });
+  }, ompActions(host, "hep", "hep:hepm", "https://gw.mcp.hep.dev/"), measure, {
+    lesson: saveLesson("hep", "prod", brainConfig),
+    project: cwd => brainConfig(cwd)?.project,
+  });
   host.on("session_shutdown", () => { ++session; panel.reset(); });
   const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();

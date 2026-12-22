@@ -32,6 +32,7 @@ my @managed = qw(plugins omp .omp-plugin pi opencode codex .agents/plugins copil
 
 my %plugin_of = (prod => 'hep', qa => 'hep-qa');
 my %hepm_url = (prod => 'https://gw.mcp.hep.dev/', qa => 'https://gw.mcp.qa.hep.dev/');
+my %gateway_url = (prod => 'https://gw.llm.hep.dev', qa => 'https://gw.llm.qa.hep.dev');
 my %accounts_console = (prod => 'https://app.accounts.hep.dev', qa => 'https://app.accounts.qa.hep.dev');
 # The Gateway's model provider as hep names it (`codex --profile <provider>`).
 my %provider = (prod => 'hep', qa => 'hep-qa-infra');
@@ -241,6 +242,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     harness_config => $h->{config},
     $h->{registry_kinds} ? (registry_kinds => $h->{registry_kinds}) : (),
     hepm_url => $hepm_url{$env},
+    gateway_prod => $gateway_url{prod},
+    gateway_qa => $gateway_url{qa},
     accounts_console => $accounts_console{$env},
     provider => $provider{$env},
     # Codex gives the hook PLUGIN_DATA, $CODEX_HOME/plugins/data/<plugin>-<marketplace>, but not the agent's shell;
@@ -272,7 +275,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
   }->{$harness};
   if ($plugin_provider) {
     $vars{registry_flag} = '--skill';
-    $vars{gateway_url} = $env eq 'prod' ? 'https://gw.llm.hep.dev' : 'https://gw.llm.qa.hep.dev';
+    $vars{gateway_url} = $gateway_url{$env};
     $vars{gateway_key} = $env eq 'prod' ? 'HEPOS_GATEWAY_API_KEY' : 'HEPOS_QA_GATEWAY_API_KEY';
     $vars{realm} = $env eq 'prod' ? 'prod' : 'qa.hep.dev';
   } elsif ($copilot || $cursor || $kiro || $antigravity) {
@@ -456,13 +459,15 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     spew("$out/.claude-plugin/plugin.json", $text);
     spew("$out/hooks/hooks.json", slurp("$src/hooks/hooks.json"));
     copy_executable("$src/scripts/brain-decline", "$out/scripts/brain-decline");
+    spew("$out/hooks/panel.ts", render(slurp("$src/hooks/panel.ts"), \%vars, \%conditions, \%skills, 'src/hooks/panel.ts'));
+    spew("$out/scripts/$_.ts", slurp("$src/scripts/$_.ts")) for qw(claude-live panel-state report);
   } else {
     spew("$out/package.json", package_json(package_fields($harness, $env, '.')));
     # OpenCode finds a local plugin directory's server part as server.ts, not through package.json.
     my ($module, $file) = $harness eq 'opencode' ? ('opencode.ts', 'server.ts') : ('extension.ts', "$plugin.ts");
     spew("$out/$file", render(slurp("$src/$module"), \%vars, \%conditions, \%skills, "src/$module"));
     if ($harness eq 'omp' || $harness eq 'pi') {
-      for my $part (qw(diagnostics panel panel-state panel-view), $harness eq 'omp' ? 'lesson' : (), "$harness-live") {
+      for my $part (qw(brain-setup diagnostics hub panel panel-state panel-view report session-usage), $harness eq 'omp' ? 'lesson' : (), "$harness-live") {
         spew("$out/scripts/$part.ts", slurp("$src/scripts/$part.ts"));
       }
     }

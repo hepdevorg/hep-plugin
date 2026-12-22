@@ -151,6 +151,15 @@ say() {
 "
 }
 
+# omp and Pi show these lines to the person and have a panel that takes the next step, so there
+# a line only says what needs them and where: say_or <their line> <the line for an agent>.
+say_or() {
+  case $harness in
+    omp | pi) [ -z "$1" ] || say "$1" ;;
+    *) say "$2" ;;
+  esac
+}
+
 emit() {
   # Antigravity's and Cursor's hooks answer a JSON object even when they have nothing to say.
   [ -n "$context" ] || { case $harness in antigravity | cursor) echo '{}' ;; esac; return 0; }
@@ -402,7 +411,8 @@ offer_brain() {
   # records neither user acknowledgement nor refusal.
   project_key=$(scope_key "$audience" "$repo") || return
   mkdir "$data/brain-sent-$project_key" 2>/dev/null || return
-  say "This repository has no .brain.yaml. Offer $(skill brain-init) for optional shared instructions."
+  say_or "This repository is not set up for Brain. Open /$plugin brain to do it." \
+    "This repository has no .brain.yaml. Offer $(skill brain-init) for optional shared instructions."
 }
 
 # What prompt.mjs and commit keep about a session goes a week after its last write.
@@ -480,7 +490,8 @@ hep=$(command -v hep 2>/dev/null)
 find_repo
 use_brain
 if [ -z "$hep" ]; then
-  say "hep is unavailable in $harness_name ($env). Use $(skill setup) for optional CLI setup. Without a model, follow https://github.com/hepdevorg/hep-cli#install in a terminal."
+  say_or "hep is not installed. Open /$plugin to see what works without it." \
+    "hep is unavailable in $harness_name ($env). Use $(skill setup) for optional CLI setup. Without a model, follow https://github.com/hepdevorg/hep-cli#install in a terminal."
   emit
   exit 0
 fi
@@ -501,13 +512,18 @@ doctor="hep doctor --harness $harness --env $env"
 [ "$harness" != omp ] || doctor="$doctor --omp-profile $profile"
 case $state in
   pending | unknown)
-    say "hepos status for $harness_name ($env) is $state. Check in a terminal with $doctor; on older CLIs run hep status --env $env there."
+    # A check still running is nothing to act on.
+    unsure=''
+    [ "$state" = pending ] || unsure="hep could not check your setup. Open /$plugin to see what works."
+    say_or "$unsure" "hepos status for $harness_name ($env) is $state. Check in a terminal with $doctor; on older CLIs run hep status --env $env there."
     ;;
   missing)
     if [ -z "$install_entry" ]; then
-      say "hep is signed out in $harness_name ($env). Use $(skill setup) for optional CLI access; hepm signs in separately."
+      say_or "hep is signed out. Open /$plugin to sign in." \
+        "hep is signed out in $harness_name ($env). Use $(skill setup) for optional CLI access; hepm signs in separately."
     else
-      say "No hep Gateway install is recorded for $harness_name ($env). Use $(skill setup) if you want one."
+      say_or "hepos models are not set up. Open /$plugin if you want them." \
+        "No hep Gateway install is recorded for $harness_name ($env). Use $(skill setup) if you want one."
     fi
     ;;
   configured)

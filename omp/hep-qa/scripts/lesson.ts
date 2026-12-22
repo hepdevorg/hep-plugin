@@ -2,9 +2,9 @@
 // read it, and hep records it. Nothing here runs, spends or sends before the person asks.
 import { randomUUID } from "node:crypto";
 import { runHep } from "./diagnostics.ts";
-import type { Ask, Lesson, PanelContext, Saved } from "./panel.ts";
-import { directory } from "./panel-state.ts";
-import { text, type Row, type Screen } from "./panel-view.ts";
+import type { Item as Row } from "./hub.ts";
+import type { Control, Lesson, PanelContext, Saved } from "./panel.ts";
+import { directory, text } from "./panel-state.ts";
 
 interface Model { provider: string; id: string }
 export interface LessonContext extends PanelContext {
@@ -115,44 +115,40 @@ function allowed(relationship: Relationship, item: Item, others: Considered[], a
 }
 
 // The person classifies every similar entry. A score is never shown as an answer.
-async function classify(ctx: LessonContext, ask: Ask, page: Page, scope: string, own: Row, header: string): Promise<Considered[] | undefined> {
-  const { ui } = ctx;
-  const { signal } = ask;
+async function classify(ctx: LessonContext, control: Control, page: Page, scope: string, own: string[]): Promise<Considered[] | undefined> {
+  const { signal } = control;
   const { items } = page;
   const kept = items.map(item => page.considered?.find(c => c.id === item.id && c.revision === item.revision));
   const others = (index: number, from: (Considered | undefined)[]) => from.filter((c, i): c is Considered => c !== undefined && i !== index);
   // A new entry can rule out an answer that was valid before it. The person gives that one again.
   const chosen = kept.map((c, i) => c && allowed(c.relationship, items[i], others(i, kept), items.length === 1, scope) ? c : undefined);
-  const focus = { index: 1 + Math.max(0, chosen.indexOf(undefined)) };
+  const named = (i: number) => relations.find(([name]) => name === chosen[i]?.relationship)?.[2];
   while (!signal.aborted) {
+    const next = chosen.indexOf(undefined);
+    if (next < 0 && await control.ask("Save with these answers?", items.map((entry, i) => `${named(i)}: ${text(entry.title)}`), "Save")) return chosen as Considered[];
     const left = chosen.filter(c => !c).length;
-    const list: Screen = {
-      title: "hepos · Similar entries", scope: header, list: true,
-      notice: `${page.considered ? "Brain changed" : "Not saved yet"} · ${left ? `${left} to classify` : "All classified"}${page.mode === "keyword_only" ? " · Keywords only" : ""}`,
-      rows: [
-        { ...own, detail: "Open each entry and compare it with yours. Similar does not mean the same." },
-        ...items.map((item, i): Row => {
-          const relation = relations.find(([name]) => name === chosen[i]?.relationship);
-          return {
-            label: `${i + 1} of ${items.length}`, value: relation ? `${relation[2]} · ${item.title}` : item.title,
-            detail: `${item.path} · revision ${item.revision}`, action: relation ? "Change" : "Classify",
-            lesson: true, evidence: item.body.split("\n").filter(line => line.trim()),
-          };
-        }),
-      ],
-    };
-    if (await ask.pick(list, focus) !== "lesson") return;
-    const index = focus.index - 1;
-    const item = items[index];
-    const open = relations.filter(([name]) => allowed(name, item, others(index, chosen), items.length === 1, scope));
-    const answer = await ui.select(`How does it compare with yours?\n${text(item.title)}`, open.map(([, label]) => label), { signal });
-    const relation = open.find(([, label]) => label === answer);
+    const picked = await control.page({
+      title: "Similar entries", tone: "note", index: Math.max(0, next),
+      head: `${page.considered ? "Brain changed" : "Not saved yet"} · ${left ? `${left} to compare` : "all compared"}`,
+      lines: ["Open each entry and compare it with yours. Similar does not mean the same.", ...(page.mode === "keyword_only" ? ["Found by keywords only."] : [])],
+      options: [...items.map((item, i) => ({ id: String(i), label: item.title, note: named(i) ?? item.path })), { id: "own", label: "Read yours again" }],
+    });
+    if (!picked) return;
+    if (picked === "own") { await control.page({ title: "Your lesson", head: own[0], tone: "note", lines: own.slice(1) }); continue; }
+    const index = Number(picked), item = items[index];
+    const answer = await control.page({
+      title: "How does it compare with yours?", head: item.title, tone: "note", lines: [`${item.path} · revision ${item.revision}`, "", ...item.body.split("\n").filter(line => line.trim())],
+      options: relations.filter(([name]) => allowed(name, item, others(index, chosen), items.length === 1, scope)).map(([id, label]) => ({ id, label })),
+    });
+    const relation = relations.find(([name]) => name === answer);
     if (!relation) continue;
     const choice: Considered = { id: item.id, revision: item.revision, relationship: relation[0] };
     if (relation[0] === "contests") {
       let example: string | undefined = "", problem = "";
       do {
-        example = (await ui.editor(`What verified case contradicts it?\n${problem}Readers of that entry will see this. At most 2,048 bytes.`, example, { signal }))?.trim();
+        const asked = `What verified case contradicts it?\n${problem}Readers of that entry will see this. At most 2,048 bytes.`;
+        const draft: string = example ?? "";
+        example = (await control.outside(() => ctx.ui.editor(asked, draft, { signal })))?.trim();
         if (!example) break;
         const found = inspect(example);
         problem = found.length ? `Remove: ${found.join(", ")}. ` : Buffer.byteLength(example) > 2048 ? "Shorten it. " : "";
@@ -161,10 +157,6 @@ async function classify(ctx: LessonContext, ask: Ask, page: Page, scope: string,
       choice.counterexample = example;
     }
     chosen[index] = choice;
-    const next = chosen.indexOf(undefined);
-    if (next >= 0) { focus.index = next + 1; continue; }
-    const summary = items.map((entry, i) => `${relations.find(([name]) => name === chosen[i]!.relationship)![2]}: ${text(entry.title)}`);
-    if (await ui.confirm("Save with these answers?", summary.join("\n"), { signal }) === true) return chosen as Considered[];
   }
 }
 
@@ -172,8 +164,8 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
   brainConfig: (cwd: string) => { project?: string } | undefined): Lesson<LessonContext> {
   const skill = `/skill:${plugin}-brain`;
   const fallback = (value: string, detail: string, next: string): Row => ({
-    label: "Lesson", value, detail, action: "Skill", command: skill,
-    evidence: [next, `${skill} · Or ask the agent to capture the lesson.`],
+    id: "lesson", group: "glance", label: "Lesson", tone: "off", value, detail, action: "Use the skill", command: skill,
+    facts: [next, `${skill} · Or ask the agent to capture the lesson.`],
   });
 
   // Local help and one read, before the person pays for a turn hep could not save.
@@ -190,8 +182,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     return fallback("Brain unavailable", "Brain did not answer. Try again later.", terminal);
   }
 
-  function row(ctx: LessonContext, paused: boolean): Row {
-    if (paused) return { label: "Lesson", value: "Save a lesson", action: "Paused", detail: "Resolve the workspace conflict first.", evidence: [] };
+  function row(ctx: LessonContext): Row {
     if (!ctx.runEphemeralTurn || !ctx.models) return fallback("Needs a newer omp", "This omp cannot draft beside the session.", "Update omp to draft here.");
     const config = brainConfig(ctx.cwd);
     if (!config) return fallback("Needs .brain.yaml", "This checkout has no Brain project.", `Set up: /skill:${plugin}-brain-init`);
@@ -199,12 +190,12 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     const model = ctx.models.current();
     if (!model) return fallback("No model selected", "Choose a model with /switch first.", "Models: /switch");
     if (!ctx.sessionManager.getBranch().some(entry => entry.type === "message")) {
-      return { label: "Lesson", value: "Nothing to draft yet", action: "Review", detail: "Verify a fix in this session first.", evidence: [] };
+      return { id: "lesson", group: "glance", label: "Lesson", tone: "off", value: "Nothing to save yet", detail: "Once this session has fixed something, save the lesson here." };
     }
     return {
-      label: "Lesson", value: "Save a lesson", action: "Draft", lesson: true,
+      id: "lesson", group: "glance", label: "Lesson", tone: "note", value: "Save what this session fixed", action: "Draft",
       detail: "One model turn drafts it. You edit it before anything is saved.",
-      evidence: [`Model: ${model.provider}/${model.id}`, "Then you pick who can read it. Nothing is sent until you confirm."],
+      facts: [`Model: ${model.provider}/${model.id}`, "Then you pick who can read it. Nothing is sent until you confirm."],
     };
   }
 
@@ -218,29 +209,25 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     } catch {}
   }
 
-  async function save(ctx: LessonContext, ask: Ask): Promise<Saved> {
+  async function save(ctx: LessonContext, control: Control): Promise<Saved> {
     const { ui, cwd } = ctx;
-    const { signal } = ask;
+    const { signal } = control;
     const slug = brainConfig(cwd)?.project, { models } = ctx;
     let model = models?.current();
-    if (!slug || !models || !model || !ctx.runEphemeralTurn) return { row: row(ctx, false) };
-    // One controller per step: canceling the wait stops its turn or hep, with SIGTERM.
-    const step = async <T>(notice: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> => {
-      const controller = new AbortController();
-      const running = work(AbortSignal.any([signal, controller.signal]));
-      if (await ask.wait(notice, running)) return running;
-      controller.abort();
-    };
+    if (!slug || !models || !model || !ctx.runEphemeralTurn) return { row: row(ctx) };
+    const step = <T>(notice: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> =>
+      control.run("Save a lesson", (s, say) => { say(notice); return work(s); });
+    const confirm = (title: string, detail: string, yes: string) => control.ask(title, detail.split("\n"), yes);
 
     const checked = await step("Checking Brain access…", async s => ({ row: await unavailable(cwd, slug, s) }));
     if (!checked || signal.aborted) return canceled;
     if (checked.row) return { row: checked.row };
     // The person agrees to one model. If it changes while they decide, ask about the new one.
     for (let title = "Draft a lesson from this session?"; ; title = "The model changed. Draft a lesson?") {
-      if (await ui.confirm(title,
-        `Costs one model turn on ${model.provider}/${model.id}, which reads this conversation.\nThe draft stays out of the session. Nothing goes to Brain yet.`, { signal }) !== true) return canceled;
+      if (!await confirm(title,
+        `Costs one model turn on ${model.provider}/${model.id}, which reads this conversation.\nThe draft stays out of the session. Nothing goes to Brain yet.`, "Draft")) return canceled;
       const now = models.current();
-      if (!now) return { row: row(ctx, false) };
+      if (!now) return { row: row(ctx) };
       if (now.provider === model.provider && now.id === model.id) break;
       model = now;
     }
@@ -260,11 +247,14 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     // One intent, one operation ID: a retry of a save that did land cannot record it twice.
     const operation = randomUUID();
     const name = `${assistantMessage.provider}/${assistantMessage.model}`;
-    const choose = (title: string, options: string[]) => ui.select(title, [...options, stop], { signal });
+    const choose = async (title: string, options: string[], last = stop) => {
+      const [head, ...lines] = title.split("\n");
+      return control.page({ title: "Save a lesson", head, lines, tone: "warn", options: [...options, last].map(label => ({ id: label, label })) });
+    };
     let contacted = false;
     const leave = () => contacted ? stopped : canceled;
     editing: for (;;) {
-      const edited = await ui.editor("Edit the lesson\nKeep the five field names. Esc stops and saves nothing.", draft, { signal });
+      const edited = await control.outside(() => ui.editor("Edit the lesson\nKeep the five field names. Esc stops and saves nothing.", draft, { signal }));
       if (edited === undefined || signal.aborted) return leave();
       draft = edited;
       const { values: lesson, problem: unclear } = parse(draft);
@@ -278,12 +268,12 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
       }
 
       const scopes = [
-        { path: `/projects/${slug}`, label: `Project ${slug} · Everyone who can read the project` },
-        { path: "/company", label: "Company · Everyone in the workspace" },
-        { path: "/me", label: "Private · Only you" },
+        { path: `/projects/${slug}`, label: `Project ${slug}`, note: "Everyone who can read the project" },
+        { path: "/company", label: "Company", note: "Everyone in the workspace" },
+        { path: "/me", label: "Private", note: "Only you" },
       ];
-      const audience = await ui.select("Who can read this lesson?", scopes.map(s => s.label), { signal });
-      const scope = scopes.find(s => s.label === audience);
+      const audience = await control.page({ title: "Who can read this lesson?", options: scopes.map(({ path: id, label, note }) => ({ id, label, note })) });
+      const scope = scopes.find(s => s.path === audience);
       if (!scope || signal.aborted) return leave();
       const personal = scope.path === "/me";
 
@@ -322,8 +312,8 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
         if (answer !== again) return leave();
       }
       const { id, name: at } = place;
-      if (await ui.confirm(personal ? "Save as private memory?" : "Send this lesson to Brain?", `Workspace: ${at}\n${path}\n` + (personal ? "Only you can read it." :
-        "Brain compares it first. With no similar entry it is saved at once, as provisional, under your name."), { signal }) !== true) return leave();
+      if (!await confirm(personal ? "Save as private memory?" : "Send this lesson to Brain?", `Workspace: ${at}\n${path}\n` + (personal ? "Only you can read it." :
+        "Brain compares it first. With no similar entry it is saved at once, as provisional, under your name."), personal ? "Save" : "Send")) return leave();
 
       // Any terminal can switch the workspace, so each request checks it again just before hep runs.
       const hep = async (args: string[], input: string, s: AbortSignal): Promise<Outcome> => {
@@ -333,7 +323,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
         return runHep(["brain", ...args, "--json", "--env", environment], cwd, s, 60_000, input);
       };
       const own: Row = {
-        label: "Lesson", value: title, detail: "", action: "Review", evidence: [path, ...fields.slice(1).map(field => `${field}: ${lesson[field]}`)],
+        id: "lesson", group: "glance", label: "Lesson", tone: "ok", value: title, detail: "", facts: [path, ...fields.slice(1).map(field => `${field}: ${lesson[field]}`)],
       };
       const input = {
         path, document, operation_id: operation, session_id: ctx.sessionManager.getSessionId(), harness: "omp",
@@ -357,7 +347,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
         for (;;) {
           let considered: Considered[] = [];
           if (page?.items.length) {
-            const answers = await classify(ctx, ask, page, scope.path, own, `omp · ${environment.toUpperCase()}`);
+            const answers = await classify(ctx, control, page, scope.path, [title, ...own.facts!]);
             if (!answers || signal.aborted) return stopped;
             considered = answers;
           }
@@ -365,9 +355,8 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
           const args = page ? ["capture", "--stdin", "--compare"] : ["write", path, "--idempotency-key", operation];
           let unsure = false;
           for (;;) {
-            ui.setStatus(`${plugin}-doctor`, "hepos · Saving to Brain…");
-            const { code, stdout } = await hep(args, body, signal);
-            ui.setStatus(`${plugin}-doctor`, undefined);
+            // Esc stops hep, but what it sent may have arrived.
+            const { code, stdout }: Outcome = await step("Saving to Brain…", s => hep(args, body, s)) ?? { code: 130, stdout: "" };
             if (signal.aborted) {
               // The session changed under the save. omp clears the screen after telling extensions,
               // so an immediate notice would be wiped. The timer never holds up an exit.
@@ -391,8 +380,8 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
               if (answer === edit) continue editing;
               if (answer !== again) return stopped;
               if (page) continue comparing;
-            } else if (code === "moved" || await ui.select("Brain did not confirm the save\nIt may be saved. Trying again cannot save it twice.", [again, "Stop · It may be saved"], { signal }) !== again) {
-              return { receipt: { ...own, value: "Not confirmed", warning: true,
+            } else if (code === "moved" || await choose("Brain did not confirm the save\nIt may be saved. Trying again cannot save it twice.", [again], "Stop · It may be saved") !== again) {
+              return { receipt: { ...own, value: "Not confirmed", tone: "warn",
                 detail: `${code === "moved" ? "The workspace changed. " : ""}It may be saved in ${at}. Search there before saving it again.` } };
             }
           }
@@ -428,6 +417,6 @@ function readReceipt(stdout: string, own: Row, personal: boolean, at: string): R
   if (!outcome) return;
   return {
     ...own, value: outcome[0], detail: outcome[1],
-    evidence: [own.value, `Workspace: ${at}`, `ID: ${text(receipt.id)} · revision ${receipt.revision}`, ...(typeof receipt.next_action === "string" ? [`Next: ${text(receipt.next_action)}`] : [])],
+    facts: [own.value, `Workspace: ${at}`, `ID: ${text(receipt.id)} · revision ${receipt.revision}`, ...(typeof receipt.next_action === "string" ? [`Next: ${text(receipt.next_action)}`] : [])],
   };
 }

@@ -23,6 +23,8 @@ Accept `schema_version: 1`, matching `environment`, `harness`, `profile` (omp), 
 `observed_at` and `checks[]`. Each check has `id`, `state`, `reason`, `source` and optionally
 `age_seconds`, `workspace_id` and `action`. An action is a local identifier, never a shell command.
 Treat an unknown schema, missing evidence, bad shape or mismatched scope as inconclusive.
+Within v1 hep may add checks: ignore an `id` you do not know and use the rest. A new `state`,
+`reason` or `source` for an existing `id` needs a plugin that knows it first.
 Do not print raw subprocess output, credentials, private paths or sign-in links.
 
 - `cli.session` can indicate a credential is present, not that it works. `--probe` requests
@@ -43,6 +45,16 @@ Do not print raw subprocess output, credentials, private paths or sign-in links.
 - Registry receipts and Brain configuration do not prove that the harness loaded their content.
   Kiro and Antigravity have diagnostics but no Gateway or Registry installer; Cursor CLI has no
   Gateway installer.
+
+Claude Code's panel runs only `hep doctor`, with `--probe` after a question, `hep workspaces list`,
+`hep version --json --check` and, after a second question, `hep workspaces use <id>`. The omp and Pi panel
+runs `hep doctor` and `hep overview` when it opens, and the commands marked "omp and Pi panel" below when
+the person chooses them. `src/scripts/report.ts` lists the checks they read, with every state, reason
+and source of each. They ignore a check that is not listed and refuse a report that gives a listed one an
+unlisted value, so a new value needs a plugin release first.
+
+Every panel stops hep with one SIGTERM and never SIGKILL. The omp and Pi panel does not read a workspace
+again while a `workspaces use` it stopped is still running.
 
 ### GitHub Copilot CLI
 
@@ -116,6 +128,12 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep brain sync --env <env>` | `brain-init` | exists |
 | `hep brain sync --check --env <env>` | `hepos-brain` | exists. Exit 4: the committed output is out of date |
 | `hep brain context`, `recall`, `scope show /projects/<slug> --json` | `hepos-brain` | exists |
+| `hep overview --env <env> [--project <slug>] --json` | omp and Pi panel, on open and refresh | needs a hep that has it; exit 2 leaves the rows out. One line of `hep.overview/v1`: `spending`, `approvals`, `brain` and `todo`, each with its own `state`. Only `https` addresses under `hep.dev` are opened |
+| `hep login --env <env>` | omp and Pi panel, after a question | exists. The panel reads the address and code from stderr (`open … and confirm the code …`) |
+| `hep install gateway --harness omp\|pi --env <env> [--omp-profile <profile>] --json --dry-run`, then `--yes` | omp and Pi panel, `--yes` after a question that lists `files` | exists |
+| `hep brain scope tree --json --env <env>` | omp and Pi panel (Brain setup) | exists. `scopes[].path` under `/projects/` are the projects to choose from; exit 5 no access |
+| `hep brain init --project <slug> --env <env>`, then `hep brain sync --env <env>` | omp and Pi panel (Brain setup), after one question | exists. The panel lists what changed from `git status` |
+| `hep brain sync --check --env <env>` | omp and Pi panel (Brain) | exists. Exit 4 offers `hep brain sync` |
 | `hep brain capture --help`, then `hep brain scope show /projects/<slug> --json --env <env>` | omp panel (Lesson) | exists. Before the model turn: help without `--compare` means an older hep; exit 5 no Brain access, 3 no such project |
 | `hep brain compare --stdin --json --env <env>`, then `hep brain capture --stdin --compare --json --env <env>` | omp panel (Lesson), after the person confirms | exists. Comparing first gives the proof, so a retry after a lost answer is the same request with the same `operation_id`. Exit 4 with `comparison`, `items` and `considered` asks for new classifications; 2, 3 and 5 saved nothing; any other failure is unconfirmed |
 | `hep brain api GET /v1/workspace --json --env <env>` | omp panel (Lesson), before the send question and before every compare, capture and write | exists. `id` is the workspace of the credential those commands use, a stored Brain key included; `hep workspaces list` gives its name. hep has no flag to require a workspace, so a switch between this read and the next command is not noticed |

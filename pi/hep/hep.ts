@@ -5,9 +5,9 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
-import { readLive } from "./scripts/pi-live.ts";
+import { piActions, type PiContext } from "./scripts/pi-live.ts";
 import { registerPanel, type PanelContext, type PanelHost } from "./scripts/panel.ts";
-type LiveContext = PanelContext & SessionContext & Parameters<typeof readLive>[1];
+type LiveContext = PanelContext & SessionContext & PiContext;
 
 interface ExecResult {
   stdout: string;
@@ -36,7 +36,7 @@ interface AgentStart {
   systemPromptOptions: { sections: Record<string, string> };
 }
 
-type LiveHost = Parameters<typeof readLive>[0];
+type LiveHost = Parameters<typeof piActions>[0];
 interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_shutdown", handler: () => void): void;
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
@@ -174,11 +174,12 @@ export default function hepSessionStart(host: HostAPI): void {
   const key = Symbol.for("hep.pi.reload");
   const runtime = globalThis as typeof globalThis & { [key]?: WeakSet<object> };
   const reloads = runtime[key] ??= new WeakSet<object>();
-  const observe = (ctx: LiveContext, reload?: AbortSignal) =>
-    readLive(host, ctx, "hep", "hepm", "https://gw.mcp.hep.dev/", conflict ?? false, reload);
-  const panel = registerPanel(host, "hep", {
+  const panel = registerPanel<LiveContext>(host, "hep", {
     harness: "pi", environment: "prod", server: "hepm", provider: "hep",
-  }, observe, measure, { beforeReload: ctx => reloads.add(ctx.sessionManager) });
+  }, piActions(host, "hep", "hepm", "https://gw.mcp.hep.dev/", conflict ?? false), measure, {
+    beforeReload: ctx => reloads.add(ctx.sessionManager),
+    project: cwd => brainConfig(cwd)?.project,
+  });
   host.on("session_shutdown", () => { ++session; panel.reset(); });
   const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();

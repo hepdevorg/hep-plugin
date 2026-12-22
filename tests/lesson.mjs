@@ -6,10 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { saveLesson } from "../src/scripts/lesson.ts";
-import { registerPanel } from "../src/scripts/panel.ts";
 
-const target = { harness: "omp", profile: "work", provider: "hep-qa-infra", server: "hep-qa:hepm", environment: "qa" };
-const live = { model: "2 listed", modelDetail: "", gatewayLoaded: true, catalogSize: 2, mcp: "3 enabled", mcpDetail: "", mcpReady: true };
 const session = "0193f0b2-7c1e-7c9a-a1b2-1234567890ab";
 const one = "99999999-1111-2222-3333-444444444444", two = "99999999-1111-2222-3333-555555555555";
 const draft = `Title: Retry with the same key
@@ -28,7 +25,7 @@ const entry = (id, title, scope = "/projects/launch", revision = 2) =>
   ({ id, revision, path: `${scope}/learnings/old.md`, title, body: `Body of ${title}\nsecond line`, score: {} });
 
 // `replies` holds each hep subcommand's answers in order: [exit code, JSON].
-function fixture(t, { replies = {}, reply = draft, answers = [], edits = [], confirms = [], keys = [], config = { project: "launch" } } = {}) {
+function fixture(t, { replies = {}, reply = draft, answers = [], edits = [], confirms = [], config = { project: "launch" } } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), "hep-lesson-"));
   const path = process.env.PATH;
   process.env.PATH = `${cwd}:/usr/bin:/bin`;
@@ -42,7 +39,6 @@ function fixture(t, { replies = {}, reply = draft, answers = [], edits = [], con
   }
   writeFileSync(join(cwd, "hep"), `#!/bin/sh
 cd '${cwd}'
-[ "$1" = doctor ] && exit 2
 name=$2; [ "$3" = --help ] && name=capture-help
 echo "$@" >> log
 if [ "$1" = workspaces ]; then
@@ -59,51 +55,54 @@ if [ "$name" = api ] && [ ! -f "api.$n" ]; then echo '{"id":"'$(cat workspace)'"
 exit "$code"
 `, { mode: 0o700 });
 
-  const seen = { screens: [], notices: [], asked: [], turns: [], editors: [], status: [], model: { provider: "hep-qa-infra", id: "gpt-9-2026-01-02" } };
-  let cmd, prompt = "unsent text";
-  const { reset } = registerPanel({ registerCommand(_, c) { cmd = c; } }, "hep-qa", target, async () => live, async () => s => s.length,
-    { lesson: saveLesson("hep-qa", "qa", () => config) });
-  const theme = { fg: (_, s) => s, bold: s => s };
-  // From the Brain row, down once and Enter twice starts it. Then each screen takes its own keys, or Escape.
-  const presses = [["\x1b[B", "\r", "\r"], ...keys];
-  const ui = {
-    notify(s) { seen.notices.push(s); }, setStatus(_, s) { if (s) seen.status.push(s); },
-    getEditorText: () => prompt, setEditorText(s) { prompt = s; },
-    async custom(factory) {
-      const { promise, resolve } = Promise.withResolvers();
-      const view = factory({ requestRender() {}, size: () => ({ rows: 40 }) }, theme, {}, resolve);
-      const shown = view.render(80).join("\n");
-      seen.screens.push(shown);
-      if (!shown.includes("Esc Cancel")) for (const key of presses.shift() ?? ["\x1b"]) { view.handleInput(key); seen.screens.push(view.render(80).join("\n")); }
-      else if (ctx.cancelWait && shown.includes(ctx.cancelWait)) view.handleInput("\x1b");
-      try { return await promise; } finally { view.dispose(); }
-    },
-    async confirm(title, detail) {
-      seen.asked.push(`${title}\n${detail}`);
-      const answer = confirms.length ? confirms.shift() : true;
-      return typeof answer === "function" ? answer() : answer;
-    },
-    async select(title, options) {
-      seen.asked.push([title, ...options].join("\n"));
-      let answer = answers.shift();
-      if (typeof answer === "function") answer = answer();
-      const label = options.find(o => answer && o.startsWith(answer));
-      assert.ok(!answer || label, `“${answer}” is not offered in: ${options.join(" | ")}`);
-      return label;
-    },
-    async editor(title, text) { seen.editors.push({ title, text }); const next = edits.length ? edits.shift() : s => s; return next?.(text); },
-  };
+  const seen = { asked: [], turns: [], editors: [], said: [], outside: 0, model: { provider: "hep-qa-infra", id: "gpt-9-2026-01-02" } };
+  const abort = new AbortController();
+  let notices = [], result;
   const ctx = {
-    cwd, ui, hasUI: true, mode: "tui", models: { current: () => seen.model },
+    cwd, mode: "tui", hasUI: true, models: { current: () => seen.model },
     sessionManager: { getSessionId: () => session, getBranch: () => [{ type: "message" }] },
     async runEphemeralTurn(options) { seen.turns.push(options); return {
       replyText: await (typeof reply === "function" ? reply(options) : reply), assistantMessage: { provider: seen.model.provider, model: seen.model.id },
     }; },
+    ui: {
+      notify(s) { notices.push(s); },
+      async editor(title, text) { assert.equal(seen.outside, 1, "the panel has to leave the screen to omp's editor"); seen.editors.push({ title, text }); const next = edits.length ? edits.shift() : s => s; return next?.(text); },
+    },
   };
+  // What the panel gives a row, answered by the test.
+  const control = {
+    signal: abort.signal,
+    async page({ title, head, lines = [], options = [] }) {
+      seen.asked.push([title === "Save a lesson" ? undefined : title, head, ...lines, ...options.map(o => o.note ? `${o.label} · ${o.note}` : o.label)].filter(Boolean).join("\n"));
+      let answer = answers.shift();
+      if (typeof answer === "function") answer = answer();
+      const option = options.find(o => answer && o.label.startsWith(answer));
+      assert.ok(!answer || option, `“${answer}” is not offered in: ${options.map(o => o.label).join(" | ")}`);
+      return option?.id;
+    },
+    async ask(title, lines, yes) {
+      seen.asked.push([title, ...lines, yes].join("\n"));
+      const answer = confirms.length ? confirms.shift() : true;
+      return (typeof answer === "function" ? answer() : answer) === true;
+    },
+    async run(_, work) {
+      const step = new AbortController(), canceled = Promise.withResolvers();
+      const running = work(AbortSignal.any([abort.signal, step.signal]), head => {
+        seen.said.push(head);
+        if (ctx.cancelWait && head.includes(ctx.cancelWait)) { ctx.cancelWait = undefined; setTimeout(() => { step.abort(); canceled.resolve(undefined); }, 150); }
+      });
+      abort.signal.addEventListener("abort", () => canceled.resolve(undefined));
+      return Promise.race([running, canceled.promise]);
+    },
+    async outside(work) { seen.outside++; try { return await work(); } finally { seen.outside--; } },
+  };
+  const lesson = saveLesson("hep-qa", "qa", () => config);
   const log = () => existsSync(join(cwd, "log")) ? readFileSync(join(cwd, "log"), "utf8") : "";
   const where = () => readFileSync(join(cwd, "where"), "utf8").split("\n").filter(line => /^(?:compare|capture|write) /.test(line));
   return {
-    ...seen, seen, ctx, log, cwd, move, where, reset, run: () => cmd.handler("brain", ctx), get prompt() { return prompt; },
+    ...seen, seen, ctx, log, cwd, move, where, notices, reset: () => abort.abort(), row: () => lesson.row(ctx),
+    run: async () => { result = await lesson.save(ctx, control); }, 
+    end: () => { const row = result.receipt ?? result.row; return [row && `${row.label} ${row.value} · ${row.detail}`, ...(row?.facts ?? []), row?.command, result.notice].filter(Boolean).join("\n"); },
     sent: (name, n) => { const s = readFileSync(join(cwd, `${name}.stdin.${n}`), "utf8"); return name === "write" ? s : JSON.parse(s); },
     count: name => log().split("\n").filter(line => line.startsWith(`brain ${name} --stdin`) || line.startsWith(`brain ${name} /`)).length,
   };
@@ -126,9 +125,8 @@ test("a confirmed lesson costs one turn, is compared first and is reported as pr
   assert.deepEqual([sent.session_id, sent.harness, sent.comparison, sent.considered], [session, "omp", "proof-1", []]);
   assert.equal(sent.model, "hep-qa-infra/gpt-9", "Brain refuses a date, even in the model ID");
   assert.match(f.log(), /brain capture --stdin --compare --json --env qa/);
-  assert.match(f.screens.at(-1), /Lesson +Recorded · Provisional/);
-  assert.match(f.screens.at(-1), /Not accepted yet/);
-  assert.equal(f.prompt, "unsent text");
+  assert.match(f.end(), /Lesson +Recorded · Provisional/);
+  assert.match(f.end(), /Not accepted yet/);
   assert.deepEqual(f.notices, []);
 });
 
@@ -145,8 +143,7 @@ for (const [where, { turns, ...options }] of Object.entries(exits)) {
     await f.run();
     assert.equal(f.turns.length, turns);
     assert.doesNotMatch(f.log(), /--stdin|brain write/);
-    assert.match(f.screens.at(-1), /Canceled · Nothing sent to Brain/);
-    assert.equal(f.prompt, "unsent text");
+    assert.match(f.end(), /Canceled · Nothing sent to Brain/);
   });
 }
 
@@ -157,7 +154,7 @@ test("Escape during the draft stops the turn", async t => {
   await f.run();
   assert.ok(aborted);
   assert.deepEqual(f.editors, []);
-  assert.match(f.screens.at(-1), /Canceled · Nothing sent/);
+  assert.match(f.end(), /Canceled · Nothing sent/);
 });
 
 for (const [why, reply, notice] of [
@@ -170,8 +167,8 @@ for (const [why, reply, notice] of [
     await f.run();
     assert.deepEqual(f.editors, []);
     assert.doesNotMatch(f.log(), /--stdin/);
-    assert.match(f.screens.at(-1), notice);
-    assert.doesNotMatch(f.screens.join(), /private upstream/);
+    assert.match(f.end(), notice);
+    assert.doesNotMatch(f.end(), /private upstream/);
   });
 }
 
@@ -181,13 +178,12 @@ for (const [why, replies, value] of [
   ["an unreadable project", { scope: [[3, ""]] }, /Project not found/],
 ]) {
   test(`${why} is found before a model turn and offers the skill`, async t => {
-    const f = fixture(t, { replies, keys: [["\r", "\r"], ["\x1b"]] });
+    const f = fixture(t, { replies });
     await f.run();
     assert.equal(f.turns.length, 0);
     assert.deepEqual(f.asked, []);
-    assert.match(f.screens.join("\n"), value);
-    assert.match(f.screens.at(-1), /Draft kept · Run \/skill:hep-qa-brain separately/);
-    assert.equal(f.prompt, "unsent text");
+    assert.match(f.end(), value);
+    assert.match(f.end(), /\/skill:hep-qa-brain/);
   });
 }
 
@@ -201,8 +197,9 @@ for (const [why, change, value] of [
     const f = fixture(t, why === "no .brain.yaml" ? { config: null } : why.includes("unusable") ? { config: {} } : {});
     change(f);
     await f.run();
-    assert.match(f.screens[0], value);
-    assert.match(f.screens.join("\n"), /\/skill:hep-qa-brain/);
+    assert.match(f.row().value, value);
+    assert.equal(f.row().command, "/skill:hep-qa-brain");
+    assert.equal(f.turns.length, 0);
     assert.equal(f.log(), "");
   });
 }
@@ -210,16 +207,14 @@ for (const [why, change, value] of [
 test("the person classifies every similar entry, with only the answers Brain accepts", async t => {
   const f = fixture(t, {
     replies: { compare: [[0, similar([entry(one, "Old retry"), entry(two, "Company retry", "/company", 7)])]] },
-    answers: ["Project launch", "Contradicts it", "Builds on it"],
+    answers: ["Project launch", "Old retry", "Contradicts it", "Company retry", "Builds on it"],
     edits: [s => s, () => "call bob@example.com", () => "The key expired and the retry charged twice"],
-    keys: [["\r", "\r"], ["\r", "\r"], ["\x1b"]],
   });
   await f.run();
-  const list = f.screens.find(s => s.includes("Similar entries"));
-  assert.match(list, /Not saved yet · 2 to classify/);
-  assert.match(list, /> 1 of 2/);
-  assert.doesNotMatch(list, /Same ·|Unrelated ·|v Verify|r Refresh/);
-  assert.match(f.screens.join("\n"), /Body of Old retry\n second line/);
+  const list = f.asked.find(s => s.startsWith("Similar entries"));
+  assert.match(list, /Not saved yet · 2 to compare/);
+  assert.doesNotMatch(list, / · (?:Same|Unrelated|Builds on|Contradicts)/, "no answer is suggested");
+  assert.match(f.asked.join("\n"), /Body of Old retry\nsecond line/);
   // A dispute belongs in the entry's own scope, and one of several in another scope cannot be the same.
   const questions = f.asked.filter(s => s.startsWith("How does it compare"));
   assert.match(questions[0], /Same lesson.*Contradicts it/s);
@@ -232,10 +227,10 @@ test("the person classifies every similar entry, with only the answers Brain acc
 });
 
 test("stopping at the similar entries saves nothing", async t => {
-  const f = fixture(t, { replies: { compare: [[0, similar([entry(one, "Old retry")])]] }, answers: ["Company"], keys: [["\x1b"]] });
+  const f = fixture(t, { replies: { compare: [[0, similar([entry(one, "Old retry")])]] }, answers: ["Company"] });
   await f.run();
   assert.equal(f.count("capture"), 0);
-  assert.match(f.screens.at(-1), /Stopped · Nothing saved to Brain/);
+  assert.match(f.end(), /Stopped · Nothing saved to Brain/);
 });
 
 test("an entry that changed while saving is classified again under the same operation ID", async t => {
@@ -243,16 +238,16 @@ test("an entry that changed while saving is classified again under the same oper
     { status: "needs_reconsideration", comparison: "proof-2", considered: [{ id: one, revision: 2, relationship: "unrelated" }] });
   const f = fixture(t, {
     replies: { compare: [[0, similar([entry(one, "Old retry")])]], capture: [[4, changed], [0, { ...recorded, status: "linked" }]] },
-    answers: ["Project launch", "Unrelated", "Same lesson"], keys: [["\r", "\r"], ["\r", "\r"], ["\x1b"]],
+    answers: ["Project launch", "Old retry", "Unrelated", "New retry", "Same lesson"],
   });
   await f.run();
-  assert.match(f.screens.join("\n"), /Brain changed · 1 to classify/);
+  assert.match(f.asked.join("\n"), /Brain changed · 1 to compare/);
   const [first, second] = [f.sent("capture", 1), f.sent("capture", 2)];
   assert.equal(second.operation_id, first.operation_id);
   assert.equal(second.document, first.document);
   assert.equal(second.comparison, "proof-2");
   assert.deepEqual(second.considered.map(c => c.relationship), ["unrelated", "duplicate"]);
-  assert.match(f.screens.at(-1), /Linked · No new entry/);
+  assert.match(f.end(), /Linked · No new entry/);
 });
 
 test("a refusal keeps the draft for editing and resubmits the same operation", async t => {
@@ -272,15 +267,15 @@ test("canceling after Brain has seen the lesson does not claim nothing was sent"
   const f = fixture(t, { replies: { compare: [[2, ""]] }, answers: ["Company", "Edit"], edits: [s => s, undefined] });
   await f.run();
   assert.equal(f.count("capture"), 0);
-  assert.match(f.screens.at(-1), /Stopped · Nothing saved to Brain/);
+  assert.match(f.end(), /Stopped · Nothing saved to Brain/);
 });
 
 test("a lost answer is retried unchanged, and never reported as unsaved", async t => {
   const f = fixture(t, { replies: { capture: [[1, ""], [5, ""]] }, answers: ["Company", "Try again", "Stop"] });
   await f.run();
   assert.deepEqual(f.sent("capture", 2), f.sent("capture", 1));
-  assert.match(f.screens.at(-1), /Lesson +Not confirmed/);
-  assert.doesNotMatch(f.screens.at(-1), /Nothing s/);
+  assert.match(f.end(), /Lesson +Not confirmed/);
+  assert.doesNotMatch(f.end(), /Nothing s/);
 });
 
 test("secrets cannot be sent, other findings only on purpose", async t => {
@@ -304,7 +299,7 @@ test("private memory is written to its own path without a comparison", async t =
   assert.match(f.log(), /brain write \/me\/learnings\/lesson-([0-9a-f]{8})\.md --idempotency-key \1[0-9a-f-]+ --json --env qa/);
   assert.doesNotMatch(f.log(), /retry/i);
   assert.match(f.sent("write", 1), /title: "Retry with the same key"[^]*on 2026-12-01/);
-  assert.match(f.screens.at(-1), /Saved · Private/);
+  assert.match(f.end(), /Saved · Private/);
 });
 
 test("an incomplete lesson goes back to the editor with the person's text", async t => {
@@ -331,8 +326,8 @@ test("a workspace that moves after the send question gets nothing until the pers
 
 test("a workspace that moves while the person compares entries stops the capture", async t => {
   const f = fixture(t, {
-    replies: { compare: [[0, similar([entry(one, "Old retry", "/company")])]] }, keys: [["\r", "\r"], ["\x1b"]],
-    answers: ["Company", "Unrelated", undefined], confirms: [true, true, () => { f.move(beta); return true; }],
+    replies: { compare: [[0, similar([entry(one, "Old retry", "/company")])]] },
+    answers: ["Company", "Old retry", "Unrelated", undefined], confirms: [true, true, () => { f.move(beta); return true; }],
   });
   await f.run();
   assert.deepEqual(f.where(), [`compare ${acme}`]);
@@ -345,7 +340,7 @@ for (const [audience, name] of [["Company", "capture"], ["Private", "write"]]) {
     await f.run();
     assert.deepEqual(f.where().filter(line => line.startsWith(name)), [`${name} ${acme}`]);
     assert.equal(f.asked.filter(s => s.startsWith("Brain did not confirm the save")).length, 1);
-    assert.match(f.screens.at(-1), /Not confirmed[^]*The workspace changed\. It may be saved in Acme/);
+    assert.match(f.end(), /Not confirmed[^]*The workspace changed\. It may be saved in Acme/);
   });
 }
 
@@ -390,16 +385,6 @@ test("a fenced reply opens without its fence, an unclear one opens as the model 
   assert.equal(unclear.editors[0].text, `Here it is.\n${draft}`);
 });
 
-test("a failed check is forgotten on refresh, a save result is not", async t => {
-  const failed = fixture(t, { replies: { scope: [[5, ""]] }, keys: [["r"], ["\x1b"]] });
-  await failed.run();
-  assert.match(failed.screens.at(-3), /No Brain access/);
-  assert.match(failed.screens.at(-1), /Lesson +Save a lesson/);
-  const saved = fixture(t, { answers: ["Company"], keys: [["r"], ["\x1b"]] });
-  await saved.run();
-  assert.match(saved.screens.at(-1), /Lesson +Recorded · Provisional/);
-});
-
 test("a model that changes under the question is asked about again, and the lesson names the one that wrote it", async t => {
   const f = fixture(t, { answers: ["Company"], confirms: [() => { f.seen.model = { provider: "other", id: "big" }; return true; }] });
   await f.run();
@@ -431,9 +416,9 @@ test("an answer a new entry rules out is asked for again", async t => {
       compare: [[0, similar([company])]],
       capture: [[4, similar([company, entry(two, "New retry")], { comparison: "proof-2", considered: [{ id: one, revision: 2, relationship: "duplicate" }] })], [0, recorded]],
     },
-    answers: ["Project launch", "Same lesson", "Builds on it", "Unrelated"], keys: [["\r", "\r"], ["\r", "\r"], ["\r", "\r"], ["\x1b"]],
+    answers: ["Project launch", "Company retry", "Same lesson", "Company retry", "Builds on it", "New retry", "Unrelated"],
   });
   await f.run();
-  assert.match(f.screens.join("\n"), /Brain changed · 2 to classify/);
+  assert.match(f.asked.join("\n"), /Brain changed · 2 to compare/);
   assert.deepEqual(f.sent("capture", 2).considered.map(c => c.relationship), ["refines", "unrelated"]);
 });

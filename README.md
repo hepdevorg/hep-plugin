@@ -78,6 +78,30 @@ refuses it in `claude -p`, subagents included. To allow it, add `Bash(hep brain 
 `permissions.allow` in your user settings, or `Bash(~/.local/bin/hep brain recall *)` where `hep` is not on
 `PATH`. It only reads.
 
+`/hep` (`/hep-qa` on QA) opens a panel beside the transcript, or above the prompt in a narrower terminal,
+without a model turn: workspace, hep sign-in, Gateway and model, hepm, Registry, Brain reads and updates,
+opened on the one thing to repair. Add `doctor`, `setup`, `workspace`, `registry` or `brain` to jump to a
+section. In the terminal, arrow keys move, Enter reviews, Esc goes back one level, `r` refreshes and `v`
+verifies workspace access with permission. Switching the CLI workspace asks first and affects every CLI
+terminal in that environment, not the Gateway or hepm grants. A switch you cancel midway can still happen:
+the panel then forgets the workspace, and neither verifies nor switches again until hep ends. A prepared
+command such as `/mcp` is never submitted and never replaces a draft. Nothing the panel shows is sent to the
+model.
+
+The panel is an optional [mod](https://code.claude.com/docs/en/plugins/mods/overview), code that runs in
+Claude Code with your permissions; `claude plugin validate` on the plugin lists what it calls. It needs
+Claude Code 2.1.337 or later; 2.1.333 to 2.1.336, and `claude -p`, print the same facts as text that Claude
+does not read. Where mods are off (an older version, `disableAllHooks`, `--safe-mode`, `--bare`, or your
+organization's policy) there is no `/hep`, and Claude Code can take that text as an ordinary prompt. The
+skills keep working, and `/hep:doctor` or `hep doctor --harness claude-code --env prod` in a terminal
+answers the same question. Anthropic documents panels for the Desktop app's local sessions and for the VS
+Code extension 2.1.299 or later, where you click instead of pressing keys; we have tested the terminal.
+Desktop's WSL sessions load no plugins.
+
+After `/plugin update hep@hepos` run `/reload-plugins`: the panel, skills and hooks are the new
+version's and the conversation goes on. Settings that `hep install` changes need neither that nor a
+restart: Claude Code applies them to the running session, except the default model (use `/model`).
+
 ### omp
 
 omp installs the same marketplace natively, from a shell:
@@ -91,17 +115,36 @@ omp plugin install hep@hepos
 the marketplace's omp catalog, `.omp-plugin/marketplace.json`, which installs `omp/hep`: the skills
 named `hep-<skill>`, hepm and a session-start extension. Plugins are per omp profile: run both commands
 once in each profile (`omp --profile <name> plugin …`, or with `OMP_PROFILE` set). Start omp in that
-profile. Check `/mcp list`, then `/mcp test hep:hepm` for a live check. If sign-in is required use
-`/mcp reauth hep:hepm`. `/skill:hep-setup` targets this profile for the Gateway and Registry agents.
-Restart the same profile after changing the Gateway extension; use `/login hep` and `/switch`.
+profile and open `/hep` (`/hep-qa` on QA), which signs in to hepm and the Gateway and can set the Gateway
+up. The same steps exist as omp commands: `/mcp test hep:hepm`, `/mcp reauth hep:hepm`, `/login hep`
+and `/switch`. `/skill:hep-setup` targets this profile for the Gateway and Registry agents. Restart the
+same profile after installing or changing the Gateway extension.
 
-Open `/hep` or `/hep-qa` before choosing a model. Add `doctor`, `setup`, `workspace`, `registry`
-or `brain` to jump to a section. With a draft open, use Ctrl+Alt+H (QA: Ctrl+Alt+J) in a terminal
-that delivers the chord. Arrow keys move, Enter reviews a repair, Esc goes back and `r` refreshes
-local evidence. Select Workspace or press `v` to verify access with permission. Switching affects
-all CLI terminals in that environment, not independent Gateway or hepm grants. Preparing a native
-command never submits it or replaces an existing draft. Use the scoped terminal picker for Registry
-agents; only hep writes configuration. No panel opens in automation.
+The panel shows your spending first, then what needs you, then Brain and the connections. It
+works before you choose a model and makes no model request. Add `doctor`, `setup`, `workspace`,
+`registry` or `brain` to open it on that row. With a draft open, use Ctrl+Alt+H (QA: Ctrl+Alt+J) in a
+terminal that delivers the chord. Arrow keys move, Enter does what the row offers, → shows its details,
+`r` reads everything again and Esc goes back or stops the step under way.
+
+- **It does the step itself where omp lets it.** It asks first when a step opens your browser to sign in,
+  writes files, spends a model turn, shares something or changes a setting other terminals use. On an omp
+  without the needed API it puts the command in the prompt instead, never over a draft.
+- **hepm:** signing in uses omp's own OAuth and brings the tools into the running session. The panel does
+  this only for the server name and address the plugin ships. omp may ask your model once for a one-line
+  hint when more than a dozen tools arrive, as it does after `/mcp reauth`.
+- **Brain:** *Set up* suggests the project that matches the repository, names the files, asks once, runs
+  `hep brain init` and `hep brain sync`, and lists what to commit. It never replaces a `.brain.yaml`.
+- **Spend** has today, this month and your budget from hepos, for every tool you use. *This session* below it
+  is omp's own count and never part of those amounts: it says when the
+  session, or part of it, went around hepos. "+" marks an amount that leaves out requests without a known
+  price, which an older hep does not give for hepos models.
+- **Approvals, decisions and spending** come from `hep overview`. With an older hep those rows are absent.
+  A part that did not answer says so instead of showing a number.
+- **Workspace:** a switch affects every CLI terminal of that environment, not the Gateway or hepm. After
+  one you cancel midway, nothing is said about the workspace until hep has ended.
+- **Registry agents** still need hep's picker in a terminal, because hep has no other list of them.
+
+Only hep and omp write configuration. No panel opens in automation.
 
 The **Lesson** row (`/hep brain`) saves a lesson from the session to Brain. It needs `.brain.yaml` in the
 checkout and a hep with `brain capture`; otherwise it offers `/skill:hep-brain`. After you agree, one model
@@ -138,8 +181,9 @@ for the Gateway, Registry skills or Brain. After an extension change use `/reloa
 then `/login` for the `hep` provider and `/model` for selection. As in omp, hep's Gateway
 extension lists the models live, so there is no Model refresh.
 
-Run `/hep` (`/hep-qa` on QA) for the same model-free panel and sections as omp. On the Gateway
-row, press Enter then `l` to review reloading Pi. After confirmation, an idle session reloads
+Run `/hep` (`/hep-qa` on QA) for the same panel as omp. Pi gives extensions no way to test an MCP server
+or to sign in, so those two rows put `/mcp` or `/login` in the prompt; the Lesson row is omp's only. To
+reload Pi, press → on the Gateway row. After confirmation, an idle session reloads
 its extensions, refreshes the configured Gateway provider and waits up to five seconds for
 the catalog and hepm tools before showing the new session. If hepm takes longer, the row
 updates when discovery finishes. Check `/mcp` in the running session for disabled servers,
@@ -625,7 +669,7 @@ Update checks run in the background; a later start can report a newer release. I
 Copilot CLI a configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
 changes and incomplete checks prevent that refresh. A timeout does not count as success.
 
-- **omp and Pi:** interactive startup and `/new` show notices to you, not as hidden messages for
+- **omp and Pi:** interactive startup and `/new` show short notices to you, only when something needs you, which name the panel (`/hep`), not as hidden messages for
   a later turn. Resuming, forking or reloading does not repeat offers. State lives under
   `$XDG_STATE_HOME/hep-plugin/<harness>-<plugin>/` (default `~/.local/state/…`).
 - **OpenCode:** the first request of a new top-level session can receive a setup note. Later
@@ -664,8 +708,9 @@ src/                              the Plugin source; edit only here
   plugin.json                       hep's Claude Code manifest: name and version
   omp-marketplace.json              the omp catalog, without sources and versions
   hooks/hooks.json                  Claude Code's hooks
+  hooks/panel.ts                    Claude Code's /hep panel (a template)
   scripts/                          session-start, the Brain line (brain-line, subagent), task recall, the commit note, brain-decline (Claude Code only)
-  extension.ts                      the omp and Pi extension (a template); only omp gets scripts/lesson.ts
+  extension.ts                      the omp and Pi extension (a template). scripts/hub.ts words their panel, panel-view.ts draws it, panel.ts runs its steps; only omp gets lesson.ts
   opencode.ts                       the OpenCode plugin's server part (a template)
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)
   copilot/, cursor/                 native manifest, MCP server and hook templates
@@ -702,7 +747,8 @@ for omp, `pi/<plugin>` for Pi, `opencode/<plugin>` for OpenCode, `codex/<plugin>
 `env`, `scripts/session-start` and the skills, and except in Pi, OpenCode, Kiro and Antigravity its
 `.mcp.json` (hepm at the environment's URL, in Codex named `hepm` or `hepm-qa`); for
 Claude Code also `.claude-plugin/plugin.json` (`hep-qa`'s named `hep-qa` and without a `version`, so
-Claude Code follows `main` by commit SHA), `hooks/hooks.json` and `brain-decline`; for omp and Pi
+Claude Code follows `main` by commit SHA), `hooks/hooks.json`, the panel `hooks/panel.ts` with the report
+reader and wording it shares with omp and Pi, and `brain-decline`; for omp and Pi
 `package.json` and the extension `<plugin>.ts`; for OpenCode `package.json` and `server.ts` from
 `src/opencode.ts`; for Codex `.codex-plugin/plugin.json` (from `src/plugin.json`, `hep-qa`'s without a
 `version`) and `hooks/hooks.json`; for Kiro the Agent Plugins 1.1 `plugin.json`
@@ -723,7 +769,7 @@ Own skills are templates. `{{name}}` is replaced by a value of the plugin being 
 Cursor CLI, Hermes and OpenClaw), `brain_guidance` (the system prompt text of Hermes and OpenClaw),
 `hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `accounts_console` (hepos
 Accounts' console origin), `provider` (the Gateway's
-model provider, `hep` or `hep-qa-infra`), `data` (the session start's
+model provider, `hep` or `hep-qa-infra`), `gateway_prod` and `gateway_qa` (the Gateways' origins), `data` (the session start's
 data directory), `harness_config` and `plugin_update`, except in Kiro and Antigravity `registry_kinds`,
 in Pi and OpenCode `gateway_target` and `gateway_module`, in omp, Pi, Cursor CLI, Hermes and OpenClaw
 `registry_flag`, and in Copilot CLI, Cursor CLI, Kiro and
@@ -790,7 +836,7 @@ make check   # the plugins are current, scripts/validate, tests/run, perl -c and
 ```
 
 `tests/run` runs the hook against fake `hep` executables and local git repositories, with no network,
-loads the omp and Pi extensions and the OpenCode plugin into fake omp, Pi and OpenCode APIs, and tests the generator, `scripts/validate`
+loads the omp and Pi extensions, the OpenCode plugin and the Claude Code panel into fake APIs, and tests the generator, `scripts/validate`
 (against a fake `claude`) and the release flow. It needs `python3`, `perl`, `git` and Node.js 22.18 or
 later. `tests/run tests/<file>.sh` runs one file. Set `HERMES_PYTHON` to the Python of a Hermes Agent
 1.0.8 install to also load the plugins in the real Hermes; without it, as in CI, those tests are skipped.

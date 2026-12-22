@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { diagnose, runHep } from "../src/scripts/diagnostics.ts";
+import { diagnose, runHep, startHep } from "../src/scripts/diagnostics.ts";
 
 const omp = { harness: "omp", environment: "qa", profile: "work" };
 const pi = { harness: "pi", environment: "prod" };
@@ -113,6 +113,33 @@ test("invalid scope, schema or check discards the entire report", async (t) => {
   assert.deepEqual(await diagnose(omp, f.cwd, signal), { status: "incompatible", checks: new Map() });
 });
 
+test("checks a newer hep adds are ignored, and never loosen the known ones", async (t) => {
+  const f = fixture(t);
+  f.install();
+  const access = { id: "brain.access", state: "not_applicable", reason: "no_installer", source: "cli" };
+  const future = { id: "future.check", state: "ok", reason: "private", source: "private", workspace_id: "private", age_seconds: -1 };
+  const { id, ...known } = session;
+  f.report(omp, [access, session, future]);
+  assert.deepEqual(await diagnose(omp, f.cwd, signal), { status: "ok", checks: new Map([[id, known]]) });
+  for (const checks of [[access], [access, { ...session, reason: "private" }], [access, session, session]]) {
+    f.report(omp, checks);
+    assert.deepEqual(await diagnose(omp, f.cwd, signal), { status: "incompatible", checks: new Map() });
+  }
+});
+
+test("a probe a service does not offer yet is evidence of nothing else", async (t) => {
+  const f = fixture(t);
+  f.install();
+  const missing = { id: "gateway.workspace", state: "unavailable", reason: "unsupported_by_service", source: "gateway" };
+  const comparison = { id: "gateway.comparison", state: "unknown", reason: "insufficient_evidence", source: "comparison" };
+  f.report(omp, [session, missing, comparison]);
+  const { status, checks } = await diagnose(omp, f.cwd, signal, true);
+  assert.equal(status, "ok");
+  assert.equal(checks.get("gateway.workspace").reason, "unsupported_by_service");
+  f.report(omp, [session, missing, { ...comparison, state: "ok", reason: "match" }]);
+  assert.equal((await diagnose(omp, f.cwd, signal, true)).status, "incompatible");
+});
+
 test("missing, older, interrupted and failing commands stay distinct and do not retry", async (t) => {
   const f = fixture(t);
   assert.equal((await diagnose(omp, f.cwd, signal)).status, "missing");
@@ -149,4 +176,18 @@ test("a timeout or an abort returns at once and lets hep store a rotated sign-in
     assert.ok(existsSync(join(f.cwd, "stored")));
     rmSync(join(f.cwd, "stored"));
   }
+});
+
+test("hep gets one signal however often it is stopped, and one line is its whole answer", async (t) => {
+  const f = fixture(t);
+  f.install("trap 'echo x >> signals' TERM\necho first; echo second\nfor i in 1 2 3 4 5 6; do /bin/sleep 0.1; done");
+  const stop = new AbortController();
+  const started = startHep(["overview"], f.cwd, stop.signal, 200, undefined, { line: true });
+  assert.deepEqual(await started.result, { code: 0, stdout: "first" });
+  stop.abort();
+  await started.exited;
+  const late = startHep([], f.cwd, AbortSignal.any([AbortSignal.timeout(350)]), 200);
+  assert.equal((await late.result).code, -2);
+  await late.exited;
+  assert.equal(readFileSync(join(f.cwd, "signals"), "utf8"), "x\nx\n");
 });

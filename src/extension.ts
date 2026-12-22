@@ -5,14 +5,15 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
-import { readLive } from "./scripts/{{harness}}-live.ts";
 {{#if omp}}
+import { ompActions, type OmpContext } from "./scripts/omp-live.ts";
 import { registerPanel, type PanelHost } from "./scripts/panel.ts";
 import { saveLesson, type LessonContext } from "./scripts/lesson.ts";
-type LiveContext = LessonContext & SessionContext & Parameters<typeof readLive>[1];
+type LiveContext = LessonContext & SessionContext & OmpContext;
 {{else}}
+import { piActions, type PiContext } from "./scripts/pi-live.ts";
 import { registerPanel, type PanelContext, type PanelHost } from "./scripts/panel.ts";
-type LiveContext = PanelContext & SessionContext & Parameters<typeof readLive>[1];
+type LiveContext = PanelContext & SessionContext & PiContext;
 {{/if}}
 
 interface ExecResult {
@@ -52,7 +53,7 @@ interface AgentStart {
 {{/if}}
 }
 
-type LiveHost = Parameters<typeof readLive>[0];
+type LiveHost = Parameters<typeof {{harness}}Actions>[0];
 interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_shutdown", handler: () => void): void;
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
@@ -214,7 +215,6 @@ export default function hepSessionStart(host: HostAPI): void {
   let session = 0;
 {{#if omp}}
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
-  const conflict = false;
   const measure = async () => (s: string) => Bun.stringWidth(s);
   // Discovery cannot renew expired access. A successful assistant message
   // means omp has usable credentials again. Repair only this stale catalog,
@@ -245,20 +245,18 @@ export default function hepSessionStart(host: HostAPI): void {
   const runtime = globalThis as typeof globalThis & { [key]?: WeakSet<object> };
   const reloads = runtime[key] ??= new WeakSet<object>();
 {{/if}}
-{{#if omp}}
-  const observe = (ctx: LiveContext) => readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict);
-{{else}}
-  const observe = (ctx: LiveContext, reload?: AbortSignal) =>
-    readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict ?? false, reload);
-{{/if}}
-  const panel = registerPanel(host, "{{plugin}}", {
+  const panel = registerPanel<LiveContext>(host, "{{plugin}}", {
     harness: "{{harness}}", environment: "{{env}}", server: "{{hepm}}", provider: "{{provider}}",
 {{#if omp}}
     profile,
-  }, observe, measure, { lesson: saveLesson("{{plugin}}", "{{env}}", brainConfig) });
+  }, ompActions(host, "{{provider}}", "{{hepm}}", "{{hepm_url}}"), measure, {
+    lesson: saveLesson("{{plugin}}", "{{env}}", brainConfig),
 {{else}}
-  }, observe, measure, { beforeReload: ctx => reloads.add(ctx.sessionManager) });
+  }, piActions(host, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict ?? false), measure, {
+    beforeReload: ctx => reloads.add(ctx.sessionManager),
 {{/if}}
+    project: cwd => brainConfig(cwd)?.project,
+  });
   host.on("session_shutdown", () => { ++session; panel.reset(); });
   const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();
