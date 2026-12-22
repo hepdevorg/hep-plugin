@@ -23,6 +23,8 @@ Accept `schema_version: 1`, matching `environment`, `harness`, `profile` (omp), 
 `observed_at` and `checks[]`. Each check has `id`, `state`, `reason`, `source` and optionally
 `age_seconds`, `workspace_id` and `action`. An action is a local identifier, never a shell command.
 Treat an unknown schema, missing evidence, bad shape or mismatched scope as inconclusive.
+Within v1 hep may add checks: ignore an `id` you do not know and use the rest. A new `state`,
+`reason` or `source` for an existing `id` needs a plugin that knows it first.
 Do not print raw subprocess output, credentials, private paths or sign-in links.
 
 - `cli.session` can indicate a credential is present, not that it works. `--probe` requests
