@@ -41,6 +41,8 @@ let interactive = false;
 // hep may still be storing a sign-in or a workspace after a panel stopped waiting for it, so nothing
 // else lists or switches until it ends, in this panel or the next. Claude Code ends it at ten minutes.
 let running: "check" | "switch" | undefined;
+// Such a switch ended. Said on the list until the person moves on from there.
+let ended = false;
 const finishing = () => running && `Still finishing the last ${running} (10 min max)`;
 
 // Nothing awaits a press or a check. The error itself goes to the debug log only.
@@ -55,7 +57,7 @@ function attempt($: EngineInterface, p: Panel, work: Promise<unknown>) {
 
 // Claude Code kills a command at its deadline, two seconds after SIGTERM, and hep may be storing a
 // sign-in that Accounts already rotated. So stop waiting instead: hep has bounds of its own.
-async function hep($: EngineInterface, { args, timeout }: { args: string[]; timeout: number }, alone?: typeof running): Promise<Result> {
+async function hep($: EngineInterface, { args, timeout }: { args: string[]; timeout: number }, alone?: typeof running, awaited = () => true): Promise<Result> {
   const run = async (): Promise<Result> => {
     for (const file of ["hep", `${await $.env.get("HOME")}/.local/bin/hep`]) {
       try {
@@ -76,7 +78,7 @@ async function hep($: EngineInterface, { args, timeout }: { args: string[]; time
       if (alone) {
         running = undefined;
         // Nobody waited for this one: say that it ended, not what it did.
-        if (alone === "switch" && panel && !panel.check) panel.notice = "The last switch ended · Verify the workspace";
+        if (alone === "switch" && !awaited()) ended = true;
         $.ui.invalidate("ui.render");
       }
       resolve(result);
@@ -162,7 +164,7 @@ async function switchWorkspace($: EngineInterface, p: Panel, before: Workspace[]
   // From here on, whatever happens, only a new verification says which workspace is current.
   Object.assign(p, { workspaces: undefined, report: p.report && forget(p.report) });
   const switching = start($, p, "Switching CLI workspace…", unconfirmed);
-  const { code } = await hep($, hepCommands.use(target.environment, choice.id), "switch");
+  const { code } = await hep($, hepCommands.use(target.environment, choice.id), "switch", switching);
   if (!switching()) return;
   if (running) return showList($, p, unconfirmed);
   await refresh($, p, true, code === 0 ? choice.id : undefined, code === 0 ? undefined : unconfirmed);
@@ -179,6 +181,7 @@ async function focus($: EngineInterface, key: string) {
 function go($: EngineInterface, p: Panel, stage: Stage, control: "act" | "back" | "filter") {
   if (running && (stage === "verify" || stage === "pick")) return showList($, p);
   if (stage === "pick") p.query = "";
+  if (p.stage === "list") ended = false;
   p.stage = stage;
   p.notice = undefined;
   return focus($, `${stage}-${control}`);
@@ -251,8 +254,16 @@ function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" 
     const split = (s: string) => wrap(s, width, cells);
     const effects = split(effect), rest = details.flatMap(split);
     const most = Math.max(2, height - 1 - effects.length);
-    let room = width * most, question = split(lead(room));
-    while (question.length > most && room > 1) question = split(lead(--room));
+    let question = split(lead(width * most));
+    if (question.length > most) {
+      // Halve the range: one cell at a time is slow for long names.
+      question = split(lead(1));
+      for (let low = 1, high = width * most; high - low > 1;) {
+        const room = (low + high) >> 1, shorter = split(lead(room));
+        if (shorter.length > most) high = room;
+        else { low = room; question = shorter; }
+      }
+    }
     const needed = question.length + effects.length + 1;
     const tall = needed + 2 + (rest.length ? rest.length + 1 : 0) <= height;
     const consequence = effects.map(s => line(s));
@@ -303,12 +314,14 @@ function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" 
   }
   if (p.workspaces && from && p.choice && p.stage === "confirm") {
     const before = p.workspaces, choice = p.choice;
-    return page(switchTitle(target.environment), room => switchQuestion(target.environment, from, choice, room, cells), switchEffect,
+    // Longer names are shortened once here, not in every measurement. The details keep them whole.
+    const short = before.map(w => ({ ...w, name: fit(w.name, 160, cells) }));
+    return page(switchTitle(target.environment), room => switchQuestion(target.environment, short, choice, room, cells), switchEffect,
       [cancel, button(`${p.stage}-act`, `Switch every ${env} terminal`, () => switchWorkspace($, p, before, choice))],
       switchDetail(target.environment, from, choice).slice(0, 2));
   }
 
-  const notice = p.check?.label ?? p.notice ?? finishing();
+  const notice = p.check?.label ?? (ended ? "The last switch ended · Verify the workspace" : p.notice ?? finishing());
   const all = view?.rows ?? [];
   const indent = compact ? 3 : 12;
   const detail = row ? [row.detail, ...(compact ? [row.action] : [])] : [];

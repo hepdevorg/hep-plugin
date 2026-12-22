@@ -203,6 +203,45 @@ test("a canceled or late switch forgets the workspace and lets nothing else list
   }
 });
 
+test("the end of a late switch is still said after a page that hid it, until the person moves on", async () => {
+  const late = Promise.withResolvers();
+  const s = await session({ hep: { use: () => late.promise } });
+  await s.run("workspace");
+  for (const key of toConfirm) await s.press(key);
+  await s.escape();
+  await s.press("row-3");
+  late.resolve("");
+  await s.settle();
+  assert.doesNotMatch(s.screen, /The last switch ended/);
+  await s.escape();
+  assert.match(s.screen, /The last switch ended · Verify the workspace/);
+  await s.press("row-3");
+  await s.escape();
+  assert.doesNotMatch(s.screen, /The last switch ended/);
+});
+
+test("the question tells the target from every workspace of its name, not only the current one", async () => {
+  const s = await session({ height: 6, width: 44, workspaces: [{ ...spaces[0], name: "Home" }, spaces[1], { id: C, current: false, name: "Studio" }, { id: C.replace("88888888", "77777777"), current: false, name: "Sandbox" }] });
+  await s.run("workspace");
+  for (const key of toConfirm.slice(0, -1)) await s.press(key);
+  assert.match(s.screen.replaceAll("\n", " "), /from Home to Studio · 55555555\?/);
+  await s.escape();
+  for (const key of ["row-0", "review-act", C.replace("88888888", "77777777")]) await s.press(key);
+  assert.match(s.screen.replaceAll("\n", " "), /from Home to Sandbox\?/);
+});
+
+test("very long names stay cheap to draw", async () => {
+  const s = await session({ width: 44, height: 6, workspaces: [0, 1, 2, 3].map(i => ({ id: i ? `${A.slice(0, -1)}${i}` : A, current: !i, name: `${i} ${"long name ".repeat(100)}${i}` })) });
+  await s.run("workspace");
+  for (const key of ["verify", "verify-act", "row-0", "review-act", `${A.slice(0, -1)}1`]) await s.press(key);
+  const { segment } = Intl.Segmenter.prototype;
+  let read = 0;
+  Intl.Segmenter.prototype.segment = function (value) { read += value.length; return segment.call(this, value); };
+  try { s.lines(); } finally { Intl.Segmenter.prototype.segment = segment; }
+  // Characters measured, not milliseconds: reading each name about ten times over is enough.
+  assert.ok(read < 60_000, `${read} characters`);
+});
+
 test("canceling the check after a switch does not claim that nothing changed", async () => {
   let lists = 0;
   const s = await session({ hep: { list: () => ++lists < 3 ? JSON.stringify({ env: "qa", workspaces: spaces }) : new Promise(() => {}) } });

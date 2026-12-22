@@ -117,11 +117,15 @@ export const switchDetail = (env: string, from: Workspace, to: Workspace) => [
   `Changes every ${env.toUpperCase()} CLI terminal. Gateway and hepm keep their grants.`,
 ];
 
-// The same switch as one question. room is the most cells a name may take: names shorten, never the effect.
-export function switchQuestion(env: string, from: Workspace, to: Workspace, room: number, cells: Cells) {
-  const a = fit(from.name, room, cells), b = fit(to.name, room, cells);
-  const id = (w: Workspace) => a === b ? ` · ${w.id.slice(-8)}` : "";
-  return `Switch every ${env.toUpperCase()} CLI terminal from ${a}${id(from)} to ${b}${id(to)}?`;
+// The same switch as one question. room is the most cells a name may take: names shorten, never the
+// effect. A name that then reads like another workspace's gets its short ID.
+export function switchQuestion(env: string, workspaces: Workspace[], to: Workspace, room: number, cells: Cells) {
+  const names = workspaces.map(w => ({ id: w.id, name: fit(w.name, room, cells) }));
+  const label = (id: string) => {
+    const { name } = names.find(w => w.id === id)!;
+    return names.some(w => w.id !== id && w.name === name) ? `${name} · ${id.slice(-8)}` : name;
+  };
+  return `Switch every ${env.toUpperCase()} CLI terminal from ${label(workspaces.find(w => w.current)!.id)} to ${label(to.id)}?`;
 }
 export const switchEffect = "Gateway and hepm keep their own workspace.";
 
