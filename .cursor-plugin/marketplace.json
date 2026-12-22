@@ -10,7 +10,7 @@
   "plugins": [
     {
       "name": "hep",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Sets Cursor CLI up for hepos (prod) through the hep command and keeps it current.",
       "source": "./cursor/hep",
       "category": "development",
@@ -22,7 +22,7 @@
     },
     {
       "name": "hep-qa",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
       "source": "./cursor/hep-qa",
       "category": "development",
