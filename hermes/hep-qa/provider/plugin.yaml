@@ -1,6 +1,6 @@
 name: hep-qa-infra-gateway
 kind: model-provider
-version: "0.2.0"
+version: "0.3.0"
 requires_hermes: ">=1.0.8"
 description: hepos qa Gateway for Hermes Agent (Chat Completions)
 author: hepos
