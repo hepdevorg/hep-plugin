@@ -101,6 +101,7 @@ print(hook["bash"])' < "$tree/copilot/$plugin/com.github.copilot/hooks/hooks.jso
   check "Copilot $plugin: ignores expanded skill instructions" \
     eq "$(copilot_prompt '"prompt":"The user explicitly invoked the \"/hep\" skill. <skill-context>retry delivery</skill-context>"')" ''
   check "Copilot $plugin: ignores direct skill invocation" eq "$(copilot_prompt "\"prompt\":\"/$plugin:$plugin-setup\"")" ''
+  check "Copilot $plugin: ignores an unscoped skill invocation" eq "$(copilot_prompt '"prompt":"/my-skill retry delivery"')" ''
   check "Copilot $plugin: skipped prompts do not query Brain" test ! -e "$case_dir/fake/calls"
   result=$(copilot_prompt "$task")
   check "Copilot $plugin: only project and environment go to Brain" \
@@ -149,7 +150,8 @@ mkdir -p "$case_dir/project/.claude/commands" "$case_dir/home/.claude/skills/pol
 : > "$case_dir/project/.claude/commands/deploy.md"
 : > "$case_dir/home/.claude/skills/polish/SKILL.md"
 for text in '<task-notification>\n<task-id>1</task-id> retry delivery' '<cross-session-message from=\"x\">retry delivery' \
-  '<teammate-message teammate_id=\"x\">retry delivery' '/hep-qa:setup retry delivery' '/deploy retry delivery' \
+  '<teammate-message teammate_id=\"x\">retry delivery' '/hep-qa:setup retry delivery' '/mcp__srv__do retry delivery' \
+  '/run retry delivery' '/plugin-authoring retry delivery' '/deploy retry delivery' \
   '/polish retry delivery' '/loop 5m retry delivery' '<ide_opened_file>src/retry.ts</ide_opened_file>\n/simplify retry delivery'; do
   check "no recall for ${text%%[\\ ]*}…" eq "$(typed "$text")" ''
 done
@@ -173,6 +175,10 @@ check 'without opt-in no scheduled prompt is recorded' test ! -e "$case_dir/data
 pin "prod:shop:$company"
 event "$schedule"
 check 'nor with a binding for the other environment' test ! -e "$case_dir/data/sessions/not-opted-in.scheduled"
+git init -q "$case_dir/a\\b"
+printf '{"session_id":"escaped","cwd":"%s",%s}\n' "$case_dir/a\\\\b" "$schedule" |
+  env -i PATH="$system_path:$(dirname "$(command -v node)")" HOME="$case_dir/home" CLAUDE_PLUGIN_DATA="$case_dir/data" sh "$case_dir/plugin/scripts/prompt"
+check 'nor from a path that JSON escapes' test ! -e "$case_dir/data/sessions/escaped.scheduled"
 pin "qa:shop:$company"
 session=later
 jobs=$case_dir/project/.claude/scheduled_tasks.json
@@ -227,13 +233,16 @@ check 'a failing hep lets the subagent start' eq "$(agent '{"prompt":"retry deli
 rm "$case_dir/fake/deny"
 check 'without opt-in the subagent starts unchanged' eq "$(git -C "$case_dir/project" config --local --unset-all hep.brainRecall; agent '{"prompt":"retry delivery"}')" ''
 pin "qa:shop:$company"
-for off in false no off 0; do
+for off in false no off 0 '' nope; do
   git -C "$case_dir/project" config --local hep.brainRecallSubagents "$off"
-  check "hep.brainRecallSubagents $off leaves subagents out" eq "$(agent '{"prompt":"retry delivery"}')" ''
+  check "hep.brainRecallSubagents '$off' leaves subagents out" eq "$(agent '{"prompt":"retry delivery"}')" ''
 done
 check 'and keeps recall for prompts' contains "$(typed 'retry delivery')" '/company/decisions/retry.md'
 git -C "$case_dir/project" config --local hep.brainRecallSubagents true
 check 'hep.brainRecallSubagents true includes them' contains "$(agent '{"prompt":"retry delivery"}')" '/company/decisions/retry.md'
+git -C "$case_dir/project" config --local --unset-all hep.brainRecallSubagents
+printf '[hep]\n\tbrainRecallSubagents\n' >> "$case_dir/project/.git/config"
+check 'so does the key without a value' contains "$(agent '{"prompt":"retry delivery"}')" '/company/decisions/retry.md'
 git -C "$case_dir/project" config --local --unset-all hep.brainRecallSubagents
 
 # Repositories that never opted in pay for a shell and Git, not for Node.

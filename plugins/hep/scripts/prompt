@@ -4,8 +4,8 @@
 command -v node > /dev/null 2>&1 || exit 0
 input=$(cat)
 # Most repositories never opted in: ask Git before starting Node, which checks the binding itself.
-cwd=${input#*\"cwd\":}
-cwd=${cwd#*\"}
+cwd=$(printf '%s\n' "$input" | grep -oE '"cwd":[[:space:]]*"([^"\\]|\\.)*"')
+cwd=${cwd#*:*\"}
 cwd=${cwd%%\"*}
 case $cwd in
   *\\*) ;; # an escaped path is for Node to read

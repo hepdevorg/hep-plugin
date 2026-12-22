@@ -536,17 +536,19 @@ Task recall runs in these harnesses; in every other one the agent recalls guidan
 
 | Harness | Runs for | Does not run for |
 |---|---|---|
-| Claude Code | each prompt you type or pass to `claude -p`, and each task given to a subagent | commands and skills, reports from background agents, `/loop` and other scheduled prompts, messages from other sessions; forks, and subagents in **auto mode, the default in interactive sessions**, which can deny a call that a hook changed. Those subagents still get the [Brain line](#session-start) |
+| Claude Code | each prompt you type or pass to `claude -p`, and each task given to a subagent | commands and skills, reports from background agents, `/loop` and other prompts scheduled in the same session, saved recurring jobs, messages from other sessions; forks, and subagents in **auto mode, the default in interactive sessions**, which can deny a call that a hook changed. Those subagents still get the [Brain line](#session-start) |
 | omp | each prompt or skill you submit, and each subagent's task | messages the agent or omp writes itself; subagents that omp starts without extensions, as in plan mode |
 | Pi | each prompt you submit | messages from extensions. A separately launched Pi process is a session of its own |
 | OpenCode | each prompt you submit | subagents |
 | Copilot CLI | each prompt you submit | prompts that start a skill, subagents |
 
 Every matching prompt gets its references again, so a rule that changed, stopped or applies again shows
-with it. In Claude Code a text such as `/name …` counts as a command only when its name has a colon, a
-command or skill file, or is one of Claude Code's own; anything else, such as `/tmp is full`, gets recall. To
-recognize scheduled prompts the plugin reads the project's `.claude/scheduled_tasks.json` and, where recall
-is on, keeps keyed hashes of the prompts Claude schedules in its data directory for a week.
+with it. In Claude Code a text such as `/name …` counts as a command only when its name has a colon, starts
+with `mcp__`, has a command or skill file, or is one of Claude Code's own; anything else, such as `/tmp is
+full`, gets recall. So does a skill whose `name` differs from its directory. Copilot CLI skips every `/name …`.
+To recognize scheduled prompts the plugin reads the project's `.claude/scheduled_tasks.json` and, where recall
+is on, keeps keyed hashes of the prompts Claude schedules in its data directory for a week. A one-time job
+saved by an earlier session gets recall: Claude Code removes it from that file before it fires.
 
 A subagent's references follow its unchanged task; the hook makes no permission decision. **In Claude Code
 this rewrites the Agent call. If another hook rewrites the same call, for example to set its model or

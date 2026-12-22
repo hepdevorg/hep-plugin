@@ -8,13 +8,30 @@ umask 077
 input=$(cat)
 case $input in *git*commit*) ;; *) exit 0 ;; esac
 
-field() { # field <key>: a string of the hook's input; one with escapes counts as absent
-  value=${input#*\""$1"\":}
-  [ "$value" != "$input" ] || { value=''; return; }
+# The output can be long and dash's ${input#*…} is quadratic, so find the fields in one pass. Text
+# inside the output has its quotes escaped and does not match.
+fields=$(printf '%s\n' "$input" |
+  grep -oE '"(cwd|session_id|sessionId|agent_id|agentId|duration_ms)":[[:space:]]*("[^"\\]*"|[0-9]+)')
+field() { # field <key>: its first value, or ''
+  case $fields in *"\"$1\":"*) ;; *) value=''; return ;; esac
+  value=${fields#*"\"$1\":"}
+  value=${value%%"
+"*}
   value=${value#*\"}
-  value=${value%%\"*}
-  case $value in *\\*) value='' ;; esac
+  value=${value%\"}
 }
+session_key=session_id agent_key=agent_id
+case ${1:-} in
+  codex) data=${PLUGIN_DATA:-} ;;
+  copilot) data=${COPILOT_PLUGIN_DATA:-} session_key=sessionId agent_key=agentId ;;
+  *) data=${CLAUDE_PLUGIN_DATA:-} ;;
+esac
+field "$session_key"
+session=$value
+case $session in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
+[ -n "$data" ] && [ ! -e "$data/sessions/$session.commit" ] || exit 0
+field "$agent_key"
+[ -z "$value" ] || exit 0 # a subagent cannot ask the user
 field cwd
 dir=${value:-$PWD}
 while [ ! -e "$dir/.git" ]; do
@@ -22,25 +39,12 @@ while [ ! -e "$dir/.git" ]; do
 done
 [ -e "$dir/.brain.yaml" ] || exit 0
 
-read -r env < "${0%/*}/../env" || exit 0
-case $env in prod) plugin=hep ;; qa) plugin=hep-qa ;; *) exit 0 ;; esac
-session_key=session_id agent_key=agent_id
-case ${1:-} in
-  codex) data=${PLUGIN_DATA:-} skill="\$$plugin:hepos-brain" ;;
-  copilot) data=${COPILOT_PLUGIN_DATA:-} skill="/$plugin:$plugin-brain" session_key=sessionId agent_key=agentId ;;
-  *) data=${CLAUDE_PLUGIN_DATA:-} skill="/$plugin:hepos-brain" ;;
-esac
-field "$agent_key"
-[ -z "$value" ] || exit 0 # a subagent cannot ask the user
-field "$session_key"
-session=$value
-case $session in '' | *[!A-Za-z0-9-]*) exit 0 ;; esac
-
 # Only a commit this command made counts, not an older one. Claude Code runs this after a
 # success and says how long it took. Codex and Copilot CLI run it after a failed command too,
 # so there the output has to name the new commit. A quiet commit names none, and a quiet
 # failure looks the same, so those two say nothing then.
-took=$(printf '%s\n' "$input" | sed -nE 's/.*"duration_ms":[[:space:]]*([0-9]+).*/\1/p' | head -n 1)
+field duration_ms
+took=${value# }
 last=$(git -C "$dir" log -g -1 --date=unix --format='%gd %h %gs' HEAD 2> /dev/null)
 case $last in 'HEAD@{'*'} '*' commit'*) ;; *) exit 0 ;; esac
 if [ -n "$took" ]; then
@@ -51,7 +55,10 @@ else
   case $input in *" ${sha%% *}] "*) ;; *) exit 0 ;; esac
 fi
 
-[ -n "$data" ] && mkdir -p "$data/sessions" 2> /dev/null || exit 0
+read -r env < "${0%/*}/../env" || exit 0
+case $env in prod) plugin=hep ;; qa) plugin=hep-qa ;; *) exit 0 ;; esac
+case ${1:-} in codex) skill="\$$plugin:hepos-brain" ;; copilot) skill="/$plugin:$plugin-brain" ;; *) skill="/$plugin:hepos-brain" ;; esac
+mkdir -p "$data/sessions" 2> /dev/null || exit 0
 (set -C && : > "$data/sessions/$session.commit") 2> /dev/null || exit 0
 
 note="This repository uses hepos Brain. If this commit holds a verified fix that others could reuse, it is a good moment to offer the user to capture it with $skill. Nothing is captured unless the user agrees. This note comes once per session."

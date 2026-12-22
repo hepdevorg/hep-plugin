@@ -135,20 +135,28 @@ function sharedRead(key, reuse, start) {
   return result;
 }
 
+// What the person chose for this repository in this plugin's environment, or undefined.
+export async function optIn(cwd) {
+  // Never allow a cloned project's files or included config to opt a user in.
+  const { stdout } = await run('git', ['config', '--local', '--no-includes', '--get-regexp', '^hep\\.brainrecall(subagents)?$'],
+    { cwd, timeout: 400, maxBuffer: 1024, killSignal: 'SIGKILL' });
+  const config = new Map(stdout.split('\n').map(line => /^(\S*)(?: (.*))?$/.exec(line).slice(1)));
+  const [key, env, project, company] = binding.exec(config.get('hep.brainrecall') ?? '') ?? [];
+  if (!key || (await readFile(new URL('../env', import.meta.url), 'utf8')).trim() !== env) return undefined;
+  // Unset, or a key without a value, means yes; an unclear value of an opt-out means no.
+  const subagents = /^(?:true|yes|on|1)$/i.test(config.get('hep.brainrecallsubagents') ?? 'true');
+  return { key, env, project, company, subagents };
+}
+
 // The references for a prompt, or '' when there is nothing to add. For a subagent's task that is
 // also when no guidance matches or the person turned subagents off, and it accepts a Brain read of
 // the last 30 s, so a burst of subagents starts one hep.
 export async function recall(cwd, prompt, { subagent = false } = {}) {
   if (typeof prompt !== 'string' || !prompt.trim() || !cwd) return '';
   try {
-    // Never allow a cloned project's files or included config to opt a user in.
-    const { stdout } = await run('git', ['config', '--local', '--no-includes', '--get-regexp', '^hep\\.brainrecall(subagents)?$'],
-      { cwd, timeout: 400, maxBuffer: 1024, killSignal: 'SIGKILL' });
-    const config = new Map(stdout.split('\n').map(line => /^(\S*) ?(.*)$/.exec(line).slice(1)));
-    const selected = binding.exec(config.get('hep.brainrecall') ?? '');
-    if (!selected || (subagent && /^(?:false|no|off|0)$/i.test(config.get('hep.brainrecallsubagents') ?? 'true'))) return '';
-    const [key, env, project, company] = selected;
-    if ((await readFile(new URL('../env', import.meta.url), 'utf8')).trim() !== env) return '';
+    const chosen = await optIn(cwd);
+    if (!chosen || (subagent && !chosen.subagents)) return '';
+    const { key, env, project, company } = chosen;
     const { items, evaluation } = await sharedRead(key, subagent, () => read(cwd, env, project, company));
 
     // Never let local ranking hide a stop or suggest a weaker alternative.

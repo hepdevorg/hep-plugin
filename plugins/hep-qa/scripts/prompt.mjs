@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { recall } from './task-recall.mjs';
+import { optIn, recall } from './task-recall.mjs';
 
 let input = '';
 process.stdin.setEncoding('utf8');
@@ -27,7 +27,7 @@ function finish(output) {
 // Claude Code's own commands that send a prompt, for which no file can be found.
 const bundled = new Set(('artifact-capabilities artifact-diagramming batch claude-api claude-approvals claude-in-chrome ' +
   'code-review dataviz debug deep-research design design-sync doctor eval-builder fewer-permission-prompts init loop motion ' +
-  'review run-skill-generator security-review ship simplify slides steward update-config verify whiteboard ' +
+  'plugin-authoring review run run-skill-generator security-review ship simplify slides steward update-config verify whiteboard ' +
   'workflow-authoring').split(' '));
 
 // Only what is certainly a command: a typed path can start alike, as in "/tmp is full".
@@ -36,7 +36,7 @@ function command(prompt, cwd) {
   const typed = prompt.replace(/^(?:\s*<(ide_\w+)>[\s\S]*?<\/\1>)+/, '').trimStart();
   const [, name, scoped] = /^\/([\w-]+)((?::[\w-]+)+)?(?:\s|$)/.exec(typed) ?? [];
   if (!name) return false;
-  if (scoped || bundled.has(name)) return true;
+  if (scoped || name.startsWith('mcp__') || bundled.has(name)) return true;
   const defined = directory => existsSync(join(directory, 'commands', `${name}.md`)) ||
     existsSync(join(directory, 'skills', name, 'SKILL.md'));
   if (defined(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'))) return true;
@@ -95,7 +95,7 @@ if (process.argv[2] === 'copilot') {
   // Copilot can send the expanded skill instructions instead of a user's task.
   if (typeof event?.prompt !== 'string' || event.agentId != null || event.agentType != null || event.parentAgentId != null ||
       /^The user explicitly invoked the "\/[^"]+" skill\b/.test(event.prompt) ||
-      /^\/[\w-]+:[\w-]+(?:\s|$)/.test(event.prompt)) process.exit(0);
+      /^\/[\w-]+(?::[\w-]+)?(?:\s|$)/.test(event.prompt)) process.exit(0);
   const additionalContext = await recall(event.cwd, event.prompt);
   finish(additionalContext && { additionalContext });
 } else if (event?.hook_event_name === 'UserPromptSubmit' && !event.agent_id && await written(event)) {
@@ -111,7 +111,7 @@ if (process.argv[2] === 'copilot') {
     updatedInput: { ...event.tool_input, prompt: `${prompt}\n\n---\n${reference}` } } });
 } else if (event?.hook_event_name === 'PostToolUse' && typeof event.tool_input?.prompt === 'string') {
   // CronCreate or ScheduleWakeup, which /loop uses.
-  await rememberScheduled(event.tool_input.prompt);
+  if (await optIn(event.cwd).catch(() => undefined)) await rememberScheduled(event.tool_input.prompt);
   process.exit(0);
 } else {
   process.exit(0);

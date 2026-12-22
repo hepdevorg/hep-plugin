@@ -47,6 +47,20 @@ import json, sys
 print([h["if"] for g in json.load(open(sys.argv[1]))["hooks"]["PostToolUse"] if g["matcher"] == "Bash" for h in g["hooks"]])
 ' "$case_dir/plugin/hooks/hooks.json")" "['Bash(git commit *)', 'Bash(git -C * commit *)', 'Bash(git -c * commit *)']"
 
+# dash's ${input#*…} is quadratic: 200 KB of output would take longer than the hook may.
+"$python" -c 'print("git commit " + "x" * 200000, end="")' > "$work/long"
+long() { # long <harness argument, or ''> <JSON fields>: sets text to the note, or to SLOW after a second
+  started=$(now_ms)
+  text=$(committed "$1" "$2")
+  [ "$(($(now_ms) - started))" -lt 1000 ] || text="SLOW: $(($(now_ms) - started)) ms"
+}
+new_case commit-long
+git init -q "$case_dir/project"
+: > "$case_dir/project/.brain.yaml"
+commit one
+long '' "\"session_id\":\"s1\",$command,\"tool_response\":{\"stdout\":\"$(cat "$work/long")\"},\"duration_ms\":20"
+check 'commit: 200 KB of output does not delay the note' contains "$text" 'capture it with /hep:hepos-brain'
+
 for harness in codex copilot; do
   case $harness in
     codex) session='"session_id":"s1"' skill='$hep:hepos-brain' ;;
@@ -63,6 +77,10 @@ for harness in codex copilot; do
   sha=$(git -C "$case_dir/project" rev-parse --short HEAD)
   text=$(committed "$harness" "$session,$command,\"tool_response\":\"[main (root-commit) $sha] one\\\\n\"")
   check "commit ($harness): suggests its own skill" contains "$text" "capture it with $skill"
+  long "$harness" "$(echo "$session" | sed 's/s1/s2/'),$command,\"tool_response\":\"[main $sha] one\\\\n$(cat "$work/long")\""
+  check "commit ($harness): 200 KB of output does not delay the note" contains "$text" "capture it with $skill"
+  long "$harness" "$(echo "$session" | sed 's/s1/s2/'),$command,\"tool_response\":\"$(cat "$work/long")\""
+  check "commit ($harness): nor a later command" eq "$text" ''
 done
 
 exit "$failed"
