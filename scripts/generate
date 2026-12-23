@@ -312,7 +312,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $vars{registry_flag} = { omp => '--agent', pi => '--skill' }->{$harness} if $harness ne 'opencode';
   }
   $vars{plugin_update} = {
-    'claude-code' => "`claude plugin marketplace update hepos && claude plugin update $plugin\@hepos` in a terminal, then `/reload-plugins` in Claude Code",
+    'claude-code' => "`git -C ~/.claude/plugins/marketplaces/hepos pull --ff-only && claude plugin update $plugin\@hepos` in a terminal (with `CLAUDE_CONFIG_DIR` set, that directory instead of `~/.claude`), then `/reload-plugins` in Claude Code",
     omp => "`omp plugin marketplace update hepos && omp plugin upgrade $plugin\@hepos`, then restart omp",
     pi => '`pi update --extensions`, then restart Pi',
     opencode => '`opencode plugin update` in a terminal; OpenCode also does it by itself, at server start and every 24 hours',

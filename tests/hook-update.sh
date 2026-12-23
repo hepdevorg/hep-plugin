@@ -29,7 +29,7 @@ run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0 CLAUDE_CODE_ENTRYPOINT=cli
 check 'Update notice: shown in a background session, which uses it up for nobody' contains "$shown" 'Version 0.10.0'
 run_hook
 check 'Update notice: the newest hep--vX.Y.Z tag, compared as numbers' \
-  contains "$shown" 'Version 0.10.0 of the hepos plugin is out; this session runs 0.1.0. To update, run claude plugin marketplace update hepos && claude plugin update hep@hepos in a terminal, then /reload-plugins.'
+  contains "$shown" 'Version 0.10.0 of the hepos plugin is out; this session runs 0.1.0. To update, run git -C ~/.claude/plugins/marketplaces/hepos pull --ff-only && claude plugin update hep@hepos in a terminal, then /reload-plugins.'
 check 'Update notice: release version with trusted instructions' \
   contains "$shown" 'hep v0.2.0 is out. How to update it: https://github.com/hepdevorg/hep-cli#install'
 check 'Update notice: never give a subprocess command to the model' lacks "$shown$context" "$upgrade_command"
@@ -42,6 +42,16 @@ printf '%s 0.11.0 v0.2.0\n' "$(date +%s)" > "$scope/updates"
 run_hook
 check 'Update notice: the next release is news, the one already told is not' \
   eq "$(contains "$shown" 'Version 0.11.0' && lacks "$shown" 'v0.2.0' && echo ok)" ok
+set_up_in_own() { # set_up_in_own: a session with a configuration directory of its own; it learns of a release at the first start
+  run_hook_with CLAUDE_CONFIG_DIR="$case_dir/own"
+  wait_for_update "$case_dir/data" 2
+  run_hook_with CLAUDE_CONFIG_DIR="$case_dir/own"
+}
+rm -f "$case_dir/data"/told-*
+set_up_in_own
+# shellcheck disable=SC2016 # as the person's shell gets it
+check 'Update notice: with CLAUDE_CONFIG_DIR the command names it' \
+  contains "$shown" 'run git -C ${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/marketplaces/hepos pull --ff-only && claude plugin update hep@hepos in a terminal'
 
 new_case current
 set_up prod
