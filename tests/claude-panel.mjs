@@ -3,7 +3,7 @@
 // prompt, fails the test even where the panel catches it.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -940,7 +940,8 @@ test("with changed settings the spending proves the Gateway only when Claude Cod
 
 test("a repository that turns Brain off is a quiet row in Claude Code too, and names no project to hep", async t => {
   const f = await fixture(t);
-  writeFileSync(join(f.root, ".brain.yaml"), "enabled: false\nproject: launch\n");
+  writeFileSync(join(f.root, "shared.yaml"), "enabled: false\nproject: launch\n");
+  rmSync(join(f.root, ".brain.yaml")); symlinkSync("shared.yaml", join(f.root, ".brain.yaml"));
   f.put("checks", '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"failed","reason":"invalid_configuration","source":"checkout"},{"id":"brain.access","state":"skipped","reason":"approval_required","source":"settings"}');
   await f.run("brain");
   await f.until(/› · +(?:🧠 )?Brain +Off in this repository/);

@@ -468,11 +468,11 @@ for (const [project, expected] of [["shop", "shop"], ["'shop' # ours", "shop"], 
   const [, line] = await systemPrompt(nested);
   assert.ok(line.includes(`\`hep brain recall --env ${environment}${expected ? ` --project ${expected}` : ""} '<keywords>'\``), project);
 }
-for (const file of ["enabled: false", "version: 1\nproject: shop\nenabled: FALSE # not here", "enabled:   False\t\r\nproject: shop\n"]) {
+for (const file of ["enabled: false", '"enabled": false', "'enabled' : false # not here", "enabled : False", "version: 1\nproject: shop\nenabled: FALSE # not here", "enabled:   False\t\r\nproject: shop\n"]) {
   fs.writeFileSync(`${cwd}/.brain.yaml`, file);
   assert.deepEqual(await systemPrompt(nested), ["base"], `Brain is turned off: ${file}`);
 }
-for (const file of ["enabled: true", 'enabled: "false"', "include:\n  enabled: false", "# enabled: false", "enabled: falsey"]) {
+for (const file of ["enabled: true", 'enabled: "false"', "include:\n  enabled: false", "# enabled: false", "enabled: falsey", '"enabled: false', "enabledx: false", "enabled false"]) {
   fs.writeFileSync(`${cwd}/.brain.yaml`, `${file}\nproject: shop\n`);
   assert.ok((await systemPrompt(nested))[1].includes("shop"), `Brain stays on: ${file}`);
 }

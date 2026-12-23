@@ -260,4 +260,5 @@ with exit 0 when offline. The hook also runs it at most once a day.
   `brain-init` writes division, team and person scopes to the personal `.brain.local.yaml`.
 - **Brain turned off**: `enabled: false` in `.brain.yaml` (hep-cli #198). `hep brain init` and `sync` then exit 6 and
   write nothing, and `hep doctor` reports `not_configured`, as without the file. hep v0.1.20 and older call the
-  file invalid. The plugin reads the setting itself, and only a top-level row of its own.
+  file invalid. The plugin reads the setting itself: only a row of its own that is not indented (the key may be quoted),
+  in a file of up to 16 KB, which may be a link. hep also accepts the other YAML spellings, but writes only that row.

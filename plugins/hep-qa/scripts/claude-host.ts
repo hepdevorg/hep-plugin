@@ -96,8 +96,13 @@ export function claudeCheckout($: EngineInterface): Checkout {
       return done?.exitCode === 0 && !done.isStdoutTruncated ? done.stdout : undefined;
     },
     exists: path => $.fs.exists(path),
-    async small(path, most = limit) {
-      const stat = await $.fs.stat(path).catch(() => undefined);
+    async small(path, most = limit, link = false) {
+      let stat = await $.fs.stat(path).catch(() => undefined);
+      if (link && stat?.isLink) {
+        const target = await $.process.run(["readlink", "-f", path], { timeoutMs: 5_000 }).catch(() => undefined);
+        path = target?.exitCode === 0 ? target.stdout.replace(/\n$/, "") : "";
+        stat = path ? await $.fs.stat(path).catch(() => undefined) : undefined;
+      }
       return stat?.kind === "file" && !stat.isLink && stat.size <= most ? $.fs.read(path).catch(() => "") : "";
     },
     async stamp(path) {
