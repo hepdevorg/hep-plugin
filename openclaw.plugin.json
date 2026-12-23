@@ -1,7 +1,7 @@
 {
   "id": "hep-qa",
   "name": "hepos (qa)",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "hepos Gateway models, workspace tools and skills for qa.",
   "categories": ["developer-tools"],
   "activation": { "onStartup": true },
