@@ -9,14 +9,15 @@ brain_config() {
   # Reading is slow in dash, byte by byte, so only a file of up to 16 KB is read.
   if [ -r "$1/.brain.yaml" ] && [ -n "$(find -L "$1/.brain.yaml" -type f -size -33 2> /dev/null)" ]; then
     while IFS= read -r row || [ -n "$row" ]; do
-      case $row in enabled:*) ;; project:*) [ -z "$brain_seen" ] || continue ;; *) continue ;; esac
+      case $row in enabled* | \"enabled\"* | "'enabled'"*) ;; project:*) [ -z "$brain_seen" ] || continue ;; *) continue ;; esac
       key=${row%%:*}
+      key=${key%"${key##*[![:space:]]}"}
       row=${row#*:}
       row=${row%%[[:space:]]#*}
       row=${row#"${row%%[![:space:]]*}"}
       row=${row%"${row##*[![:space:]]}"}
-      if [ "$key" = enabled ]; then
-        case $row in false | False | FALSE) brain_off=1 ;; esac
+      if [ "$key" != project ]; then
+        case $key in enabled | \"enabled\" | "'enabled'") case $row in false | False | FALSE) brain_off=1 ;; esac ;; esac
         continue
       fi
       brain_seen=1

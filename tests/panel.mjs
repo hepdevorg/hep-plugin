@@ -1,6 +1,6 @@
 // The omp and Pi panel as a person drives it: a fake hep, fake harness steps, and the real screen.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1324,6 +1324,8 @@ test("a repository that turns Brain off is not asked to set it up or repair it, 
   const invalid = '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"failed","reason":"invalid_configuration","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}';
   const f = fixture(t, { checks: invalid, answer: overview({ approvals: { state: "ok", waiting: 0, items: [] } }) });
   const file = join(f.root, ".brain.yaml");
+  // The hooks follow a link too.
+  symlinkSync("shared.yaml", file);
   writeFileSync(file, "version: 1\nproject: launch\nenabled: false # not here\n");
   f.ctx.cwd = join(f.root, "packages", "api"); mkdirSync(f.ctx.cwd, { recursive: true });
   const done = f.open("brain");
