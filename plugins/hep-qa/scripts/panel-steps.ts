@@ -419,10 +419,10 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       const readLive = async () => {
         update({ live: await actions.live(ctx) });
         // Whether hepos accepts OpenCode's sign-in is in hep's report, and the last one is older than this change.
-        if (target.harness === "opencode" && state.report && !state.probing && state.live.gateway.state === "unchecked") {
+        if (target.harness === "opencode" && state.report && !state.probing && !state.live.lost && state.live.gateway.state === "unchecked") {
           const turn = reading, report = await diagnose(target, cwd, signal);
           if (turn === reading && !state.probing && report.status === "ok" && setup(report) !== tried) {
-            update({ report });
+            update({ report, keyed: report.checks.get("gateway.session")?.reason === "key_present" });
             await probeGateway();
           }
         }

@@ -88,8 +88,9 @@ export interface Gateway {
   count: number;
   // unchecked: this session uses it or a sign-in is stored, and nobody tried whether it works.
   state: (typeof gatewayStates)[number];
-  // The newest answer to a message that went to a hepos model, from a harness that keeps them.
-  last?: { at: number; failed?: "budget" | "sign-in" | "model" | "other" };
+  // The newest answer to a message that went to a hepos model, from a harness that keeps them. away is one of another
+  // session. null when the harness could not say.
+  last?: { at: number; failed?: "budget" | "sign-in" | "model" | "other"; away?: boolean } | null;
 }
 // lost: the harness lost its server. What that said before does not count any more.
 export interface Live { mcp: Mcp; gateway: Gateway; lost?: boolean }
@@ -292,9 +293,12 @@ export function gatewayProof(state: State): Pick<Gateway, "state" | "why" | "key
   const { keyed, report, overview, live: { gateway }, target } = state;
   // Only hep knows whether Claude Code still has the settings that an answer over the credential is about.
   const key = keyed || undefined, unsure = target.harness === "claude-code" && unread(report, "gateway.config");
-  switch (report?.checks.get("gateway.catalog")?.reason) {
+  const { last } = gateway, reason = report?.checks.get("gateway.catalog")?.reason;
+  switch (reason) {
   case "unread": return;
-  case "models_listed": return unsure ? undefined : { state: "ready", key };
+  // hep's try lists the models. It does not take back what the last message got.
+  case "models_listed": if (target.harness === "opencode" && (last === null || (last?.failed && state.now - last.at < hour))) return accepted(state);
+    return unsure ? undefined : { state: "ready", key };
   case "empty": return { state: "failed", key, why: "your workspace lists no models" };
   case "missing_key": case "invalid_key": return { state: "refused", key: true };
   // Whether that is a key or hep's sign-in is what gateway.session says.
@@ -304,7 +308,8 @@ export function gatewayProof(state: State): Pick<Gateway, "state" | "why" | "key
   // A timeout says nothing about the Gateway: hep asks Accounts in the same three seconds.
   case "service_unreachable": return { state: "unreachable", key };
   }
-  if (target.harness === "opencode") return accepted(state);
+  // With a key hep can try it, and that says more than any older answer.
+  if (target.harness === "opencode") return keyed && (reason === undefined || reason === "probe_not_requested") ? undefined : accepted(state);
   // Spending comes from the Gateway with hep's own sign-in, so it proves nothing about a key. With changed settings
   // hep does not say which of the two it is, and only the harness can.
   const session = report?.checks.get("gateway.session")?.reason, own = session === "uses_cli_session" || (session === "configuration_unconfirmed" && gateway.login);
@@ -323,9 +328,10 @@ function accepted({ report, overview, live: { gateway: { last } }, now }: State)
     if (note!.reason === "reported_empty_catalog") return { state: "failed", why: "your workspace lists no models" };
     if (note!.reason === "reported_catalog_failure") return { state: "failed", why: "hepos did not list them the last time" };
   }
+  if (last === null) return { state: "unchecked", why: "OpenCode did not give its messages, so nobody can tell whether the last one failed. Press r to try again." };
   const lists = note?.reason === "reported_models_listed";
   // An old failure gives way to a list that hepos gave since.
-  if (last?.failed && !(lists && listed! > last.at && now - last.at >= hour)) return { state: "unchecked", why: `Your last message to a hepos model failed ${ago(last.at, now)}. The session says why. Your next one shows if it works again.` };
+  if (last?.failed && !(lists && listed! > last.at && now - last.at >= hour)) return { state: "unchecked", why: `Your last message to a hepos model failed ${ago(last.at, now)}${last.away ? " in another session. That" : ". The"} session says why. Your next one shows if it works again.` };
   const renewed = lists && session?.reason === "reported_signed_in" ? noted(session) : undefined;
   const at = Math.max(good ?? 0, (lists && listed) || 0, renewed ?? 0);
   if (!at || now - at >= week) return at ? { state: "unchecked", why: `hepos last answered OpenCode ${ago(at, now)}. Your next message to a hepos model shows if the sign-in still works.` } : undefined;
@@ -334,13 +340,13 @@ function accepted({ report, overview, live: { gateway: { last } }, now }: State)
   return { state: "ready", why: `hepos last answered OpenCode ${ago(at, now)}, and nothing failed since.` };
 }
 // The answer that the newest message got, when it was a refusal and nothing newer says otherwise.
-function refusal({ report, overview, live: { gateway: { last, ours, key } }, now }: State): "budget" | "sign-in" | "model" | undefined {
+function refusal({ report, overview, live: { gateway: { last, ours, key } }, keyed, now }: State): "budget" | "sign-in" | "model" | undefined {
   if (!ours || !last?.failed || last.failed === "other" || now - last.at >= hour) return;
   const { failed } = last, budgets = overview?.spending?.state === "ok" ? overview.spending.budgets : [], note = report?.checks.get("gateway.catalog");
   // Raised or begun again since.
   if (failed === "budget" && budgets.length && budgets.every(b => b.used !== undefined && b.used < 100)) return;
   // hep tries a key itself. A newer list came with the sign-in that the message was refused with.
-  if (failed === "sign-in" && (key || (note?.reason === "reported_models_listed" && now - (note.age_seconds ?? 0) * 1000 > last.at))) return;
+  if (failed === "sign-in" && (key || keyed || (note?.reason === "reported_models_listed" && now - (note.age_seconds ?? 0) * 1000 > last.at))) return;
   return failed;
 }
 
@@ -380,10 +386,11 @@ function gatewayRow(state: State, stuck: boolean): Item {
   if (state.live.lost) return { ...base, health: "unchecked", value: g.model ? value : "Not known", tone: "off", detail: lostServer(target), facts };
   const choose = { action: "Choose a model", command: can.models ? undefined : picker };
   if (harness === "opencode" && state.live.gateway.state === "unchecked" && !asking) {
+    const message = `your last message${state.live.gateway.last?.away ? " in another session" : ""}`;
     switch (refusal(state)) {
-    case "budget": return { ...base, health: "needs", value, tone: "bad", action: "See spending", facts, detail: "hepos refused your last message, because a budget is used up." };
-    case "sign-in": return { ...base, ...signIn, value, detail: "hepos did not accept the sign-in with your last message." };
-    case "model": return { ...base, health: "needs", value, tone: "warn", ...choose, facts, detail: "hepos refused your last message, because you cannot use this model." };
+    case "budget": return { ...base, health: "needs", value, tone: "bad", action: "See spending", facts, detail: `hepos refused ${message}, because a budget is used up.` };
+    case "sign-in": return { ...base, ...signIn, value, detail: `hepos did not accept the sign-in with ${message}.` };
+    case "model": return { ...base, health: "needs", value, tone: "warn", ...choose, facts, detail: `hepos refused ${message}, because you cannot use this model.` };
     }
     // Nothing here depends on hepos, so nobody has to check it.
     if (g.state === "unchecked" && !g.ours && !stuck) return { ...base, health: "fine", value: g.model ? `${g.model} · ${g.provider}, not hepos` : value, tone: "note", ...(g.count ? choose : {}), facts,

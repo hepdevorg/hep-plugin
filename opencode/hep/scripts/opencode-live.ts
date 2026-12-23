@@ -127,25 +127,27 @@ export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provid
   }
 
   // The newest answer that came over hepos, in this session or in the one that ended last. A message that the person
-  // stopped is no answer. Only the kind of a failure leaves here.
+  // stopped is no answer. Only the kind of a failure leaves here. Fails when OpenCode does not give the messages.
   async function newest(session: string | undefined, chosen: string | undefined): Promise<Gateway["last"]> {
-    const { data: ended } = await client.session.list({ limit: 20, order: "desc" }).catch(() => ({ data: [] as readonly Ended[] }));
+    const { data: ended } = await client.session.list({ limit: 20, order: "desc" });
     const other = ended.filter(({ id, model, outcome, time }) => id !== session && model?.providerID === provider && (outcome === "succeeded" || outcome === "failed") && time.idle !== undefined)
       .reduce<Ended | undefined>((last, one) => last && last.time.idle! > one.time.idle! ? last : one, undefined);
-    const lists = await Promise.all([session, other?.id].flatMap(sessionID => sessionID === undefined ? [] :
-      [client.message.list({ sessionID, type: "assistant", limit: 20, order: "desc" }).then(({ data }) => data, () => [])]));
-    let last: Gateway["last"];
-    for (const { model, error: ending, retry, time } of lists.flat()) {
-      const error = ending ?? (time.completed === undefined ? retry?.error : undefined), at = time.completed ?? (error && time.created);
-      if (model.providerID !== provider || at === undefined || error?.type === "aborted" || at <= (last?.at ?? 0)) continue;
-      last = { at, failed: error && kind(error, model.id === chosen) };
-    }
+    let last: { at: number; failed?: ReturnType<typeof kind>; away?: boolean } | undefined;
+    await Promise.all([session, other?.id].map(async sessionID => {
+      if (sessionID === undefined) return;
+      const { data } = await client.message.list({ sessionID, type: "assistant", limit: 20, order: "desc" });
+      for (const { model, error: ending, retry, time } of data) {
+        const error = ending ?? (time.completed === undefined ? retry?.error : undefined), at = time.completed ?? (error && time.created);
+        if (model.providerID !== provider || at === undefined || error?.type === "aborted" || at <= (last?.at ?? 0)) continue;
+        last = { at, failed: error && kind(error, model.id === chosen), away: sessionID !== session };
+      }
+    }));
     return last;
   }
 
   async function gateway({ location, away, session }: OpenCodeContext): Promise<Gateway> {
     const chosen = ui.model.current(), place = { location: { directory: location.directory } };
-    const [last, { data: all }, { data: integrations }] = await Promise.all([newest(session, chosen?.modelID), client.model.list(place), client.integration.list(place)]);
+    const [last, { data: all }, { data: integrations }] = await Promise.all([newest(session, chosen?.modelID).catch(() => null), client.model.list(place), client.integration.list(place)]);
     // A model that hepos no longer lists stays, marked, for the sessions that use it.
     const listed = all.filter(model => model.providerID === provider && model.status !== "deprecated"), ours = chosen?.providerID === provider;
     const facts = {
@@ -228,7 +230,7 @@ export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provid
   };
 }
 // here is false for another model than the one in use now.
-function kind({ type, status, message }: Failure, here: boolean): NonNullable<Gateway["last"]>["failed"] {
+function kind({ type, status, message }: Failure, here: boolean): "budget" | "sign-in" | "model" | "other" {
   if (type === "provider.quota" || status === 402 || (status === 429 && /\b(?:quota|budget)\b/.test(message))) return "budget";
   if (status === 401) return "sign-in";
   return here && (status === 403 || status === 404) && /\bmodel (?:denied|is not available)\b/.test(message) ? "model" : "other";

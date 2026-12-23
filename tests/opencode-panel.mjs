@@ -80,7 +80,8 @@ esac`);
       server: { info: async () => { if (far === "gone" || app.gone) throw new Error("no answer"); return { hostname: far === "renamed" ? "elsewhere" : hostname() }; } },
       file: { list: async ({ path }) => { if (far === "other files") throw new Error("Directory not found"); return { data: readdirSync(path).map(name => ({ path: `../tmp/${name}` })) }; } },
       config: { get: async () => { if (!app.config) throw new Error("no settings"); return app.config; } },
-      session: { list: async () => ({ data: app.sessions }) }, message: { list: async ({ sessionID }) => ({ data: app.messages[sessionID] ?? [] }) },
+      session: { list: async () => { if (app.silent === "sessions") throw new Error("no answer"); return { data: app.sessions }; } },
+      message: { list: async ({ sessionID }) => { if (app.silent === "messages") throw new Error("no answer"); return { data: app.messages[sessionID] ?? [] }; } },
       // Ends when the server goes, as the app's own stream of events does.
       event: { async *subscribe({ signal, types }) { assert.deepEqual(types, ["server.connected"]); if (!app.gone) await new Promise(end => { streams.add(end); signal.addEventListener("abort", end, { once: true }); }); } },
       mcp: { list: lists(() => app.server ? [{ ...app.server }] : []) }, model: { list: lists(() => app.models) },
@@ -258,6 +259,7 @@ test("the Gateway's row follows the newest hepos answer of any session, and neve
     ["one still under way", good, mine([answer(1000, undefined, { time: { created: ago(1000) } }), answer(60_000)])],
     ["another provider's failure", good, mine([answer(1000, quota, { model: { providerID: "other", id: "pickle" } })])],
     ["a budget in the session before this one", /See spending/, app => { app.sessions = [{ id: "x", model: { providerID: provider }, outcome: "interrupted", time: { idle: ago(0) } }, { id: "old", model: { providerID: provider }, outcome: "succeeded", time: { idle: ago(9e5) } }, { id: "b", model: { providerID: provider }, outcome: "failed", time: { idle: ago(1000) } }]; app.messages = { b: [answer(1000, quota)], old: [answer(9e5)], s: [] }; }],
+    ["sessions that OpenCode does not give", /· +Gateway +gpt-5\.6 · hepos/, app => { app.silent = "sessions"; }], ["messages that it does not give", /· +Gateway +gpt-5\.6 · hepos/, app => { app.silent = "messages"; }],
     ["a sign-in that OpenCode marked", /✕ +Gateway +gpt-5\.6 · hepos +(?:⏎ )?Sign in/, app => { app.connections = [{ status: { status: "needs_auth" } }]; }],
     ["a model that left the list", /▲ +Gateway +gpt-5\.6/, app => { app.models = [{ ...own[0], status: "deprecated" }, { ...own[0], id: "other" }]; }],
   ]) {
@@ -281,6 +283,29 @@ test("a refused message for a budget leads to the spending, one Enter away", asy
   assert.match(f.shown().replace(/\s+/g, " "), /hepos refused your last message, because a budget is used up/);
   await f.key("return");
   await f.until(/› .*Spend[^]*Month/u);
+  await f.key("escape", "escape");
+  // The same from a new session says where that was.
+  f.app.sessions = [{ id: "s", model: { providerID: provider }, outcome: "failed", time: { idle: Date.now() } }];
+  f.app.session = { id: "new", location: { directory: join(f.dir, "repo") } };
+  await f.ready();
+  await f.until(/2 things need you/);
+  await f.to("Gateway");
+  assert.match(f.shown().replace(/\s+/g, " "), /hepos refused your last message in another session, because a budget is used up/);
+});
+
+test("hep tries a workspace key whatever older answers say, and a refused one is said after a 401 too", async t => {
+  for (const [age, error] of [[2 * 86_400_000], [1000, { type: "provider.auth", status: 401, message: "x" }]]) for (const catalog of ["", `,{"id":"gateway.catalog","state":"skipped","reason":"probe_not_requested","source":"gateway"}`]) {
+    const f = await fixture(t, { installed: false, server: { status: "connected" }, listed: `,{"id":"gateway.session","state":"ok","reason":"key_present","source":"credential_store"}${catalog}` });
+    Object.assign(f.app, { models: [{ id: "gpt-5.6", name: "gpt-5.6", providerID: provider, status: "active" }], chosen: { providerID: provider, modelID: "gpt-5.6" }, session: { id: "s", location: { directory: join(f.dir, "repo") } } });
+    f.app.messages.s = [{ model: { providerID: provider, id: "gpt-5.6" }, error, time: { created: Date.now() - age, completed: Date.now() - age } }];
+    f.put("probe", ["session", "catalog"].map(id => `,{"id":"gateway.${id}","state":"failed","reason":"credential_refused","source":"gateway"}`).join(""));
+    await f.ready();
+    await f.until(/✕ +Gateway +gpt-5\.6 · hepos +(?:⏎ )?Try again/);
+    await f.to("Gateway");
+    assert.match(f.shown().replace(/\s+/g, " "), /its workspace key does not work/);
+    assert.equal(f.log().filter(line => line.includes("--probe")).length, 1);
+    await f.key("escape");
+  }
 });
 
 test("what hep found about a key stays until something about that key changes", async t => {
@@ -311,8 +336,13 @@ test("without its server the rows are not known, r says why, and it begins again
   f.app.server.status = { status: "connected" };
   await f.ready();
   await f.until(/hepm +Connected/);
+  // This session uses hepos, so hep's report would say more. Nothing asks for it until the server is back.
+  Object.assign(f.app, { models: [{ id: "gpt-5.6", name: "gpt-5.6", providerID: provider, status: "active" }], chosen: { providerID: provider, modelID: "gpt-5.6" }, connections: [{}] });
+  const doctors = () => f.log().filter(line => line.includes("doctor")).length, first = doctors();
   f.lose();
   await f.until(/hepm +Not known/);
+  await sleep(2500);
+  assert.equal(doctors(), first);
   assert.match(f.shown(), /Not checked: Gateway, hepm|need/);
   assert.match(f.shown(), /Spend +Today +hepos +\$1\.23/, "hep still knows its part");
   await f.key("r");
@@ -323,8 +353,11 @@ test("without its server the rows are not known, r says why, and it begins again
   f.back();
   await sleep(300);
   assert.doesNotMatch(f.shown(), /Turned off|not set up/);
+  assert.equal(doctors(), first + 1, "r asked for hep's part");
   f.app.starting = false;
   await f.until(/hepm +Connected/);
+  await sleep(300);
+  assert.equal(doctors(), first + 2, "and once more with the server");
   // Nor does it stop listening when a reading fails on the way.
   f.app.starting = true;
   f.emit("provider.updated");

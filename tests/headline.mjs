@@ -225,6 +225,7 @@ test("on another computer only what the harness knows there is told, and what it
 test("the newest answer of hepos decides over OpenCode's Gateway, and older proof only while nothing failed since", () => {
   const minute = 60_000, day = 24 * hour, now = 100 * day, note = (reason, age) => ({ state: age >= hour ? "stale" : "unknown", reason, age_seconds: age / 1000 }), limit = (...used) => used.map(n => ({ name: "x", own: true, least: false, used: n }));
   const listed = age => check("gateway.catalog", note("reported_models_listed", age)), last = (age, failed) => gateway({ last: { at: now - age, failed } }), spending = (state, more) => section("spending", { state, today: 1, month: 2, budgets: [], ...more });
+  const elsewhere = s => { s.live.gateway.last.away = true; }, keyed = reason => s => { s.keyed = true; gateway({ key: true })(s); check("gateway.catalog", { state: "unknown", reason })(s); };
   const gone = "needs", open = "unchecked", good = "fine";
   for (const [told, health, says, action, ...changes] of [
     ["an answer just now", good, /available\.$/, "Choose a model", last(minute)], ["a list just now", good, /available\.$/, "Choose a model", listed(minute)],
@@ -236,6 +237,15 @@ test("the newest answer of hepos decides over OpenCode's Gateway, and older proo
     ["a refused sign-in with a key, which hep tries", open, /failed 1 min ago/, "Choose a model", last(minute, "sign-in"), gateway({ key: true })],
     ["a refused model", gone, /you cannot use this model/, "Choose a model", last(minute, "model")],
     ["another failure", open, /failed 1 min ago\. The session says why/, "Choose a model", listed(5 * minute), last(minute, "other")],
+    ["another failure, in another session", open, /failed 1 min ago in another session\. That session says why/, "Choose a model", last(minute, "other"), elsewhere],
+    ["a budget, in another session", gone, /refused your last message in another session, because a budget/, "See spending", last(minute, "budget"), elsewhere],
+    ["a refused sign-in, in another session", gone, /with your last message in another session\./, "Sign in", last(minute, "sign-in"), elsewhere],
+    ["a refused model, in another session", gone, /refused your last message in another session, because you/, "Choose a model", last(minute, "model"), elsewhere],
+    ["messages that OpenCode did not give", open, /did not give its messages/, "Choose a model", listed(minute), gateway({ last: null })],
+    ["a refused key after a good answer", gone, /workspace key does not work/, "Try again", last(2 * day), keyed("credential_refused")],
+    ["a refused key after a 401", gone, /workspace key does not work/, "Try again", last(minute, "sign-in"), keyed("credential_refused")],
+    ["a good key, and a message that failed", open, /failed 1 min ago/, "Choose a model", last(minute, "other"), keyed("models_listed")],
+    ["a good key, and an old failure", good, /needs no sign-in/, "Choose a model", last(5 * hour, "other"), keyed("models_listed")],
     ["an old failure", open, /failed 5 h ago/, "Choose a model", listed(9 * hour), last(5 * hour, "budget")], ["an old failure, and a list since", good, /5 h ago, and nothing failed since/, "Choose a model", listed(5 * hour), last(9 * hour, "budget")],
     ["an answer yesterday", good, /last answered OpenCode 1 day ago, and nothing failed since/, "Choose a model", last(day)],
     ["a list last week", open, /last answered OpenCode 8 days ago/, "Choose a model", listed(8 * day)],
