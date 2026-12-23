@@ -271,14 +271,20 @@ export function slug(id: string, known: readonly string[]): string | undefined {
   return known.find(s => key(s) === key(id))?.replace(/^.*\//, "");
 }
 
+// hep answered this check in words of a newer version, so nothing may rest on it.
+const unread = (report: Report | undefined, id: string) => report?.checks.get(id)?.reason === "unread";
+
 // What hep found when it tried the credential of a Gateway whose harness does not tell. Undefined while nobody did.
-export function gatewayProof({ keyed, report, overview, live: { gateway } }: State): Pick<Gateway, "state" | "why" | "key"> | undefined {
-  const key = keyed || undefined;
+export function gatewayProof({ keyed, report, overview, live: { gateway }, target }: State): Pick<Gateway, "state" | "why" | "key"> | undefined {
+  // Only hep knows whether Claude Code still has the settings that an answer over the credential is about.
+  const key = keyed || undefined, unsure = target.harness === "claude-code" && unread(report, "gateway.config");
   switch (report?.checks.get("gateway.catalog")?.reason) {
-  case "models_listed": return { state: "ready", key };
+  case "unread": return;
+  case "models_listed": return unsure ? undefined : { state: "ready", key };
   case "empty": return { state: "failed", key, why: "your workspace lists no models" };
   case "missing_key": case "invalid_key": return { state: "refused", key: true };
-  case "credential_refused": return { state: keyed ? "refused" : "expired", key };
+  // Whether that is a key or hep's sign-in is what gateway.session says.
+  case "credential_refused": return unread(report, "gateway.session") ? undefined : { state: keyed ? "refused" : "expired", key };
   case "no_cli_session": return { state: "expired" };
   case "permission_denied": case "catalog_refused": return { state: "failed", key, why: "this account may not list its models" };
   // A timeout says nothing about the Gateway: hep asks Accounts in the same three seconds.
@@ -287,7 +293,7 @@ export function gatewayProof({ keyed, report, overview, live: { gateway } }: Sta
   // Spending comes from the Gateway with hep's own sign-in, so it proves nothing about a key. With changed settings
   // hep does not say which of the two it is, and only the harness can.
   const session = report?.checks.get("gateway.session")?.reason, own = session === "uses_cli_session" || (session === "configuration_unconfirmed" && gateway.login);
-  if (own && overview?.spending?.state === "ok") return { state: "ready" };
+  if (own && !unsure && overview?.spending?.state === "ok") return { state: "ready" };
 }
 
 // Without any model the harness cannot work, so the next step to a hepos one is not just an offer. Claude Code always
@@ -307,10 +313,13 @@ function gatewayRow(state: State, stuck: boolean): Item {
   const { harness, provider } = target;
   const app = apps[harness];
   const login = harness === "claude-code" ? "/login" : `/login ${provider}`, picker = harness === "omp" ? "/switch" : "/model";
-  const base = { id: "gateway", label: "Gateway", group: "connections" as const, brief: !g.model || g.ours ? undefined : [`${g.model} · not hepos`] };
-  const value = !g.model ? harness === "claude-code" ? "Model not known" : "No model chosen" : g.ours ? `${g.model} · hepos` : `${g.model} · ${g.provider}, not hepos`;
+  const config = report?.checks.get("gateway.config");
+  const lost = g.state === "unchecked" ? unread(report, "gateway.catalog") || unread(report, "gateway.session") || (harness === "claude-code" && unread(report, "gateway.config"))
+    : g.state === "missing" && unread(report, "gateway.config");
+  const base = { id: "gateway", label: "Gateway", group: "connections" as const, brief: lost || !g.model || g.ours ? undefined : [`${g.model} · not hepos`] };
+  const value = lost && !stuck ? "Not checked" : !g.model ? harness === "claude-code" ? "Model not known" : "No model chosen" : g.ours ? `${g.model} · hepos` : `${g.model} · ${g.provider}, not hepos`;
   const saved = g.count ? `${plural(g.count, "hepos model")} saved earlier.` : stuck ? "" : "No hepos models yet.";
-  const config = report?.checks.get("gateway.config"), changed = config?.reason === "configuration_changed" ? "The hepos settings changed since hep installed them." : "";
+  const changed = config?.reason === "configuration_changed" ? "The hepos settings changed since hep installed them." : "";
   const repair = `To put hep's own settings back, run in a terminal: hep install gateway ${flags(target)} --force (with a workspace key, add --auth key).`;
   const facts = ["Requests to hepos models go through your workspace's Gateway. Other models do not.", ...(changed ? [repair] : [])];
   if (config?.state === "pending") return { ...base, health: "needs", value: g.ours ? value : "Setup did not finish", tone: "warn", action: "Set up", facts, detail: "hep did not finish setting up hepos models. Set them up again." };
@@ -338,6 +347,7 @@ function gatewayRow(state: State, stuck: boolean): Item {
   default:
     if (config?.state === "ok") return { ...base, health: "needs", value, tone: "warn", action: harness === "pi" ? "Reload Pi" : undefined, facts,
       detail: `hepos models are set up. ${harness === "pi" ? "Pi loads them when it reloads." : `Restart ${app} to load them.`}` };
+    if (lost) return { ...base, health: "unchecked", value, tone: "off", facts, detail: "hep gave no usable answer." };
     if (config?.reason === "manifest_unreadable") return { ...base, health: "unchecked", value, tone: "off", facts, detail: "hep could not read what it installed here." };
     return { ...base, health: "fine", value, tone: "note", action: "Set up", facts,
     detail: changed || `hepos models are not set up in ${harness === "omp" ? `omp profile ${target.profile}` : app}.` };
@@ -402,7 +412,7 @@ function brainItem(state: State): Item {
   const stats = brain?.state === "ok" && brain.entries !== undefined
     ? [plural(brain.entries, "entry", "entries"), brain.changed ? `${brain.changed}${brain.more ? "+" : ""} active this week` : "", brain.attention ? `${brain.attention} disputed or on hold` : ""].filter(Boolean).join(" · ") : "";
   const brief = brain?.state === "ok" && brain.entries !== undefined ? [plural(brain.entries, "entry", "entries")] : undefined;
-  if (state.brainOff) return { ...base, ...brainOff, health: "fine", tone: "off" };
+  if (state.brainOff || config?.reason === "turned_off") return { ...base, ...brainOff, health: "fine", tone: "off" };
   const facts = ["Brain keeps your company's decisions and verified fixes. Your agent recalls them before it works.",
     ...(brain?.state === "ok" && brain.attention ? [`${plural(brain.attention, "entry is", "entries are")} disputed, suspended or held back until someone looks.`] : []),
     ...(target.harness === "claude-code" ? reads(report) : [])];

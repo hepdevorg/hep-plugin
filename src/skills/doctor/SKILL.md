@@ -68,7 +68,9 @@ overrides or disabled entries for review. Never add a duplicate. A CLI stdio bri
 with only `mcp` can be connected but lack product tools. Check the intended profile and agent,
 discovery, permissions and actual tool visibility separately. Don't equate a connection with access.
 {{#if hermes}}
-With permission, `hermes mcp test {{hepm}}` checks discovery. Look for tools in a fresh session.
+With permission, `hermes mcp test {{hepm}}` checks discovery. Look for tools in a fresh session. When the sign-in
+has ended the tools are gone without a message, and `hermes {{plugin}} doctor` still says that OAuth is configured.
+After `hermes mcp login {{hepm}}` the owner also runs `hermes gateway stop` and starts a new session.
 {{else}}
 Use `openclaw mcp doctor {{hepm}}` for local status and, with permission, `openclaw mcp probe {{hepm}}`
 while the OpenClaw Gateway is stopped. Check the running agent's allowed tools as well.
@@ -109,12 +111,15 @@ ChatGPT login, Gateway authorization and MCP OAuth.
 Use `/plugin` for `{{plugin}}@hepos` and `/mcp` for `{{hepm}}`; `copilot mcp get {{hepm}} --json` in a
 terminal reports its source, which is this plugin even when the user's own configuration has a server
 of that name. If missing: {{install_command}}.
+Copilot CLI gives you no way to read an MCP resource, so skip `hepm://workspace/identity` below: which
+workspace hepm uses stays unknown here. The user sees it on the page where they sign in.
 {{/if}}
 {{#if cursor}}
-Check `/plugin` for `{{plugin}}` and `/mcp list` in this session; `/mcp list-tools plugin-{{plugin}}-{{hepm}}`
+Check `~/.cursor/plugins/local/{{plugin}}`, which must be a copy and not a link, and `/mcp list` in this session; `/mcp list-tools plugin-{{plugin}}-{{hepm}}`
 shows hidden tools. `cursor-agent mcp` in a terminal reads only `mcp.json` files, so an empty list
-there is not a missing plugin. Never copy the server into one. If the plugin is absent, suggest the
-user {{install_command}}. Do not load both copies.
+there is not a missing plugin. Never copy the server into one. A sign-in counts for one repository or
+worktree only, so `hepm` can need one here and work elsewhere. If the plugin is absent, suggest the
+user {{install_command}}. Do not load a second copy with `--plugin-dir`.
 {{/if}}
 {{#if kiro}}
 Check the Powers panel or `/powers` for `{{plugin}}`, activation, custom-agent inclusion and trust.
@@ -163,7 +168,10 @@ switch, reconnect, profile or root change; re-read in the new scope before proce
 
 {{#if plugin_provider}}
 {{#if hermes}}
-Use `hermes {{plugin}} gateway models` only for a requested live read.
+Use `hermes {{plugin}} gateway models` only for a requested live read. `hermes {{plugin}} gateway` says which
+credential is set, and when both are: Hermes then sends the key, not hep's sign-in. "No usable credentials found
+for provider '{{provider}}'" and "Hermes isn't configured yet" also mean that hep's sign-in has ended:
+the owner runs `hep login --env {{env}}`.
 {{else}}
 Use `openclaw models list --all --provider {{provider}} --refresh --agent main` only for a requested
 live read, replacing `main` with the intended agent.

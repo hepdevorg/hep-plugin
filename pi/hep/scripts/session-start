@@ -13,8 +13,8 @@
 # A subagent's Brain line comes from scripts/subagent.
 #
 # omp and Pi show the person every notice, at each start it holds. Claude Code and Codex show the
-# person an ended sign-in and a newer release. Everything else only the agent reads, and it is said
-# once per state, not at every session. An unattended run gets no notice.
+# person an ended sign-in and a newer release, Copilot CLI only the first. Everything else only the
+# agent reads, and it is said once per state, not at every session. An unattended run gets no notice.
 umask 077
 
 plugin_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -23,8 +23,8 @@ own_hepm=${3:-} # OpenCode's plugin found another server under hepm's name
 profile=''
 env=$(head -n 1 "$plugin_root/env" 2>/dev/null)
 case $env in
-  prod) plugin=hep other_env=qa other_plugin=hep-qa ;;
-  qa) plugin=hep-qa other_env=prod other_plugin=hep ;;
+  prod) plugin=hep other_env=qa other_plugin=hep-qa product=hepos server=hepm provider=hep ;;
+  qa) plugin=hep-qa other_env=prod other_plugin=hep product='hepos QA' server=hepm-qa provider=hep-qa-infra ;;
   *) exit 0 ;;
 esac
 case $harness in
@@ -129,7 +129,8 @@ case $harness in
     update_command="run copilot plugin update $plugin@hepos, then restart Copilot CLI"
     ;;
   cursor)
-    update_command="run cursor-agent plugin marketplace update hepos, then restart Cursor CLI and check $plugin in /plugin (for --plugin-dir, run git pull --ff-only in the checkout and restart instead)"
+    # Cursor cannot add this repository as a marketplace, so the plugin is a copy from a checkout.
+    update_command="run git pull --ff-only in your hep-plugin checkout, then rm -rf ~/.cursor/plugins/local/$plugin && cp -R cursor/$plugin ~/.cursor/plugins/local/$plugin there, then restart Cursor CLI"
     ;;
   kiro)
     # Power hooks run only in Kiro CLI, where a power comes from a clone unless the IDE installed it.
@@ -154,8 +155,9 @@ skill() { # skill <name>: how the user starts one of the plugin's skills
 now=$(date +%s)
 quiet=''    # all: an unattended run, whose output is not for a person to read. agent: probably one
 context=''  # what the harness gets: the person in omp and Pi, else the agent
-person=''   # what Claude Code and Codex show the person
+person=''   # what Claude Code, Codex and Copilot CLI show the person
 notices=''  # not empty: context has notices for the agent to pass on
+ended=''    # not empty: hep's sign-in has ended, and with it this harness's models
 told=''     # what emit records as said: "<topic> <state>" lines
 
 say() {
@@ -164,12 +166,13 @@ say() {
 }
 
 # tell <the person's line> [<the agent's line>]: without an agent's line the person's goes to the
-# person where the harness shows it, else to the agent.
+# person where the harness shows it, else to the agent. What Copilot CLI shows also goes to the
+# output of `copilot -p`, so it gets only an ended sign-in, and only when sign_in_ended expects no answer.
 tell() {
   [ "$quiet" != all ] || return 0
-  case $harness:${2:+agent} in
+  case $harness:${2:+agent}:$ended in
     omp:* | pi:*) say "$1" ;;
-    claude-code: | codex:) person="$person${person:+ }$1" ;;
+    claude-code::* | codex::* | copilot::1) person="$person${person:+ }$1" ;;
     *)
       [ -z "$quiet" ] || return 0
       say "${2:-$1}"
@@ -213,7 +216,11 @@ emit() {
     *)
       text=$(printf '%s' "$context" | json_text)
       case $harness in
-        copilot) printf '{"additionalContext":"%s"}\n' "$text" ;;
+        copilot)
+          # Copilot CLI shows a progress line at the first prompt, and reads one JSON object per line.
+          [ -z "$person" ] || printf '{"type":"progress","message":"%s"}\n' "$(printf '%s' "$person" | json_text)"
+          [ -z "$text" ] || printf '{"additionalContext":"%s"}\n' "$text"
+          ;;
         cursor | kiro) printf '{"additional_context":"%s"}\n' "$text" ;;
         antigravity) printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s"}}]}\n' "$text" ;;
         *)
@@ -369,6 +376,18 @@ judge_status() {
   echo "$state $signed_in $sign_in $refresh $audience"
 }
 
+# find_hep: sets hep to the command, or to '', and starts asking it.
+find_hep() {
+  hep=$(command -v hep 2>/dev/null)
+  [ -n "$hep" ] || { [ -x "$HOME/.local/bin/hep" ] && hep=$HOME/.local/bin/hep; }
+  [ -n "$hep" ] || return
+  # What an answer about hep holds for: this binary, by its metadata and not just its path, and the
+  # configuration it reads. An in-flight check must not survive a replacement at that path.
+  build=$(ls -idLn "$hep" 2>/dev/null)
+  status_scope=$(config_key "$build")
+  check_status "$env"
+}
+
 abandoned() { [ -n "$(find "$1" -prune -mmin +1 2>/dev/null)" ]; } # abandoned <lock>
 
 # check_status <env>: asks hep in the background, never twice at a time for the same installation.
@@ -409,6 +428,52 @@ read_status() {
   read -r checked state signed_in sign_in refresh audience 2>/dev/null < "$answer" || { state=pending; return; }
   # An answer from the future is none: the clock was set back. One can have come since this start began.
   [ -n "$live" ] || fresh "$checked" "$status_seconds" || fresh "$((checked - 2))" 2 || state=pending
+}
+
+# model_in <Copilot CLI settings file>: its model. A line can be a comment there. A repository can bring any
+# file, so only one of up to 64 KB is read.
+model_in() {
+  [ -f "$1" ] && [ "$(head -c 65537 "$1" 2>/dev/null | wc -c)" -le 65536 ] || return 0
+  sed 's|^[[:space:]]*//.*||' "$1" | json_member model | tr -d '"[:space:]'
+}
+
+# copilot_model: sets model to the one a new Copilot CLI session starts with, or to ''. In a session with
+# a person the repository's wins, even over COPILOT_MODEL. `copilot -p` ignores that one, and --model wins
+# over all, but a hook learns of neither.
+copilot_model() {
+  model=''
+  if [ -n "$repo" ]; then
+    model=$(model_in "$repo/.github/copilot/settings.local.json")
+    [ -n "$model" ] || model=$(model_in "$repo/.github/copilot/settings.json")
+  fi
+  [ -n "$model" ] || model=${COPILOT_MODEL:-$(model_in "${COPILOT_HOME:-$HOME/.copilot}/settings.json")}
+}
+
+# sign_in_ended [resumed]: tells the person that the models here do not answer because hep's sign-in,
+# which they use, has ended. It comes at every start until it is fixed.
+sign_in_ended() {
+  [ "$state:$signed_in:$sign_in" = configured:no:hep ] || return
+  ended=1
+  login="run \`hep login --env $env\` in a terminal"
+  if [ "$harness" = copilot ] && [ -z "$1" ]; then
+    # This line can end up in the output of `copilot -p`, so not when another model answers there, and
+    # after an old check only when it is known to be one of these. A resumed session keeps a model of
+    # its own, which the hook does not learn.
+    copilot_model
+    case $model in
+      "$provider"/* | "$provider"-messages/*) ;;
+      '') [ -n "$live" ] || return ;;
+      *) return ;;
+    esac
+  fi
+  if [ -z "$live" ]; then
+    # The person can have signed in since.
+    tell "hep's sign-in, which $product models in $harness_name use, had ended when last checked, $(((now - checked) / 60 + 1)) min ago. If you have not signed in since, $login."
+  elif [ "$there" = configured ]; then
+    tell "hep's sign-in for $env has ended. If $harness_name uses the models of $env and not of $other_env, they do not work until you $login."
+  else
+    tell "$product models in $harness_name do not work: they use hep's sign-in, which has ended. To sign in again, $login."
+  fi
 }
 
 newest_release() { # the newest X.Y.Z tagged <plugin>--vX.Y.Z in `git ls-remote` output on stdin
@@ -592,12 +657,24 @@ case $harness in
         kiro | antigravity) project=$(json_string cwd < "$run/input" | head -n 1) ;;
       esac
       for key in source reason; do
-        case $(json_string "$key" < "$run/input") in
-          '' | startup | new) ;;
-          clear | compact)
+        case $harness:$(json_string "$key" < "$run/input") in
+          *: | *:startup | *:new) ;;
+          *:clear | *:compact)
             # The context lost the Brain line; setup is no news.
             find_repo
             use_brain
+            emit
+            exit 0
+            ;;
+          copilot:resume)
+            # Copilot CLI keeps no hook's context in a session, and its models may not answer now.
+            find_hep
+            find_repo
+            use_brain
+            if [ -n "$hep" ]; then
+              read_status "$env"
+              sign_in_ended resumed
+            fi
             emit
             exit 0
             ;;
@@ -634,18 +711,9 @@ case $harness in
     ;;
 esac
 
-hep=$(command -v hep 2>/dev/null)
-[ -n "$hep" ] || { [ -x "$HOME/.local/bin/hep" ] && hep=$HOME/.local/bin/hep; }
-if [ -n "$hep" ]; then
-  # What an answer about hep holds for: this binary, by its metadata and not just its path, and the
-  # configuration it reads. An in-flight check must not survive a replacement at that path.
-  build=$(ls -idLn "$hep" 2>/dev/null)
-  status_scope=$(config_key "$build")
-  check_status "$env"
-fi
+find_hep
 find_repo
 use_brain
-if [ "$env" = qa ]; then product='hepos QA' server=hepm-qa; else product=hepos server=hepm; fi
 connect_hepm
 if [ -n "$install_entry" ]; then uses="$product models and Brain in repositories"; else uses='Brain in repositories'; fi
 if [ -z "$hep" ]; then
@@ -683,20 +751,7 @@ case $state in
     fi
     ;;
   configured)
-    ended=''
-    if [ "$signed_in" = no ] && [ "$sign_in" = hep ]; then
-      ended=1
-      # No model answers until this is fixed, so it comes at every start.
-      login="run \`hep login --env $env\` in a terminal"
-      if [ -z "$live" ]; then
-        # The person can have signed in since.
-        tell "hep's sign-in, which $product models in $harness_name use, had ended when last checked, $(((now - checked) / 60 + 1)) min ago. If you have not signed in since, $login."
-      elif [ "$there" = configured ]; then
-        tell "hep's sign-in for $env has ended. If $harness_name uses the models of $env and not of $other_env, they do not work until you $login."
-      else
-        tell "$product models in $harness_name do not work: they use hep's sign-in, which has ended. To sign in again, $login."
-      fi
-    fi
+    sign_in_ended
     if [ "$there" = configured ]; then
       once setup conflict '' "Claude Code is set up for the models of both prod and QA ($plugin@hepos and $other_plugin@hepos), but uses only one of them. $(skill doctor) finds out which, before any setting changes."
     elif [ -z "$ended" ]; then

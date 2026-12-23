@@ -275,7 +275,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     codex => "check `/mcp verbose` and run `/mcp login $vars{hepm}` in Codex (older versions: `codex mcp login $vars{hepm}` in a terminal; "
       . "over SSH or without a browser: `codex mcp login $vars{hepm} --no-browser` in a terminal, which prints the address and asks for the one the browser ends on)",
     copilot => "run `/mcp auth $vars{hepm}` in Copilot CLI",
-    cursor => "run `/mcp list` in Cursor CLI, select `$vars{hepm}` (its identifier is `plugin-$plugin-$vars{hepm}`) and choose Login; "
+    cursor => "run `/mcp list` in Cursor CLI, select `$vars{hepm}` (its identifier is `plugin-$plugin-$vars{hepm}`) and choose Login, "
+      . "once in each repository and worktree, as Cursor keeps this sign-in per repository; "
       . "`cursor-agent mcp` in a terminal does not see a plugin's servers",
     kiro => "in Kiro CLI press Ctrl+Y while it says that `$vars{hepm}` requires OAuth, or run `/mcp` and press Enter on it, then open the address that Kiro prints and copies (it opens no browser itself); "
       . "in Kiro IDE the MCP Servers view of the Kiro panel shows whether it is connected",
@@ -295,9 +296,9 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $vars{registry_flag} = '--skill' if $cursor;
     $vars{install_command} = {
       copilot => "`copilot plugin marketplace add hepdevorg/hep-plugin`, then `copilot plugin install $plugin\@hepos`",
-      cursor => "run `cursor-agent plugin marketplace add https://github.com/hepdevorg/hep-plugin.git`, "
-        . "then install `$plugin` from `hepos` in `/plugin`. Without a marketplace, start "
-        . "`cursor-agent --plugin-dir <absolute path of a hep-plugin checkout>/cursor/$plugin`",
+      # Cursor's marketplaces take only repositories with 40-character commit IDs.
+      cursor => "copy the plugin from a checkout: `git clone https://github.com/hepdevorg/hep-plugin && "
+        . "mkdir -p ~/.cursor/plugins/local && cp -R hep-plugin/cursor/$plugin ~/.cursor/plugins/local/$plugin`, then start a new session",
       kiro => "Import power from a repository URL with `$repository_tree/kiro/$plugin`",
       antigravity => "`agy plugin install $repository_tree/antigravity/$plugin`",
     }->{$harness};
@@ -319,8 +320,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     openclaw => "stop the OpenClaw Gateway, run `openclaw plugins update $plugin`, review any capability it asks about, then start the Gateway",
     codex => '`codex plugin marketplace upgrade hepos`, then restart Codex',
     copilot => "`copilot plugin update $plugin\@hepos`, then restart Copilot CLI",
-    cursor => "`cursor-agent plugin marketplace update hepos`, then restart Cursor CLI and check `$plugin` in `/plugin` "
-      . "(for `--plugin-dir`, run `git pull --ff-only` in the checkout and restart instead)",
+    cursor => "`git pull --ff-only` in the hep-plugin checkout, then there `rm -rf ~/.cursor/plugins/local/$plugin && "
+      . "cp -R cursor/$plugin ~/.cursor/plugins/local/$plugin`, then restart Cursor CLI",
     kiro => "for a power installed from a clone (always so in Kiro CLI) `git pull` in the clone, then `kiro-cli powers install <clone>/kiro/$plugin` in a terminal, which replaces the installed copy, then start a new session; "
       . "for one that Kiro IDE imported, Check for updates on it in the Powers panel, then Install updates",
     antigravity => "`agy plugin install $repository_tree/antigravity/$plugin`, which replaces the installed copy, then start a new conversation",

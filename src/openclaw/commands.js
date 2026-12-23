@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { hep } from "./cli.js";
 
 const description = "Check hepos ({{env}}) and show setup steps";
@@ -39,7 +41,9 @@ const facts = {
   },
   "brain.config": {
     "ok:configured:checkout": "Brain configured in this checkout",
-    "skipped:not_configured:checkout": "Brain not configured in this checkout",
+    // Older hep gives this reason for a repository that turned Brain off too.
+    "skipped:not_configured:checkout": "Brain is not set up, or turned off, in this repository",
+    "skipped:turned_off:checkout": "Brain is turned off in this repository",
     "failed:invalid_configuration:checkout": "Review this checkout's Brain configuration.",
     "unavailable:no_accessible_checkout:checkout": "Run this check inside a Git checkout.",
     "unavailable:checkout_unreadable:checkout": "Cannot read this checkout.",
@@ -57,11 +61,26 @@ export function doctor(stdout) {
     const rows = report.checks.filter(row => row?.id === id);
     if (rows.length !== 1) return failed;
     const { state, reason, source } = rows[0];
-    const message = messages[`${state}:${reason}:${source}`];
-    if (!message) return failed;
-    lines.push(message);
+    // A later hep can report more. Never show its text, only that it is new here.
+    lines.push(messages[`${state}:${reason}:${source}`] ??
+      `${id}: a result this plugin does not know. Run hep doctor --harness openclaw --env {{env}}.`);
   }
   return lines.join("\n");
+}
+
+function hasBrainFile() {
+  for (let dir = process.cwd(); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return existsSync(join(dir, ".brain.yaml"));
+    if (dir === dirname(dir)) return false;
+  }
+}
+
+function brainNext(report) {
+  const messages = facts["brain.config"];
+  const lines = report.split("\n");
+  if (lines.includes(messages["ok:configured:checkout"])) return ["Compare it with Brain: hep brain sync --check --env {{env}}"];
+  if (!lines.includes(messages["skipped:not_configured:checkout"]) || hasBrainFile()) return [];
+  return ["To set Brain up here, use the skill {{plugin}}-brain-init: /skill {{plugin}}-brain-init in a Gateway chat, ${{plugin}}-brain-init in openclaw tui --local."];
 }
 
 export function workspace(stdout) {
@@ -80,7 +99,7 @@ export function workspace(stdout) {
 
 function mcp(server) {
   if (!server) return "After reviewing existing servers, add {{hepm}} on a trusted host:\n" +
-    "openclaw mcp add {{hepm}} --url {{hepm_url}} --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --no-probe\n" +
+    "openclaw mcp add {{hepm}} --url {{hepm_url}} --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --transport streamable-http --no-probe\n" +
     "Then run openclaw mcp login {{hepm}} privately.";
   const scopes = new Set(server.oauth?.scope?.split(/\s+/));
   if (server.enabled === false || server.url !== "{{hepm_url}}" || server.auth !== "oauth" ||
@@ -88,28 +107,33 @@ function mcp(server) {
       scopes.size !== 3 || !["mcp", "mcp.read", "mcp.write"].every(scope => scopes.has(scope))) {
     return "{{hepm}}: disabled or different settings. Review openclaw mcp show {{hepm}} privately before signing in; do not overwrite.";
   }
-  return "{{hepm}}: OAuth configured; access not verified. Run openclaw mcp doctor {{hepm}}, then openclaw mcp login {{hepm}} if needed.";
+  return "{{hepm}}: OAuth configured; access not verified. Run openclaw mcp probe {{hepm}}, then openclaw mcp login {{hepm}} if needed.";
 }
 
 async function local(topic, config) {
   if (topic && !Object.hasOwn(topics, topic)) throw new Error(`Choose: ${choices}`);
   const server = config.mcp?.servers?.["{{hepm}}"];
-  const all = !topic || topic === "doctor" || topic === "setup";
+  const steps = !topic || topic === "setup";
+  const all = steps || topic === "doctor";
   const lines = ["hepos ({{env}}) · OpenClaw"];
   if (topic === "workspace") {
     lines.push(workspace(await hep(["workspaces", "list", "--env", "{{env}}", "--json"])));
   }
   if (all || topic === "brain") {
-    lines.push(doctor(await hep(["doctor", "--harness", "openclaw", "--env", "{{env}}", "--json"])));
+    const report = doctor(await hep(["doctor", "--harness", "openclaw", "--env", "{{env}}", "--json"]));
+    lines.push(report, ...(topic === "doctor" ? [] : brainNext(report)));
   }
   if (all || topic === "gateway") {
     lines.push(`Gateway: {{provider}} · {{gateway_key}} ${process.env.{{gateway_key}} ? "present (not verified)" : "not set"}`,
-      "Inspect agent credentials: openclaw models auth list --provider {{provider}}",
+      "Inspect agent credentials: openclaw models auth list --provider {{provider}}");
+    if (topic !== "doctor") lines.push(
       "Set a scoped key: openclaw models auth paste-api-key --provider {{provider}} --agent <agent>",
       "Or allow local login on a trusted private host: openclaw models auth login --provider {{provider}} --method hep-login --agent <agent>");
   }
   if (all || topic === "hepm") lines.push(mcp(server));
-  lines.push(...(all ? Object.values(topics) : [topics[topic]]));
+  if (topic === "doctor") lines.push("Setup steps: openclaw {{plugin}} setup");
+  // brainNext already said what fits this checkout.
+  else for (const [name, text] of Object.entries(topics)) if (name !== "brain" && (steps || name === topic)) lines.push(text);
   return lines.join("\n");
 }
 

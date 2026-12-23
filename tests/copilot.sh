@@ -18,15 +18,22 @@ print(hook["bash"])
       COPILOT_PLUGIN_ROOT="$case_dir/plugin" COPILOT_PLUGIN_DATA="$case_dir/data" COPILOT_PROJECT_DIR="$case_dir/project" \
       bash -c "$command_line" < "$case_dir/in" > "$case_dir/out"
   ) || exit 1
-  context=$("$python" -c '
+  # Copilot CLI reads one JSON object per line: progress lines for the person, then the hook's answer.
+  read_output='
 import json, sys
-text = sys.stdin.read().strip()
-if text:
-    output = json.loads(text)
-    if output != {}:
+kind, shown, context = sys.argv[1], [], ""
+for line in sys.stdin:
+    output = json.loads(line)
+    if output.get("type") == "progress":
+        assert set(output) == {"type", "message"} and not context
+        shown.append(output["message"])
+    elif output != {}:
         assert list(output) == ["additionalContext"] and isinstance(output["additionalContext"], str)
-        print(output["additionalContext"])
-' < "$case_dir/out") || exit 1
+        context = output["additionalContext"]
+print("\n".join(shown) if kind == "shown" else context)
+'
+  context=$("$python" -c "$read_output" context < "$case_dir/out") || exit 1
+  shown=$("$python" -c "$read_output" shown < "$case_dir/out") || exit 1
 }
 
 new_case 'copilot missing' copilot/hep
@@ -49,9 +56,48 @@ copilot_install='{"harness":"copilot","name":"GitHub Copilot CLI","auth":"login"
 new_case copilot-signed-out copilot/hep
 signed_out prod "$copilot_install"
 run_copilot_hook
-check 'Copilot: a login Gateway without a sign-in asks for hep login' \
-  contains "$context" 'use hep'"'"'s sign-in, which has ended. To sign in again, run `hep login --env prod` in a terminal.'
+check 'Copilot: the person sees that the sign-in has ended, as the agent needs it to answer' \
+  contains "$shown" 'use hep'"'"'s sign-in, which has ended. To sign in again, run `hep login --env prod` in a terminal.'
+check 'Copilot: and the agent is not asked to pass it on' eq "$context" ''
 check 'Copilot: no Model refresh while signed out' eq "$(calls 'models-only')" 0
+ended=$shown
+run_copilot_hook resume s2
+check 'Copilot: a resumed session has the same ended sign-in' eq "$shown:$context" "$ended:"
+mkdir "$case_dir/home/.copilot"
+printf '{\n  "footer": {"model": "hep/x"},\n  "model": "claude-sonnet-4.6"\n}\n' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook new s3
+check 'Copilot: a default model of GitHub answers, so nothing goes into the output of copilot -p' eq "$shown:$context" ':'
+printf '{\n  "model": "hep-messages/claude-opus-5.5"\n}\n' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook new s4
+check 'Copilot: with a hepos default model it does' eq "$shown" "$ended"
+: > "$case_dir/fake/slow"
+run_copilot_hook new s5
+check 'Copilot: after an old check a hepos default model still gets the line, as hep may always be slow' \
+  contains "$shown" 'had ended when last checked, 1 min ago. If you have not signed in since, run `hep login --env prod`'
+wait_for_status "$case_dir/data"
+echo '{}' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook new s6
+check 'Copilot: without a known model an old check says nothing' eq "$shown:$context" ':'
+wait_for_status "$case_dir/data"
+rm "$case_dir/fake/slow"
+printf '{"model":"claude-sonnet-4.6"}' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook resume s7
+check 'Copilot: a resumed session keeps a model the hook does not learn, so the default does not count' eq "$shown" "$ended"
+git init -q "$case_dir/project"
+mkdir -p "$case_dir/project/.github/copilot"
+printf '{"model":"hep/x"}' > "$case_dir/project/.github/copilot/settings.json"
+run_copilot_hook new s8
+check "Copilot: the repository's model wins over the person's" eq "$shown" "$ended"
+printf '{"model":"claude-sonnet-4.6"}' > "$case_dir/project/.github/copilot/settings.local.json"
+printf '{"model":"hep/x"}' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook new s9
+check "Copilot: and the repository's local settings over both" eq "$shown" ''
+printf '{\n  // "model": "claude-sonnet-4.6",\n  "model": "hep/x"\n}\n' > "$case_dir/project/.github/copilot/settings.local.json"
+run_copilot_hook new s10
+check 'Copilot: a comment in the settings is not the model' eq "$shown" "$ended"
+printf '{"model":"claude-sonnet-4.6","x":"%070000d"}' 0 > "$case_dir/project/.github/copilot/settings.local.json"
+run_copilot_hook new s11
+check "Copilot: a huge settings file of a repository is not read" eq "$shown" "$ended"
 
 new_case copilot-refresh copilot/hep-qa
 status_json qa "$copilot_install" > "$case_dir/fake/status-qa.json"
@@ -89,6 +135,9 @@ check 'Copilot: the project path stays private' lacks "$context" "$case_dir/proj
 run_copilot_hook new s3
 check 'Copilot: no repeated Brain offer on a fresh session' eq "$context" ''
 : > "$case_dir/project/.brain.yaml"
+run_copilot_hook resume s5
+check 'Copilot: a resumed session, which keeps no hook text, gets the Brain line again and nothing else' \
+  eq "$(contains "$context" 'this needs no request' && lines "$context")" 1
 run_copilot_hook new s4 subagentStart ',"agentName":"explore"'
 check 'Copilot: a subagent hears that recall needs no request' contains "$context" 'this needs no request'
 

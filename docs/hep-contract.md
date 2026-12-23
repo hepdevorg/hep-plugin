@@ -23,8 +23,12 @@ Accept `schema_version: 1`, matching `environment`, `harness`, `profile` (omp), 
 `observed_at` and `checks[]`. Each check has `id`, `state`, `reason`, `source` and optionally
 `age_seconds`, `workspace_id` and `action`. An action is a local identifier, never a shell command.
 Treat an unknown schema, missing evidence, bad shape or mismatched scope as inconclusive.
-Within v1 hep may add checks: ignore an `id` you do not know and use the rest. A new `state`,
-`reason` or `source` for an existing `id` needs a plugin that knows it first.
+Within v1 hep may add checks, and reasons to a check: ignore an `id` you do not know, treat a check with a
+`reason` you do not know as one without an answer, with what rests on it, and use the rest. Only a known
+reason with a `state`, `source` or value it cannot come with voids the report. `openclaw hep doctor`, and the
+panels of a plugin up to 0.8.0, still drop the whole report for a new reason.
+`brain.config` says `skipped`/`turned_off` where `.brain.yaml` has `enabled: false`, in a hep that has it; older
+ones say `skipped`/`not_configured` there too.
 Do not print raw subprocess output, credentials, private paths or sign-in links.
 
 - `cli.session` can indicate a credential is present, not that it works. `--probe` requests
@@ -228,7 +232,10 @@ with exit 0 when offline. The hook also runs it at most once a day.
 - **Codex's own Gateway sign-in**: Codex 0.166 and later keep their Gateway sign-in themselves, and
   `hep status` cannot see it or check `/v1/models` with it, so the doctor reports both checks as not
   run and asks the user.
-- **Cursor CLI**: it has no setting for another model provider, so no hepos models. It reads user
+- **Cursor CLI**: it adds a marketplace only from a repository whose commit IDs have 40 characters, and this
+  one's have 64, so people copy `cursor/hep` to `~/.cursor/plugins/local/hep`. A mirror with 40-character IDs
+  would make the marketplace work. Its successor, Grok Build, is not supported.
+  It has no setting for another model provider, so no hepos models. It reads user
   agents only in the editor, so no Registry agents. It runs a prompt hook only when the user's or
   project's own `hooks.json` declares one, so no automatic task recall.
 - **Hermes Agent and OpenClaw**: no automatic task recall or session notices. Hermes 1.0.8 and OpenClaw

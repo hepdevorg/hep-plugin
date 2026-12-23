@@ -14,7 +14,7 @@ _Avoid_: client, IDE, host
 The catalogue in this repository that a harness adds with `plugin marketplace add hepdevorg/hep-plugin`:
 `.claude-plugin/marketplace.json` for Claude Code, `.omp-plugin/marketplace.json` for omp,
 `.agents/plugins/marketplace.json` for Codex, `.github/plugin/marketplace.json` for Copilot CLI and
-`.cursor-plugin/marketplace.json` for Cursor CLI.
+`.cursor-plugin/marketplace.json` for Cursor CLI, which cannot add this repository yet.
 _Avoid_: store, registry (the Registry is the hepos skill product)
 
 **Plugin**:

@@ -149,17 +149,20 @@ Never request Admin. If absent and approved, have the owner run in a private ter
 hermes mcp add {{hepm}} {{hepm_url}} --auth oauth
 ```
 
-Decline any offer to continue without authentication. For an existing matching OAuth entry
-use `hermes mcp login {{hepm}}` when needed. Verify with `hermes mcp test {{hepm}}`.
+Decline any offer to continue without authentication. Tell the owner beforehand: if nothing happens after
+the answer to the question about the tools, press Enter again. Who quits there has no `{{hepm}}`. For an existing
+matching OAuth entry use `hermes mcp login {{hepm}}` when needed, and then `hermes gateway stop`: the background
+process otherwise tries the server again only after minutes. Verify with `hermes mcp test {{hepm}}`.
 {{else}}
 
 ```sh
-openclaw mcp add {{hepm}} --url {{hepm_url}} --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --no-probe
+openclaw mcp add {{hepm}} --url {{hepm_url}} --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --transport streamable-http --no-probe
 openclaw mcp login {{hepm}}
 ```
 
 For an existing matching entry use only the login step when needed. Verify with
-`openclaw mcp doctor {{hepm}}`. Check exposure in the intended agent, not just the configuration.
+`openclaw mcp probe {{hepm}}`, which connects. `openclaw mcp doctor` reads only the settings. Check exposure
+in the intended agent, not just the configuration.
 {{/if}}
 Choose the intended workspace on the consent screen, then start a fresh session.
 {{else}}
@@ -170,13 +173,23 @@ add a second server or widen permissions. If authentication is required, offer t
 {{#if kiro,antigravity}}
 To move hepm to another workspace: {{hepm_switch}}, and choose the workspace there.
 {{/if}}
+{{#if copilot}}
+Copilot CLI also opens the sign-in page by itself at every interactive start until the user has signed in. If they
+do not want hepm, offer `copilot mcp disable {{hepm}}` for their own terminal; `copilot mcp enable {{hepm}}` undoes it.
+{{/if}}
 {{/if}}
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
+{{#if copilot}}
+Separate hidden or deferred tools from missing registration and denied access. Copilot CLI gives you no way to
+read an MCP resource, so which workspace hepm uses stays unknown here; the user sees it on the page where they
+sign in. A pending or unavailable connection need not block an independent CLI-only action.
+{{else}}
 Separate hidden or deferred tools from missing registration and denied access. On a connected grant,
 with permission read `hepm://workspace/identity` via MCP `resources/read` as in Doctor. A confirmed
 workspace alone does not prove a product read. A pending or unavailable connection need not block an
 independent CLI-only action.
+{{/if}}
 {{#if codex}}
 Codex can start a turn before hepm has connected: go on and look for its tools again at the next step.
 {{/if}}
@@ -276,23 +289,36 @@ in a private terminal. Choose **one** credential source: a scoped `{{gateway_key
 privately to the runtime, or explicit use of the CLI sign-in on a trusted single-owner machine.
 Never run a token helper, print secrets, or paste credentials into chat or project files.
 {{#if hermes}}
-For CLI sign-in, have the owner set
+For a key the owner runs `hermes model` and chooses {{gateway_name}}, which asks for it without showing it. For
+CLI sign-in the owner runs
 {{#if qa}}
-`HEPOS_QA_HERMES_AUTH=login`
+`hermes config set HEPOS_QA_HERMES_AUTH login`
 {{else}}
-`HEPOS_HERMES_AUTH=login`
+`hermes config set HEPOS_HERMES_AUTH login`
 {{/if}}
-in the Hermes process environment. Check the provider is installed in the same Hermes profile.
-Do not use custom aliases, credential pools or base URL overrides with this provider.
+and, if a key is set, `hermes config unset {{gateway_key}}`: with both, Hermes sends the key. These commands store
+the value for one profile (`hermes -p <name>` for another). The sign-in itself belongs to the computer's user: all
+profiles that use it share one account and workspace, so a profile for another workspace needs its own key. After a change the owner runs `hermes gateway stop`,
+because Hermes keeps running in the background with the old values and can go on sending a removed key. For the
+same reason exporting the variables often does nothing. Check the provider is
+installed in the same Hermes profile.
+Do not use custom aliases or base URL overrides with this provider. A key added with `hermes auth add {{provider}}`
+is not used, although Hermes suggests that command; `hermes {{plugin}} gateway` says when there is one.
 List with `hermes {{plugin}} gateway models` and use
-`/model <full-model-id> --provider {{provider}} --session` for this session only.
+`/model <full-model-id> --provider {{provider}} --session` for this session only, or `--global` as the default. With
+CLI sign-in the list of `/model` alone does not show hepos.
 {{else}}
 Use `openclaw {{plugin}} doctor` for model-free checks. Do not send private commands to
-`openclaw tui --local` or an agent as chat messages: a model may receive them.
+`openclaw tui --local` or an agent as chat messages: a model may receive them. That chat has no `/skill`
+either: there the owner types `${{plugin}}-setup` or `${{plugin}}-doctor`.
 For CLI sign-in have the owner run
 `openclaw models auth login --provider {{provider}} --method hep-login --agent main`
 in a private interactive terminal. Replace `main` with the intended agent throughout. Check
 `openclaw models list --all --provider {{provider}} --refresh --agent main`.
+`--agent` alone does not keep keys for two workspaces apart: an agent can use the main agent's key. The owner
+names each agent's key and pins it, for an agent `two` with
+`openclaw models auth paste-api-key --provider {{provider}} --agent two --profile-id {{provider}}:two`, then
+`openclaw models auth order set --provider {{provider}} --agent two {{provider}}:two`.
 Use `/model {{provider}}/<full-model-id>` for the current session.
 {{/if}}
 Preserve the full model ID including slashes. Listing does not prove inference. Test a turn only
@@ -343,10 +369,11 @@ Start a new Claude Code session after settings change. For a login-mode helper u
 above; check `/model`. For just a stale model mapping use the `{{skill:reload-models}}` skill.
 {{/if}}
 {{#if copilot}}
-Restart Copilot CLI: it reads `providers.json` only at start. Choose a hepos model with `/model` for
-the session, or with `/config model` as the default. Until then it stays on its own default, which can
-be a model GitHub hosts and bills. In login mode requests use the CLI's sign-in and workspace. Models
-refresh in the background every six hours; for a stale list now, run
+Restart Copilot CLI: it reads `providers.json` only at start. Give the user the full name of a hepos
+model: `/model {{provider}}/<id>` for the session, or `/config model {{provider}}/<id>` as the default (Claude
+models: `{{provider}}-messages/<id>`). The list of `/model` alone does not show whose a model is. Until then
+it stays on its own default, which can be a model GitHub hosts and bills. In login mode requests use the
+CLI's sign-in and workspace. Models refresh in the background every six hours; for a stale list now, run
 `hep install gateway --harness copilot --env {{env}} --models-only` and restart.
 {{/if}}
 {{#if omp}}
@@ -374,9 +401,16 @@ first sign-in.
 {{#if claude-code,omp,pi,opencode,codex,copilot,cursor,plugin_provider}}
 ## Optional Registry {{registry_kinds}}
 
+{{#if copilot}}
+Only with `registry` access and a request for picks. You cannot check here which workspace hepm uses, so do not
+offer picks from its catalogue. Go straight to hep's picker, in the user's own terminal, after confirming the
+CLI's workspace:
+
+`hep install registry --harness {{harness}} --env {{env}}`
+{{else}}
 Only with `registry` access and a request for picks: use the connected hepm catalogue **only** after
 confirming its workspace matches the CLI's. With permission search `state: approved` via
-{{#if claude-code,opencode,codex,copilot}}
+{{#if claude-code,opencode,codex}}
 `registry_skill_search` and `registry_agent_search`.
 {{else}}
 {{#if omp}}
@@ -393,6 +427,7 @@ the CLI-only picker in the user's own terminal after confirming that CLI destina
 `hep install registry --harness {{harness}} --env {{env}} --omp-profile "<profile>"`
 {{else}}
 `hep install registry --harness {{harness}} --env {{env}}`
+{{/if}}
 {{/if}}
 
 No picks is valid; skip the install. An explicit decline stays skipped, not pending.
