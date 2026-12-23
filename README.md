@@ -881,8 +881,8 @@ quiet commit (`git commit -q`) gets no note: its output does not show that it su
 
 A line `enabled: false` of its own in `.brain.yaml`, written just so, turns Brain off in that repository for everyone:
 no offer, no Brain line, no automatic task recall and no note after a commit. Hermes and OpenClaw are told to use Brain
-there only when you ask. `hep install` writes that file when you answer that Brain is never wanted there, and
-`/hep:brain-init` on request. The panel then says "Off in this repository". It is not a block: an agent that is asked to can still use Brain's tools.
+there only when you ask. `/hep:brain-init` writes that file on request; a later hep offers it during
+`hep install` too. The panel then says "Off in this repository". It is not a block: an agent that is asked to can still use Brain's tools.
 
 Update checks run in the background; a later start can report a newer release. In Claude Code and
 Copilot CLI a configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual
