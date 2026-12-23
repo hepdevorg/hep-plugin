@@ -468,8 +468,9 @@ commit to `main` reaches it within Claude Code's update window; `/plugin update 
 it now. On the CLI-first path, `hep install --harness claude-code --env qa` installs `hep-qa@hepos`.
 
 In omp, `omp plugin install hep-qa@hepos` installs `omp/hep-qa`: its skills are `/skill:hep-qa-setup` and
-so on, and its MCP server is `hep-qa:hepm`. It has no version, so it follows `main` by re-install:
-`omp plugin marketplace update hepos && omp plugin upgrade hep-qa@hepos` fetches the latest commit.
+so on, and its MCP server is `hep-qa:hepm`. Its version is hep's last release with `-qa`, such as
+`0.6.0-qa`, but it follows `main`: `omp plugin marketplace update hepos && omp plugin upgrade hep-qa@hepos`
+fetches the latest commit, also when the version stays the same.
 
 In Pi, install the branch `pi-qa`, whose root is `pi/hep-qa` (skills `/skill:hep-qa-setup` and so on, MCP
 server `hepm-qa`):

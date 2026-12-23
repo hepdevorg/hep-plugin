@@ -487,7 +487,9 @@ sub package_fields { # package_fields <harness> <env> <plugin directory from the
     : qq{{\n    "extensions": ["$dir/$plugin.ts"]\n  }};
   return (
     ['name', json_string("\@hepos/$plugin-$harness")],
-    $env eq 'prod' ? ['version', json_string($version)] : (),
+    # omp shows an unversioned plugin as 0.0.0 and never offers its updates.
+    $env eq 'prod' ? ['version', json_string($version)]
+      : $harness eq 'omp' ? ['version', json_string("$version-qa")] : (),
     ['description', json_string($description)],
     ['repository', json_string($manifest->{repository})],
     ['license', json_string($manifest->{license})],
@@ -560,7 +562,7 @@ sub generate_omp_catalog {
   for my $entry (@{ $omp_catalog->{plugins} }) {
     my $env = { reverse %plugin_of }->{ $entry->{name} } // fail("src/omp-marketplace.json lists $entry->{name}, which src/ does not build");
     $entry->{source} = "./omp/$entry->{name}";
-    $entry->{version} = $version if $env eq 'prod';
+    $entry->{version} = $env eq 'prod' ? $version : "$version-qa";
   }
   spew("$out_root/.omp-plugin/marketplace.json", json_text($omp_catalog));
 }
