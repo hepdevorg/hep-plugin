@@ -122,8 +122,6 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
   // The rule that begins a section, after its first words. It carries no meaning: where the terminal may not draw it,
   // the rows around it do.
   const dots = ink.sign("┈").trim();
-  // Whether the rule has a row of its own over the section, or shares the one of its title.
-  const above = false;
   const ruled = (line: Line, width: number): Row => {
     const left = width - length(line, cells) - (line.length ? 1 : 0);
     return plain(dots && left > 3 ? [...line, ...(line.length ? [[" "]] as Line : []), [dots.repeat(left), "rule"]] : line);
@@ -139,8 +137,7 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const state: Row[] = [plain([mark(tone), [" "], [headline, undefined, true], ...(beside ? [muted(`   ${notice}`)] : [])]), ...(notice && !beside ? [plain([muted(`  ${fit(notice, width - 2, cells)}`)])] : [])];
     // Not even both lines fit: the notice is the news.
     if (state.length > 1 && fixed.length + 4 > height) state.shift();
-    const begin = (line: Line): Row => above ? plain(line) : ruled(line, width);
-    state[0] = begin(state[0]!.line);
+    state[0] = ruled(state[0]!.line, width);
     const body = (connections: boolean, titles: boolean) => {
       const lines: Row[] = [], starts: number[] = [];
       let anchor = 0, group = "needs";
@@ -150,7 +147,7 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
         if (item.group !== group) {
           group = item.group;
           starts.push(lines.length);
-          if (titles && (item.group === "glance" || item.group === "connections")) lines.push(begin([[`${ink.sign(signs[item.group]!)}${headings[item.group]}`, "quiet", true]]));
+          if (titles && (item.group === "glance" || item.group === "connections")) lines.push(ruled([[`${ink.sign(signs[item.group]!)}${headings[item.group]}`, "quiet", true]], width));
         }
         if (item.id === focus) anchor = lines.length;
         lines.push(row(item, item.id === focus, width, name));
@@ -164,17 +161,16 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     let { lines: rest, starts, anchor } = body(true, true);
     // Space between the sections is worth more than a list of healthy connections, so those are folded first. The
     // titles go last, and only for a row.
-    const space = 1 + (1 + starts.length) * (above && dots ? 2 : 1);
+    const space = 2 + starts.length;
     if (rest.length + space > room) ({ lines: rest, starts, anchor } = body(false, true));
     if (rest.length > room) ({ lines: rest, starts, anchor } = body(false, false));
     // On a very short screen the rows around the focused one stay.
     const first = Math.max(0, Math.min(anchor - Math.floor(room / 3), rest.length - room));
-    // The rows left keep the sections apart: first the rules, then a blank row over each section from the top.
+    // The rows left keep the sections apart: a blank row over each from the top, then the rule over the keys.
     const air = plain([]), sections = [0, ...starts.map(() => 0)];
     let spare = room - rest.length;
     const some = (rows: Row[]) => spare-- > 0 ? rows : [];
-    const last = some([ruled([], width)]), rules = sections.map(() => above && dots ? some([ruled([], width)]) : []);
-    const [over, ...apart] = sections.map(() => some([air])).map((rows, i) => [...rows, ...rules[i]!]), head = some([air]);
+    const [over, ...apart] = sections.map(() => some([air])), last = some([ruled([], width)]), head = some([air]);
     return [fixed[0]!, ...head, ...fixed.slice(1), ...over!, ...state, ...rest.slice(first, first + Math.max(1, room)).flatMap((line, i) => [...apart[starts.indexOf(first + i)] ?? [], line]), ...last, plain(hints(active, width))];
   };
   const hints = (active: Item | undefined, width: number) =>

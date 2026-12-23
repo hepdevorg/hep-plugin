@@ -47,7 +47,7 @@ function fixture(t, { live = connected, actions = {}, target = omp, answer = ove
   writeFileSync(join(bin, "hep"), `#!/bin/sh
 d='${cwd}'; echo "$@" >> $d/log; current=$(cat $d/current)
 case "$1 $2" in
-"overview "*) [ -f $d/slow ] && sleep 2; [ -f $d/overview ] || exit $(cat $d/overviewcode 2>/dev/null || echo 2); cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
+"overview "*) [ -f $d/slow ] && sleep 2; while [ -f $d/held ]; do sleep .05; done; [ -f $d/overview ] || exit $(cat $d/overviewcode 2>/dev/null || echo 2); cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
 "doctor "*) probe=''; case " $* " in *" --probe "*) probe=',{"id":"cli.workspace","state":"ok","reason":"authenticated","source":"accounts","workspace_id":"'$current'"}';; esac
  echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"${target.harness}",${target.profile ? `"profile":"${target.profile}",` : ""}"environment":"qa","checks":['"$(cat $d/checks)$probe"']}';;
 "workspaces list") for w in ${acme}:Acme ${beta}:Beta; do id=\${w%%:*}; now=false; [ $id = $current ] && now=true; list="$list\${list:+,}{\\"id\\":\\"$id\\",\\"name\\":\\"\${w#*:}\\",\\"current\\":$now}"; done; echo "{\\"env\\":\\"qa\\",\\"workspaces\\":[$list]}";;
@@ -634,12 +634,12 @@ test("every row works while a slow service holds up a refresh", async t => {
   const f = fixture(t);
   const done = f.open();
   await f.until(/Approvals +2/); await f.focus("Spend");
-  f.put("slow", "");
+  f.put("held", "");
   f.press("r"); await f.until(/Refreshing/);
   f.press("enter"); await f.until(/hepos\n +Month +\$45\.60/);
   f.press("esc"); await f.until(/At a glance/);
   f.press("r"); // Still the same refresh.
-  await sleep(100);
+  rmSync(join(f.root, "../held")); await f.until(/^(?![^]*Refreshing)/);
   assert.equal(f.log().match(/^overview/gm).length, 2);
   f.press("esc"); await done;
 });
@@ -1198,8 +1198,8 @@ test("space and a rule keep the sections apart at any size, and only healthy con
     // Each title begins where the shape of the headline does, after a signpost of its own.
     const tall = layout(cells, inks(plain)).pane({ hub: state, focus: "hepm" }, cols, 40).map(({ line }) => line.map(([s]) => s).join(""));
     for (const start of ["▲ 3 things need you ┈", "📊 At a glance ┈", "🔌 Connections ┈"]) assert.equal(tall.filter(l => l.startsWith(start)).length, 1, start);
-    // From tall to short: the healthy connections fold while every section still has its space. Then the blank rows go,
-    // then the rule over the keys, then the titles. Nothing comes back.
+    // From tall to short: the healthy connections fold while every section still has its space. Then the blank row under
+    // the first line goes, the rule over the keys, the space over each section, and the titles. Nothing comes back.
     let last = at(60);
     for (let rows = 59; rows >= 12; rows--) {
       const now = at(rows), where = `${harness} ${cols}x${rows}`;
@@ -1209,7 +1209,7 @@ test("space and a rule keep the sections apart at any size, and only healthy con
         assert.equal(now.listed, last.listed, `${where}: nothing else ends the list`);
         assert.ok(now.blanks <= last.blanks && now.rules <= last.rules, where);
       }
-      if (now.rules < last.rules) assert.equal(last.blanks, 0, `${where}: blank rows go before the rule`);
+      if (now.rules < last.rules) assert.equal(now.blanks, 3, `${where}: the rule over the keys goes before the space between sections`);
       if (last.head && !now.head) assert.deepEqual([last.blanks, last.rules], [0, 0], `${where}: the titles go last`);
       last = now;
     }
