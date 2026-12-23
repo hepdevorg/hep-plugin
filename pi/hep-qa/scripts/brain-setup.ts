@@ -10,15 +10,15 @@ export interface Checkout {
   // What it printed, or undefined when it failed.
   git(cwd: string, ...args: string[]): Promise<string | undefined>;
   exists(path: string): Promise<boolean>;
-  // A text file of at most limit bytes, a megabyte without one, or "" for anything else.
-  small(path: string, limit?: number): Promise<string>;
+  // A text file of at most limit bytes, a megabyte without one, or "" for anything else. Follows a link only with link.
+  small(path: string, limit?: number, link?: boolean): Promise<string>;
   // Changes with every write to that file, and is "" without one.
   stamp(path: string): Promise<string>;
   // hep's own configuration directory.
   configuration(): Promise<string>;
 }
-// What the checkout's .brain.yaml says. Every reader of it skips one over 16 KB.
-const settings = async ({ small }: Checkout, root: string) => readBrainFile(await small(`${root}/.brain.yaml`, 16 * 1024));
+// What the checkout's .brain.yaml says. Every reader of it follows a link and skips a file over 16 KB.
+const settings = async ({ small }: Checkout, root: string) => readBrainFile(await small(`${root}/.brain.yaml`, 16 * 1024, true));
 export async function brainHere(checkout: Checkout, cwd: string): Promise<ReturnType<typeof readBrainFile>> {
   for (let root = cwd, last; root !== last; last = root, root = root.replace(/[\\/][^\\/]*$/, "")) if (root && await checkout.exists(`${root}/.git`)) return settings(checkout, root);
   return {};

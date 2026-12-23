@@ -1018,9 +1018,9 @@ add one note beside the command's result: if the commit holds a verified reusabl
 capture it. It makes no model request, and nothing is captured unless you agree. In Codex and Copilot CLI a
 quiet commit (`git commit -q`) gets no note: its output does not show that it succeeded.
 
-A line `enabled: false` of its own in `.brain.yaml`, written just so, turns Brain off in that repository for everyone:
+A line `enabled: false` of its own in `.brain.yaml`, not indented and in a file of up to 16 KB, turns Brain off in that repository for everyone:
 no offer, no Brain line, no automatic task recall and no note after a commit. Hermes and OpenClaw are told to use Brain
-there only when you ask. `/hep:brain-init` writes that file on request; a later hep offers it during
+there only when you ask. `/hep:brain-init` writes that file on request; hep v0.1.21 and later offer it during
 `hep install` too. The panel then says "Off in this repository". It is not a block: an agent that is asked to can still use Brain's tools.
 
 Update checks run in the background; a later start can report a newer release. In Claude Code and

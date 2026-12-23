@@ -143,7 +143,7 @@ async function turnedOff(cwd) {
   const file = join(root, '.brain.yaml');
   const found = await stat(file).catch(() => undefined);
   return found?.isFile() && found.size <= 16 * 1024 &&
-    /^enabled:[ \t]*(?:false|False|FALSE)[ \t\r]*(?:[ \t]#.*)?$/m.test(await readFile(file, 'utf8'));
+    /^(["']?)enabled\1[ \t]*:[ \t]*(?:false|False|FALSE)[ \t\r]*(?:[ \t]#.*)?$/m.test(await readFile(file, 'utf8'));
 }
 
 // What the person chose for this repository in this plugin's environment, or undefined. The
