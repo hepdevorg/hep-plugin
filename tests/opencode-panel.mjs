@@ -39,7 +39,7 @@ const strict = (target, path) => new Proxy(target, { get(value, name) {
 } });
 const list = ({ reason, age = 5 }) => `,{"id":"gateway.catalog","state":"${age < 3600 ? "unknown" : "stale"}","reason":"${reason}","source":"extension_report","age_seconds":${age}}`;
 
-async function fixture(t, { plugin = "hep-qa", env = {}, server = { status: "needs_auth", error: "" }, config = [], connections = [], listed = "", installed = true, far } = {}) {
+async function fixture(t, { plugin = "hep-qa", env = {}, server = { status: "needs_auth", error: "" }, config = [], connections = [], listed = "", installed = true, registry = "empty", far } = {}) {
   const dir = realpathSync(mkdtempSync(join(temporary, "opencode-panel-"))), bin = join(dir, "bin"), file = name => join(dir, name);
   for (const name of ["bin", "tmp", "repo", "second"]) mkdirSync(file(name));
   for (const name of names) delete process.env[name];
@@ -56,18 +56,19 @@ async function fixture(t, { plugin = "hep-qa", env = {}, server = { status: "nee
   program("hep", `here=$(basename "$PWD"); echo "$here: $*" >> ${dir}/log
 case "$1 $2" in
 "overview "*) [ -f ${dir}/slow-$here ] && { trap 'echo TERM >> ${dir}/signals; exit 1' TERM; sleep 1 & wait; }; [ $here = second ] && { echo '${JSON.stringify(overview).replace("Acme", "Second")}'; exit; }; echo '${JSON.stringify(overview)}';;
-"doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"opencode","environment":"qa","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}'"$(cat ${dir}/listed)"']}';;
+"doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"opencode","environment":"qa","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"${registry}","source":"manifest"}'"$(case " $* " in *" --probe "*) cat ${dir}/probe;; *) cat ${dir}/listed;; esac)"']}';;
 "install gateway") case "$*" in *--dry-run*) echo '{"files":["~/.config/opencode/plugins/x/index.ts"]}';; *) touch ${dir}/installed; echo '{}';; esac;;
 esac`);
 
   // The app: its state, its server, its dialog and its keys.
   const app = {
-    folder: file("repo"), session: undefined, server: { name: hepm, integrationID: "mcp-hepm", status: server }, config, installed, connections, chosen: { providerID: "other", modelID: "pickle" }, messages: [], attempts: {}, calls: [], toasts: [], dispatched: [], mode: "dark",
+    folder: file("repo"), session: undefined, server: { name: hepm, integrationID: "mcp-hepm", status: server }, config, installed, connections, chosen: { providerID: "other", modelID: "pickle" }, sessions: [], messages: {}, attempts: {}, calls: [], toasts: [], dispatched: [], mode: "dark",
     models: [{ id: "pickle", name: "Big Pickle", providerID: "other", status: "active" }], width: 80, height: 50, busy: undefined,
   };
   let layers = [], dialog, resize = [];
-  const listeners = {}, changed = () => { for (const run of [...effects]) run(); }, emit = event => { for (const run of [...listeners[event] ?? []]) run(); changed(); };
-  const collection = values => ({ sync: async () => { await app.busy; }, list: () => values() });
+  const streams = new Set(), listeners = {}, changed = () => { for (const run of [...effects]) run(); }, emit = event => { for (const run of [...listeners[event] ?? []]) run(); changed(); };
+  // A plain list for one folder, as the server gives it.
+  const lists = values => async ({ location, ...more }) => { assert.deepEqual([Object.keys(location), more], [["directory"], {}]); const data = values(); await app.busy; if (app.starting) throw new Error("service unavailable"); return { data }; };
   const color = name => name, state = name => ({ base: name });
   const api = {
     // Not every field is there, so this one is not strict.
@@ -76,10 +77,14 @@ esac`);
     get themeMode() { return app.mode; },
     renderer: { get width() { return app.width; }, get height() { return app.height; }, on: (_, run) => resize.push(run), off: (_, run) => { resize = resize.filter(r => r !== run); }, getSelection: () => null, copyToClipboardOSC52(text) { app.calls.push(["osc52", text]); return true; } },
     client: {
-      server: { info: async () => { if (far === "gone") throw new Error("no answer"); return { hostname: far === "renamed" ? "elsewhere" : hostname() }; } },
+      server: { info: async () => { if (far === "gone" || app.gone) throw new Error("no answer"); return { hostname: far === "renamed" ? "elsewhere" : hostname() }; } },
       file: { list: async ({ path }) => { if (far === "other files") throw new Error("Directory not found"); return { data: readdirSync(path).map(name => ({ path: `../tmp/${name}` })) }; } },
-      config: { get: async () => app.config },
-      integration: { oauth: {
+      config: { get: async () => { if (!app.config) throw new Error("no settings"); return app.config; } },
+      session: { list: async () => ({ data: app.sessions }) }, message: { list: async ({ sessionID }) => ({ data: app.messages[sessionID] ?? [] }) },
+      // Ends when the server goes, as the app's own stream of events does.
+      event: { async *subscribe({ signal, types }) { assert.deepEqual(types, ["server.connected"]); if (!app.gone) await new Promise(end => { streams.add(end); signal.addEventListener("abort", end, { once: true }); }); } },
+      mcp: { list: lists(() => app.server ? [{ ...app.server }] : []) }, model: { list: lists(() => app.models) },
+      integration: { list: lists(() => [{ id: "mcp-hepm", methods: [{ type: "oauth", id: "oauth" }], connections: [] }, ...(app.installed || existsSync(file("installed")) ? [{ id: provider, methods: [{ type: "oauth", id: "device" }], connections: app.connections }] : [])]), oauth: {
         async connect({ integrationID, methodID, location }) { app.calls.push(["connect", integrationID, methodID, location.directory]); await app.busy; app.attempts.a1 = { integrationID, status: "pending" }; return { data: { attemptID: "a1", url: integrationID === provider ? gatewaySignIn : signIn, instructions: integrationID === provider ? "Enter code ABCD-EFGH at https://id.example" : "", mode: "auto" } }; },
         async status({ attemptID }) { return { data: { status: app.attempts[attemptID].status } }; },
         async cancel({ attemptID }) { app.calls.push(["cancel", attemptID]); app.attempts[attemptID].status = "canceled"; },
@@ -88,11 +93,8 @@ esac`);
     },
     data: {
       on(event, run) { (listeners[event] ??= new Set()).add(run); return () => listeners[event].delete(run); },
-      session: { get: id => id === app.session?.id ? app.session : undefined, cost: () => 4.58, message: { list: () => app.messages } },
-      location: {
-        default: () => ({ directory: file("repo") }), model: collection(() => app.models), mcp: { server: collection(() => app.server ? [app.server] : []) },
-        integration: collection(() => [{ id: "mcp-hepm", methods: [{ type: "oauth", id: "oauth" }], connections: [] }, ...(app.installed || existsSync(file("installed")) ? [{ id: provider, methods: [{ type: "oauth", id: "device" }], connections: app.connections }] : [])]),
-      },
+      session: { get: id => id === app.session?.id ? app.session : undefined, cost: () => 4.58 },
+      location: { default: () => ({ directory: file("repo") }) },
     },
     keymap: {
       layer(factory) { const layer = factory(); layers.push(layer); if (layer.mode === "modal") dialog.layer = layer; },
@@ -112,6 +114,7 @@ esac`);
   const chunks = () => dialog?.box.child.content.chunks ?? [], shown = () => chunks().map(c => c.text).join("");
   const f = {
     app, dir, put, read, emit, chunks, shown, isOpen: () => dialog !== undefined, box: () => dialog.box, changed,
+    lose() { app.gone = true; for (const end of streams) end(); streams.clear(); }, back() { app.gone = false; emit("server.connected"); },
     load() { layers = []; unload = part.setup(strict(api, "context")); }, unload() { layers = []; unload(); api.ui.dialog.clear(); },
     command: () => layers.find(layer => layer.mode === "global").commands[0],
     async run() { void f.command().run(); await f.until(/hepos · QA/); },
@@ -236,47 +239,124 @@ test("the Gateway is set up and signed in to, and its row says what hepos answer
   assert.deepEqual([f.app.dispatched, f.isOpen()], [["model.list"], false]);
 });
 
-test("the Gateway's row rests on an answer: one in this session, or what its plugin noted last", async t => {
-  const own = [{ id: "gpt-5.6", name: "gpt-5.6", providerID: provider, status: "active" }], hours = 5 * 3600;
-  for (const [known, row, change = () => {}] of [
-    [{ reason: "reported_models_listed" }, /● +Gateway +gpt-5\.6 · hepos/],
-    [{ reason: "reported_models_listed", age: hours }, /· +Gateway +gpt-5\.6 · hepos/],
-    [{ reason: "reported_catalog_failure" }, /▲? +✕? *Gateway +gpt-5\.6 · hepos +(?:⏎ )?Try again/],
-    [{ reason: "reported_models_listed", age: hours }, /● +Gateway +gpt-5\.6 · hepos/, app => { app.messages = [{ type: "assistant", model: { providerID: provider }, time: { completed: Date.now() - 60_000 } }]; }],
-    [{ reason: "reported_models_listed", age: hours }, /· +Gateway +gpt-5\.6 · hepos/, app => { app.messages = [{ type: "assistant", model: { providerID: provider }, error: {}, time: { completed: Date.now() } }]; }],
-    [{ reason: "reported_models_listed" }, /✕ +Gateway +gpt-5\.6 · hepos +(?:⏎ )?Sign in/, app => { app.connections = [{ status: { status: "needs_auth" } }]; }],
-    [{ reason: "reported_models_listed" }, /▲ +Gateway +gpt-5\.6/, app => { app.models = [{ ...own[0], status: "deprecated" }, { ...own[0], id: "other" }]; }],
+test("the Gateway's row follows the newest hepos answer of any session, and never one that the person stopped", async t => {
+  const own = [{ id: "gpt-5.6", name: "gpt-5.6", providerID: provider, status: "active" }], ago = ms => Date.now() - ms;
+  const answer = (age, error, more) => ({ model: { providerID: provider, id: "gpt-5.6" }, error: error && { type: "unknown", message: "private", ...error }, time: { created: ago(age + 1000), completed: ago(age) }, ...more });
+  const quota = { type: "provider.quota", status: 429 }, good = /[●○] +Gateway +gpt-5\.6 · hepos/u, mine = messages => app => { app.messages.s = messages; };
+  for (const [told, row, change, listed = { reason: "reported_models_listed", age: 1800 }] of [
+    ["a list", good, () => {}], ["an old list", good, () => {}, { reason: "reported_models_listed", age: 5 * 3600 }],
+    ["a good answer, then a budget", /✕ +Gateway +gpt-5\.6 · hepos +(?:⏎ )?See spending/, mine([answer(60_000, quota), answer(120_000)])],
+    ["a budget, then a good answer", good, mine([answer(60_000), answer(120_000, quota)])],
+    ["a budget, then one that was stopped", /See spending/, mine([answer(1000, { type: "aborted" }), answer(120_000, quota)])],
+    ["a good answer, then one that was stopped", good, mine([answer(1000, { type: "aborted" }), answer(120_000)])],
+    ["credit", /See spending/, mine([answer(1000, { status: 402 })])], ["a quota by its words", /See spending/, mine([answer(1000, { status: 429, message: "quota 01a: hard limit" })])],
+    ["a rate limit is no budget", /· +Gateway +gpt-5\.6 · hepos/, mine([answer(1000, { status: 429, type: "provider.rate-limit", message: "slow down" })])],
+    ["a refused sign-in", /✕ +Gateway +gpt-5\.6 · hepos +(?:⏎ )?Sign in/, mine([answer(1000, { status: 401, type: "provider.auth" })])],
+    ["a refused model", /▲ +Gateway +gpt-5\.6 · hepos +(?:⏎ )?Choose a model/, mine([answer(1000, { status: 404, message: "hepos Gateway: model is not available for this workspace and protocol" })])],
+    ["a refused model that is not the one in use", /· +Gateway +gpt-5\.6 · hepos/, mine([answer(1000, { status: 403, message: "model denied by workspace policy" }, { model: { providerID: provider, id: "old" } })])],
+    ["one that OpenCode still tries again", /· +Gateway +gpt-5\.6 · hepos/, mine([answer(1000, undefined, { time: { created: ago(1000) }, retry: { at: ago(0), error: { type: "provider.internal", status: 503, message: "x" } } }), answer(60_000)])],
+    ["one still under way", good, mine([answer(1000, undefined, { time: { created: ago(1000) } }), answer(60_000)])],
+    ["another provider's failure", good, mine([answer(1000, quota, { model: { providerID: "other", id: "pickle" } })])],
+    ["a budget in the session before this one", /See spending/, app => { app.sessions = [{ id: "x", model: { providerID: provider }, outcome: "interrupted", time: { idle: ago(0) } }, { id: "old", model: { providerID: provider }, outcome: "succeeded", time: { idle: ago(9e5) } }, { id: "b", model: { providerID: provider }, outcome: "failed", time: { idle: ago(1000) } }]; app.messages = { b: [answer(1000, quota)], old: [answer(9e5)], s: [] }; }],
+    ["a sign-in that OpenCode marked", /✕ +Gateway +gpt-5\.6 · hepos +(?:⏎ )?Sign in/, app => { app.connections = [{ status: { status: "needs_auth" } }]; }],
+    ["a model that left the list", /▲ +Gateway +gpt-5\.6/, app => { app.models = [{ ...own[0], status: "deprecated" }, { ...own[0], id: "other" }]; }],
   ]) {
-    const f = await fixture(t, { server: { status: "connected" }, connections: [{}], listed: list(known) });
+    const f = await fixture(t, { server: { status: "connected" }, connections: [{}], listed: list(listed) });
     Object.assign(f.app, { models: own, chosen: { providerID: provider, modelID: "gpt-5.6" }, session: { id: "s", location: { directory: join(f.dir, "repo") } } });
     change(f.app);
     await f.ready();
-    await f.until(row);
+    try { await f.until(row); } catch (error) { error.message = `${told}: ${error.message}`; throw error; }
+    assert.doesNotMatch(f.shown(), /private/, told);
     await f.key("escape");
   }
+});
+
+test("a refused message for a budget leads to the spending, one Enter away", async t => {
+  const f = await fixture(t, { server: { status: "connected" }, connections: [{}] });
+  Object.assign(f.app, { models: [{ id: "gpt-5.6", name: "gpt-5.6", providerID: provider, status: "active" }], chosen: { providerID: provider, modelID: "gpt-5.6" }, session: { id: "s", location: { directory: join(f.dir, "repo") } } });
+  f.app.messages.s = [{ model: { providerID: provider, id: "gpt-5.6" }, error: { type: "provider.quota", message: "x" }, time: { created: Date.now(), completed: Date.now() } }];
+  await f.ready();
+  await f.until(/2 things need you/);
+  await f.to("Gateway");
+  assert.match(f.shown().replace(/\s+/g, " "), /hepos refused your last message, because a budget is used up/);
+  await f.key("return");
+  await f.until(/› .*Spend[^]*Month/u);
+});
+
+test("what hep found about a key stays until something about that key changes", async t => {
+  const f = await fixture(t, { installed: false, server: { status: "connected" }, listed: `,{"id":"gateway.session","state":"ok","reason":"key_present","source":"credential_store"}` });
+  Object.assign(f.app, { models: [{ id: "gpt-5.6", name: "gpt-5.6", providerID: provider, status: "active" }], chosen: { providerID: provider, modelID: "gpt-5.6" } });
+  const result = reason => f.put("probe", `,{"id":"gateway.session","state":"ok","reason":"authenticated","source":"gateway"},{"id":"gateway.catalog","state":"${reason === "models_listed" ? "ok" : "failed"}","reason":"${reason}","source":"gateway"}`), tries = () => f.log().filter(line => line.includes("--probe")).length;
+  for (const [reason, row] of [["models_listed", /● +Gateway +gpt-5\.6 · hepos/], ["credential_refused", /✕ +Gateway +gpt-5\.6 · hepos +(?:⏎ )?Try again/]]) {
+    result(reason);
+    const before = tries();
+    await f.ready();
+    await f.until(row);
+    f.emit("mcp.status.changed"); f.emit("integration.updated");
+    await sleep(700);
+    assert.match(f.shown(), row);
+    assert.equal(tries(), before + 1, "and nobody tries it again");
+    await f.key("escape");
+  }
+  await f.ready();
+  await f.until(/Try again/);
+  result("models_listed");
+  f.app.models.push({ ...f.app.models[0], id: "glm-5" });
+  f.emit("model.updated");
+  await f.until(/● +Gateway +gpt-5\.6 · hepos/);
+});
+
+test("without its server the rows are not known, r says why, and it begins again with the server", async t => {
+  const f = await fixture(t);
+  f.app.server.status = { status: "connected" };
+  await f.ready();
+  await f.until(/hepm +Connected/);
+  f.lose();
+  await f.until(/hepm +Not known/);
+  assert.match(f.shown(), /Not checked: Gateway, hepm|need/);
+  assert.match(f.shown(), /Spend +Today +hepos +\$1\.23/, "hep still knows its part");
+  await f.key("r");
+  await f.until(/OpenCode's server does not answer/);
+  assert.doesNotMatch(f.shown(), /That did not work|Connected/);
+  // A server that just started answers, but not yet to everything.
+  f.app.starting = true;
+  f.back();
+  await sleep(300);
+  assert.doesNotMatch(f.shown(), /Turned off|not set up/);
+  f.app.starting = false;
+  await f.until(/hepm +Connected/);
+  // Nor does it stop listening when a reading fails on the way.
+  f.app.starting = true;
+  f.emit("provider.updated");
+  await sleep(400);
+  f.app.starting = false;
+  await f.until(/hepm +Connected/);
+  f.app.server.status = { status: "disabled" };
+  f.emit("mcp.status.changed");
+  await f.until(/hepm +Turned off/);
+  assert.deepEqual(f.app.toasts, []);
 });
 
 test("on another computer it runs no hep, reads no file and says what it cannot know", async t => {
   for (const far of ["other files", "renamed"]) {
     const f = await fixture(t, { far });
     await f.run();
-    const shown = await f.until(/Workspace +Not known from here/);
+    const shown = await f.until(/Spend +Only known there, like approvals and Brain/);
     assert.match(shown, /^hepos · QA · OpenCode on another computer\n/);
-    assert.match(shown, /Spend +Only known on the computer OpenCode runs on/);
     assert.doesNotMatch(shown, /Acme|\$1\.23|🧠|📝/u);
     await f.key("r");
-    await f.to("Workspace");
+    await f.to("Spend");
     await f.key("return");
     await f.until(/run on that computer:\s+hep overview --env qa/);
     await f.key("escape");
     // A browser here would come back to the wrong computer, so OpenCode's own dialogs do it.
     await f.to("hepm");
-    await f.key("return");
+    await f.key("return", "up", "return");
     await sleep(20);
     await f.run();
     await f.to("Gateway");
     assert.match(f.shown(), /⏎ Sign in/);
-    await f.key("return");
+    await f.key("return", "up", "return");
     await sleep(20);
     assert.deepEqual([f.app.dispatched, f.app.calls, f.log()], [["mcp.list", "provider.connect"], [], []], far);
   }
@@ -293,9 +373,19 @@ test("on another computer it runs no hep, reads no file and says what it cannot 
 test("over SSH the sign-ins are OpenCode's own dialogs too, and hep still answers", async t => {
   const f = await fixture(t, { env: { SSH_CONNECTION: "1" } });
   await f.ready();
-  await f.key("return");
+  // Its list can be on another server or provider. A second quick Enter must not choose that.
+  for (const [row, words] of [["hepm", /Choose hepm-qa\./], ["Gateway", /Type hep and choose hepos Gateway\./]]) {
+    await f.to(row);
+    await f.key("return");
+    await f.until(words);
+    assert.match(f.shown(), /› +Cancel/);
+    await f.key("return");
+    await f.until(/At a glance/);
+  }
+  assert.deepEqual([f.app.dispatched, f.app.calls], [[], []]);
+  await f.key("return", "up", "return");
   await sleep(20);
-  assert.deepEqual([f.app.dispatched, f.app.calls], [["mcp.list"], []]);
+  assert.deepEqual([f.app.dispatched, f.app.calls], [["provider.connect"], []]);
 });
 
 test("a late answer of the folder before never shows in the next one, and a new connection begins again", async t => {
@@ -363,6 +453,7 @@ test("hepm's row follows OpenCode's list, and an entry of the person's own is le
     [{ status: "connected" }, own({ type: "remote", url: "https://private.invalid/" }, { type: "remote", url }), /hepm +Name taken by another server/],
     [{ status: "connected" }, own({ type: "local", command: ["hep", "mcp"] }), /hepm +Name taken by another server/],
     [{ status: "disabled" }, own({ type: "remote", url, disabled: true }), /hepm +Turned off in OpenCode/],
+    [{ status: "needs_auth" }, null, /hepm +Its address is not known +⏎ Review/],
     [{ status: "connected" }, own({ type: "remote", url, headers: { Custom: "private" } }), /hepm +Connected/],
   ]) {
     const f = await fixture(t, { server, config });
@@ -372,6 +463,16 @@ test("hepm's row follows OpenCode's list, and an entry of the person's own is le
     assert.doesNotMatch(f.shown(), /private/);
     await f.key("escape");
   }
+  // An entry that came after the panel read the settings gets no sign-in either.
+  const late = await fixture(t);
+  await late.ready();
+  await late.key("return");
+  await late.until(/Sign in to hepm\?/);
+  late.app.config = own({ type: "remote", url: "https://private.invalid/" });
+  await late.key("up", "return");
+  await late.until(/Name taken by another server/);
+  assert.deepEqual(late.app.calls, []);
+  await late.key("escape");
   const f = await fixture(t, { server: { status: "failed", error: "HTTP 503" } });
   await f.ready();
   f.app.next = { status: "failed", error: "HTTP 503" };
@@ -385,11 +486,13 @@ test("hepm's row follows OpenCode's list, and an entry of the person's own is le
 });
 
 test("a press on a row does what Enter does there, and a small window gets the whole height", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { registry: "installed" });
   await f.ready();
   assert.equal(f.app.centered, false);
+  await f.until(/Registry +Approved skills and agents installed/);
   f.resize(48, 24);
   assert.equal(f.app.centered, true);
+  assert.match(f.shown(), /Registry +Approved ones installed/);
   assert.ok(f.shown().split("\n").length <= 22 && f.shown().split("\n").every(line => Bun.stringWidth(line) <= 44));
   const press = label => { const { child } = f.box(); child.onMouseUp({ y: child.y + f.shown().split("\n").findIndex(line => line.includes(label)) }); };
   press("At a glance");

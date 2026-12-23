@@ -141,6 +141,7 @@ export default {
       ...computer, copy: (text, signal) => copy(text, signal, actions.terminalCopy),
       show: async () => (model, signal) => {
         let shown = true;
+        actions.watch(signal);
         const { promise, resolve } = Promise.withResolvers<void>(), close = () => { if (shown) ui.dialog.clear(); }, paint = () => model.render();
         model.close = close;
         signal.addEventListener("abort", close, { once: true });

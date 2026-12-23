@@ -13,14 +13,16 @@ import type { Actions, PanelContext } from "./panel.ts";
 import type { Target } from "./panel-state.ts";
 
 export interface Location { directory: string; workspaceID?: string }
-interface Collection<T> { list(location: Location): readonly T[] | undefined; sync(location: Location): Promise<void> }
 interface Server { name: string; status: { status: string; error?: string }; integrationID?: string }
 interface Integration { id: string; methods: readonly { type: string; id?: string }[]; connections: readonly { status?: { status: string } }[] }
 interface Model { id: string; name: string; providerID: string; status: string }
-interface Message { type: string; model?: { providerID: string }; error?: unknown; time: { completed?: number } }
+interface Failure { type: string; message: string; status?: number }
+interface Message { model: { providerID: string; id: string }; error?: Failure; retry?: { at: number; error: Failure }; time: { created: number; completed?: number } }
+interface Ended { id: string; model?: { providerID: string }; outcome?: string; time: { idle?: number } }
 interface ServerConfig { type?: string; url?: string }
 interface Place { location: { directory: string } }
 interface Stop { signal: AbortSignal }
+interface Listed<T> { list(input: Place): Promise<{ data: readonly T[] }> }
 export interface Session { location: Location; subpath?: string }
 export interface OpenCode {
   readonly location?: Location;
@@ -28,17 +30,22 @@ export interface OpenCode {
     server: { info(options: Stop): Promise<{ hostname?: string }> };
     file: { list(input: Place & { path: string }, options: Stop): Promise<{ data: readonly { path: string }[] }> };
     config: { get(input: Place): Promise<readonly { info?: { mcp?: { servers?: Record<string, ServerConfig> } } }[]> };
-    integration: { oauth: {
+    mcp: Listed<Server>;
+    model: Listed<Model>;
+    integration: Listed<Integration> & { oauth: {
       connect(input: Place & { integrationID: string; methodID: string }): Promise<{ data: { attemptID: string; url: string; instructions: string; mode: string } }>;
       status(input: Place & { integrationID: string; attemptID: string }): Promise<{ data: { status: string } }>;
       cancel(input: Place & { integrationID: string; attemptID: string }): Promise<unknown>;
     } };
+    session: { list(input: { limit: number; order: "desc" }): Promise<{ data: readonly Ended[] }> };
+    message: { list(input: { sessionID: string; type: "assistant"; limit: number; order: "desc" }): Promise<{ data: readonly Message[] }> };
+    event: { subscribe(options: Stop & { types: string[] }): AsyncIterable<unknown> };
     experimental: { mcp: { connect(input: Place & { server: string }, options: Stop): Promise<unknown> } };
   };
   readonly data: {
     on(event: string, handler: () => void): () => void;
-    session: { get(id: string): Session | undefined; cost(id: string): number; message: { list(id: string): readonly Message[] } };
-    location: { default(): Location; model: Collection<Model>; integration: Collection<Integration>; mcp: { server: Collection<Server> } };
+    session: { get(id: string): Session | undefined; cost(id: string): number };
+    location: { default(): Location };
   };
   readonly keymap: { dispatch(id: string): void };
   readonly ui: { model: { current(): { providerID: string; modelID: string } | undefined } };
@@ -70,25 +77,38 @@ export async function near({ client }: Pick<OpenCode, "client">, { directory, wo
 // OpenCode's own dialogs, by the command that opens each.
 const dialogs: Record<string, string> = { "/mcps": "mcp.list", "/models": "model.list", "/connect": "provider.connect" };
 
-export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provider, server }: Target, url: string, terminalCopy: (text: string) => Promise<boolean>): Actions<OpenCodeContext> & { stop(): void } {
-  const { mcp: { server: servers }, integration: integrations, model: models } = data.location;
+export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provider, server }: Target, url: string, terminalCopy: (text: string) => Promise<boolean>): Actions<OpenCodeContext> & { watch(signal: AbortSignal): void; stop(): void } {
   // OpenCode tells about each change. The panel then reads everything again.
   let changed = deferred<void>();
   const stops = ["mcp.status.changed", "integration.updated", "model.updated", "provider.updated"].map(event => data.on(event, () => { changed.resolve(); changed = deferred(); }));
 
-  // The plugin leaves an entry of the person's own alone. Only its kind and address are read.
-  async function taken({ directory }: Location): Promise<boolean> {
-    const entries = await client.config.get({ location: { directory } }).catch(() => []);
+  // The app says nothing to a plugin when it loses the server, but the events end then.
+  async function watch(signal: AbortSignal) {
+    while (!signal.aborted) {
+      try { for await (const _ of client.event.subscribe({ signal, types: ["server.connected"] })); } catch {}
+      if (signal.aborted) return;
+      changed.resolve();
+      changed = deferred();
+      await sleep(1000, undefined, { ref: false });
+    }
+  }
+  // The plugin leaves an entry of the person's own alone. Only its kind and address are read. Undefined when OpenCode
+  // does not give its settings: then nobody knows whose address it is.
+  async function taken({ directory }: Location): Promise<boolean | undefined> {
+    const entries = await client.config.get({ location: { directory } }).catch(() => undefined);
+    if (!entries) return;
     const own = entries.findLast(({ info }) => info?.mcp?.servers?.[server])?.info?.mcp?.servers?.[server];
     return own !== undefined && (own.type !== "remote" || own.url !== url);
   }
+  const registered = async ({ directory }: Location) => (await client.mcp.list({ location: { directory } })).data.find(({ name }) => name === server);
   async function hepm(location: Location): Promise<Mcp> {
-    const [other] = await Promise.all([taken(location), servers.sync(location)]);
-    const found = servers.list(location)?.find(({ name }) => name === server);
+    // Asked of the server each time. What the app keeps can be from before the server started again, and reading it
+    // through the app would keep an early answer for the app too.
+    const [other, found] = await Promise.all([taken(location), registered(location)]);
     if (!found) return { state: "off", why: "OpenCode does not list it in this folder." };
     const { status, error } = found.status;
     if (status === "disabled") return { state: "off", why: "OpenCode keeps it off in this folder." };
-    if (other) return { state: "other" };
+    if (other !== false) return { state: "other", why: other ? undefined : "OpenCode did not give its settings, so nobody can tell where it points. Press r to try again." };
     switch (status) {
     case "connected": return { state: "connected" };
     case "pending": return { state: "connecting" };
@@ -106,33 +126,47 @@ export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provid
     return { state: "failed", why: "hepm took too long to answer" };
   }
 
+  // The newest answer that came over hepos, in this session or in the one that ended last. A message that the person
+  // stopped is no answer. Only the kind of a failure leaves here.
+  async function newest(session: string | undefined, chosen: string | undefined): Promise<Gateway["last"]> {
+    const { data: ended } = await client.session.list({ limit: 20, order: "desc" }).catch(() => ({ data: [] as readonly Ended[] }));
+    const other = ended.filter(({ id, model, outcome, time }) => id !== session && model?.providerID === provider && (outcome === "succeeded" || outcome === "failed") && time.idle !== undefined)
+      .reduce<Ended | undefined>((last, one) => last && last.time.idle! > one.time.idle! ? last : one, undefined);
+    const lists = await Promise.all([session, other?.id].flatMap(sessionID => sessionID === undefined ? [] :
+      [client.message.list({ sessionID, type: "assistant", limit: 20, order: "desc" }).then(({ data }) => data, () => [])]));
+    let last: Gateway["last"];
+    for (const { model, error: ending, retry, time } of lists.flat()) {
+      const error = ending ?? (time.completed === undefined ? retry?.error : undefined), at = time.completed ?? (error && time.created);
+      if (model.providerID !== provider || at === undefined || error?.type === "aborted" || at <= (last?.at ?? 0)) continue;
+      last = { at, failed: error && kind(error, model.id === chosen) };
+    }
+    return last;
+  }
+
   async function gateway({ location, away, session }: OpenCodeContext): Promise<Gateway> {
-    await Promise.all([models.sync(location), integrations.sync(location)]);
-    const all = models.list(location) ?? [], chosen = ui.model.current();
+    const chosen = ui.model.current(), place = { location: { directory: location.directory } };
+    const [last, { data: all }, { data: integrations }] = await Promise.all([newest(session, chosen?.modelID), client.model.list(place), client.integration.list(place)]);
     // A model that hepos no longer lists stays, marked, for the sessions that use it.
     const listed = all.filter(model => model.providerID === provider && model.status !== "deprecated"), ours = chosen?.providerID === provider;
     const facts = {
       id: chosen?.modelID, model: chosen && (all.find(model => model.providerID === chosen.providerID && model.id === chosen.modelID)?.name ?? chosen.modelID), provider: chosen?.providerID, ours,
       slugs: listed.map(model => model.id), count: listed.length, elsewhere: !chosen && all.some(model => model.providerID !== provider), gone: ours && listed.length > 0 && !listed.some(model => model.id === chosen.modelID),
     };
-    const integration = integrations.list(location)?.find(({ id }) => id === provider);
+    const integration = integrations.find(({ id }) => id === provider);
     // With a workspace key hep writes the models into the settings, and there is no sign-in.
-    if (!integration) return { ...facts, ...(listed.length ? { state: "unchecked", key: true } : { state: "missing" }) };
+    if (!integration) return { ...facts, last, ...(listed.length ? { state: "unchecked", key: true } : { state: "missing" }) };
     // The one in use comes first.
     const [connection] = integration.connections;
     if (!connection) return { ...facts, state: "signed_out" };
     if (connection.status?.status === "needs_auth") return { ...facts, state: "expired" };
-    // An answer in this session proves it. Without one hep's report has to.
-    const answered = session !== undefined && data.session.message.list(session).some(({ type, model, error, time }) =>
-      type === "assistant" && model?.providerID === provider && !error && time.completed !== undefined && Date.now() - time.completed < 3_600_000);
-    return { ...facts, state: answered ? "ready" : "unchecked", why: away ? "OpenCode is signed in. Whether hepos accepts it shows with your next message to a hepos model." : undefined };
+    return { ...facts, last, state: "unchecked", why: away ? "OpenCode is signed in. Whether hepos accepts it shows with your next message to a hepos model." : undefined };
   }
 
   // The browser's part of a sign-in, through OpenCode's own: it stores what comes back.
   async function signIn(integrationID: string, { directory }: Location, signal: AbortSignal, opened: (url: string, instructions: string) => void) {
     const location = { directory };
-    await integrations.sync(location);
-    const methodID = integrations.list(location)?.find(({ id }) => id === integrationID)?.methods.find(({ type }) => type === "oauth")?.id;
+    const { data: integrations } = await client.integration.list({ location });
+    const methodID = integrations.find(({ id }) => id === integrationID)?.methods.find(({ type }) => type === "oauth")?.id;
     if (methodID === undefined) throw new Error("no sign-in");
     const { data: { attemptID, url, instructions, mode } } = await client.integration.oauth.connect({ integrationID, methodID, location });
     const attempt = { integrationID, attemptID, location };
@@ -159,17 +193,26 @@ export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provid
   const far = Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY);
 
   return {
+    watch(signal) { void watch(signal); },
     stop() { for (const stop of stops) stop(); },
     away: ctx => ctx.away,
     can: ({ away }) => ({ mcp: true, mcpSignIn: !away && !far, gatewayRefresh: false, gatewayProbe: !away, gatewaySignIn: !away && !far, models: false }),
     async live(ctx) {
-      const pending = changed.promise;
-      const [mcp, now] = await Promise.all([hepm(ctx.location), gateway(ctx)]);
-      return { mcp: { ...mcp, pending }, gateway: now };
+      const pending = changed.promise, chosen = ui.model.current();
+      // A server that starts answers before it can say all of this.
+      for (let i = 0; i < 10; i++) {
+        if (!await client.server.info({ signal: AbortSignal.timeout(3000) }).then(() => true, () => false)) break;
+        try {
+          const [mcp, now] = await Promise.all([hepm(ctx.location), gateway(ctx)]);
+          return { mcp: { ...mcp, pending }, gateway: now };
+        } catch { await sleep(500); }
+      }
+      return { lost: true, mcp: { state: "unknown", pending }, gateway: { id: chosen?.modelID, model: chosen?.modelID, provider: chosen?.providerID, ours: chosen?.providerID === provider, elsewhere: true, count: 0, state: "unchecked" } };
     },
     async signInMcp({ location }, signal, opened) {
-      const id = servers.list(location)?.find(({ name }) => name === server)?.integrationID;
-      if (id === undefined) return hepm(location);
+      // The settings can have changed since the panel read them. A sign-in must not go to another server.
+      const now = await hepm(location), id = (await registered(location))?.integrationID;
+      if (now.state !== "signed_out" || id === undefined) return now;
       const failed = await signIn(id, location, signal, address => opened(address)).then(() => false, () => true);
       return failed ? { state: "signed_out", why: "The sign-in did not finish" } : settled(location, signal, true);
     },
@@ -183,5 +226,11 @@ export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provid
     async command(_, line) { keymap.dispatch(dialogs[line]!); },
     cost: async ({ session }) => session === undefined ? undefined : { usd: data.session.cost(session) },
   };
+}
+// here is false for another model than the one in use now.
+function kind({ type, status, message }: Failure, here: boolean): NonNullable<Gateway["last"]>["failed"] {
+  if (type === "provider.quota" || status === 402 || (status === 429 && /\b(?:quota|budget)\b/.test(message))) return "budget";
+  if (status === 401) return "sign-in";
+  return here && (status === 403 || status === 404) && /\bmodel (?:denied|is not available)\b/.test(message) ? "model" : "other";
 }
 const browse = (address: string) => openBrowser(address, () => started("rundll32", "url.dll,FileProtocolHandler", address));
