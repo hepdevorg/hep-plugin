@@ -2,8 +2,8 @@
 // are off, Claude Code skips this file and the rest of the plugin works. Claude Code reads $ calls from the source,
 // so $ is never stored or renamed.
 import type { EngineInterface, EventOf, On } from "claude-code";
-import { after, brainProject, claudeActions, claudeCheckout, claudeExtra, startHep } from "../scripts/claude-host.ts";
-import { hepTools } from "../scripts/hep-tools.ts";
+import { after, brainProject, claudeActions, claudeCheckout, claudeExtra, startHep, unfinished, type Session } from "../scripts/claude-host.ts";
+import { deferred, hepTools } from "../scripts/hep-tools.ts";
 import { brandName, inks, type Role, type Span } from "../scripts/ink.ts";
 import { layout, matching, type Layout, type Model, type Page, type Row } from "../scripts/panel-layout.ts";
 import { graphemes, sections } from "../scripts/panel-state.ts";
@@ -14,8 +14,8 @@ const pane = { id: PANE, title: "hepos", focus: true, closeOnEscape: true, rows:
 const target = { harness: "claude-code" as const, environment: "qa" as const, provider: "hep-qa-infra", server: "plugin:hep-qa:hepm", plugin: "hep-qa" };
 const gateways = { prod: "https://gw.llm.hep.dev", qa: "https://gw.llm.qa.hep.dev" };
 const loaded: string | undefined = undefined;
-// The first Claude Code this was tested on. Older ones get the facts as text.
-const drawable = "2.1.337";
+// The first Claude Code this was tested on. The one before it gives the facts as text. Older ones cannot start hep.
+const drawable = "2.1.337", readable = "2.1.336";
 
 // Claude Code gives no width, so this follows Unicode: wide letters and emoji take two cells.
 const wide = /^(?:\p{Emoji_Presentation}|[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}])|\ufe0f/u;
@@ -25,8 +25,9 @@ const cells = (s: string) => /^[ -~]*$/.test(s) ? s.length : graphemes(s).reduce
 const colors: Record<Exclude<Role, "hepos">, string> = { focus: "suggestion", quiet: "inactive", faint: "subtle", ok: "success", warn: "warning", bad: "error", byok: "ide" };
 const green: Record<string, string> = { dark: "#86d489", "dark-daltonized": "#86d489", light: "#008e32", "light-daltonized": "#008e32" };
 
-interface Shown { model: Model; screen: Layout; brand: string; page?: Page; scrolled: string; close(): void }
+interface Shown { model: Model; screen: Layout; brand: string; page?: Page; scrolled: string; terminal: boolean; close(): void }
 let shown: Shown | undefined;
+let drawn = deferred<void>();
 let interactive = false;
 
 // Draws in the open pane until the panel or the person closes it.
@@ -46,7 +47,8 @@ async function show($: EngineInterface): Promise<(model: Model, signal: AbortSig
     model.close = close;
     signal.addEventListener("abort", close, { once: true });
     // A theme that follows the terminal tells neither light nor dark. Its own green is readable on both.
-    shown = { model, screen: layout(cells, ink), brand: green[String(theme)] ?? "success", scrolled: "", close };
+    shown = { model, screen: layout(cells, ink), brand: green[String(theme)] ?? "success", scrolled: "", terminal: true, close };
+    drawn.resolve();
     model.render();
   });
 }
@@ -54,7 +56,7 @@ async function show($: EngineInterface): Promise<(model: Model, signal: AbortSig
 function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" }, now: Shown) {
   const { Box, Button, Input, Text } = $.ui.resolve(e);
   const { bodyColumns: width, scroll: { bodyRows: height } } = e.props;
-  const { model, screen, brand } = now, { page } = model, terminal = e.surface === "terminal";
+  const { model, screen, brand } = now, { page } = model, terminal = now.terminal = e.surface === "terminal";
   // A pane keeps its scroll across pages and sizes: each has to open on its first line.
   const size = `${width}x${height}`;
   if (now.page !== page || now.scrolled !== size) {
@@ -84,16 +86,17 @@ function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" 
 }
 
 // The keys omp's panel has. Those not named here are Claude Code's, such as the pane's own scrolling.
-function key(now: Shown, name: string): boolean {
+function key(now: Shown, name: string, shift = false): boolean {
   const { model } = now, { page, hub } = model;
-  const step = name === "down" ? 1 : name === "up" ? -1 : 0;
+  const step = name === "down" || (name === "tab" && !shift) ? 1 : name === "up" || name === "tab" ? -1 : 0;
   if (page) {
     if (name === "escape" || (name === "left" && page.filter === undefined && !page.options?.some(o => o.id === "no"))) { page.done(); return true; }
-    if (page.busy) return false;
+    // Tab never leaves the choices: Claude Code would highlight one that Enter does not choose.
+    if (page.busy) return name === "tab";
     const options = matching(page), by = step || (page.filter === undefined && page.options?.some(o => o.id === "no") ? name === "right" ? 1 : name === "left" ? -1 : 0 : 0);
     if (by && options.length > 1) page.index = ((page.index ?? 0) + by + options.length) % options.length;
     else if (name === "return") page.done(options[page.index ?? 0]?.id);
-    else if (page.filter === undefined || by) return false;
+    else if (page.filter === undefined || by) return name === "tab";
     else {
       if (name === "backspace") page.filter = graphemes(page.filter).slice(0, -1).join("");
       else if (name === "space") page.filter += " ";
@@ -110,7 +113,20 @@ function key(now: Shown, name: string): boolean {
   return true;
 }
 
+// Claude Code has a highlight of its own, and presses what it is on. In the terminal the panel's choice is the only
+// one, so that highlight stays off. In another app it is the only one, so the choice follows it.
+function follows(now: Shown, element: string | undefined): boolean {
+  if (now.terminal) return false;
+  const { model } = now, { page } = model, id = element?.replace(/^(?:row|choice)-/, "");
+  if (id === undefined || id === element) return true;
+  if (!page) model.focus = id;
+  else page.index = Math.max(0, matching(page).findIndex(option => option.id === id));
+  model.render();
+  return true;
+}
+
 type Context = PanelContext & { placed: boolean };
+const session: Session = { refocus: async () => {} };
 let open: ((args: string, ctx: Context) => Promise<void>) | undefined;
 
 export function register(on: On) {
@@ -118,11 +134,12 @@ export function register(on: On) {
     interactive = e.isInteractive;
     // A reload keeps the old module's panel open with nothing to draw it.
     await $.ui.close({ id: PANE });
+    session.refocus = () => $.ui.open(pane);
     const run = (...args: Parameters<ReturnType<typeof hepTools>["startHep"]>) => startHep($, args);
     const hep = hepTools(run);
     // One panel for the whole session: it remembers a switch that hep has not finished.
-    ({ open } = createPanel<Context>({ registerCommand() {} }, "hep-qa", target, claudeActions<Context>($, target, gateways, () => $.ui.open(pane)), {
-      hep, diagnose: hep.diagnose, checkout: claudeCheckout($), delay: ms => after($, ms), show: async ({ placed }) => placed ? show($) : undefined,
+    ({ open } = createPanel<Context>({ registerCommand() {} }, "hep-qa", target, claudeActions<Context>($, target, gateways, session), {
+      hep, diagnose: hep.diagnose, checkout: claudeCheckout($), delay: ms => after($, ms), unfinished: () => unfinished($), show: async ({ placed }) => placed ? show($) : undefined,
     }, { project: cwd => brainProject($, cwd), extra: claudeExtra<Context>($, target, loaded, run) }));
     // Taken by a command of the person's own: theirs stays.
     await $.command.register({
@@ -142,16 +159,19 @@ export function register(on: On) {
     // A transcript line of a mod is never sent to the model.
     const say = (text: string) => { told.push(text); if (interactive) for (const line of text.split("\n")) $.ui.log(line); };
     // Only what the person's own command opens is drawn at any width.
-    const { version } = await $.session.version();
-    const placed = version.localeCompare(drawable, "en", { numeric: true }) >= 0 && (await $.ui.open(pane)).isPlaced;
+    const { version } = await $.session.version(), since = (other: string) => version.localeCompare(other, "en", { numeric: true }) >= 0;
+    if (!since(readable)) say(`/hep-qa needs Claude Code ${drawable} or later. This is ${version}. To update it, run in a terminal: claude update`);
+    const placed = since(drawable) && (await $.ui.open(pane)).isPlaced;
+    if (!since(readable)) return told.length && !interactive ? { text: told.join("\n"), isTextDisplayOnly: true as const } : {};
     if (!placed) await $.ui.close({ id: PANE });
+    drawn = deferred<void>();
     const done = open!(e.args, {
       placed, cwd: await $.session.cwd(), mode: "tui", hasUI: true, isIdle: () => true,
       ui: { notify: say, setStatus() {}, getEditorText: () => "", setEditorText() {} },
     });
     if (interactive) return {};
     // Without a pane it ends by itself, with the facts as text. In another app the pane can be open all the while.
-    await Promise.race([done, (async () => { while (!shown) await after($, 50); })()]);
+    await Promise.race([done, drawn.promise]);
     return told.length ? { text: told.join("\n"), isTextDisplayOnly: true as const } : {};
   });
 
@@ -159,7 +179,15 @@ export function register(on: On) {
   // own mark and key do from every page.
   on("ui.key", { component: "Pane" }, ($, e, next) => {
     if (e.requestId !== PANE || !shown || e.ctrl || e.meta || (e.key === "escape" && !shown.model.page)) return next(e);
-    return key(shown, e.key) ? {} : next(e);
+    return key(shown, e.key, e.shift) ? {} : next(e);
+  });
+
+  on("ui.focus", { component: "Pane" }, ($, e, next) => e.requestId === PANE && shown && !follows(shown, e.element) ? {} : next(e));
+
+  // How a sign-in to a server went is only told in the conversation.
+  on("session.append", { door: "notice" }, ($, e, next) => {
+    session.heard?.(e.message.content.map(part => part.type === "text" ? part.text : "").join(" "));
+    return next(e);
   });
 
   on("ui.close", ($, e, next) => {

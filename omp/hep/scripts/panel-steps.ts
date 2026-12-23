@@ -57,6 +57,8 @@ export interface Actions<C> {
   reconnectMcp?(ctx: C, signal: AbortSignal): Promise<Mcp>;
   // note is what the person has to do after the browser.
   signInMcp?(ctx: C, signal: AbortSignal, opened: (url: string, note?: string) => void): Promise<Mcp>;
+  // A sign-in that goes on after Esc, or a server that still connects: what became of it, if anything.
+  laterMcp?(ctx: C, signal: AbortSignal): Promise<Mcp | undefined>;
   refreshModels?(ctx: C, signal: AbortSignal): Promise<void>;
   // instructions is what the provider tells the person, with the code to confirm if there is one.
   signInGateway?(ctx: C, signal: AbortSignal, opened: (url: string, instructions?: string) => void): Promise<void>;
@@ -88,17 +90,23 @@ export interface Tools<C> {
   checkout: Checkout;
   delay(ms: number): Promise<unknown>;
   // Draws the panel until it closes. Absent where nothing can be drawn: then the facts are told as text.
+  // A switch that an earlier panel started and that hep has not finished.
+  unfinished?(): Promise<{ exited: Promise<void> } | undefined>;
   show(ctx: C): Promise<((model: Model, signal: AbortSignal) => Promise<unknown>) | undefined>;
 }
 export const releases = "https://github.com/hepdevorg/hep-cli/releases/latest";
 
 export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: string, target: Target, actions: Actions<C>,
-  { hep, diagnose, checkout, delay, show }: Tools<C>, { project, beforeReload, lesson, extra }: Extras<C>) {
+  { hep, diagnose, checkout, delay, unfinished, show }: Tools<C>, { project, beforeReload, lesson, extra }: Extras<C>) {
   const env = target.environment, app = apps[target.harness];
   const { askHep, runHep, startHep } = hep;
   let active: AbortController | undefined;
   // A switch hep has not finished, kept when the panel closes: until its process ends, a listing could still name the old workspace.
   let switching: Promise<void> | undefined;
+  const hold = (exited: Promise<void>) => {
+    const ended = exited.then(() => { if (switching === ended) switching = undefined; });
+    switching = ended;
+  };
   function reset() {
     active?.abort();
     active = undefined;
@@ -115,7 +123,8 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
     const controller = active = new AbortController();
     const { signal } = controller;
     try {
-      const draw = await show(ctx);
+      const draw = await show(ctx), earlier = switching ? undefined : await unfinished?.();
+      if (earlier) hold(earlier.exited);
       const state: State = { target, live: await actions.live(ctx, reloaded ? signal : undefined), can: actions.can(ctx), now: Date.now(),
         lesson: lesson?.row(ctx), session: actions.session?.(ctx), cost: await actions.cost?.(ctx), switching: switching !== undefined, notice: reloaded ? "Pi reloaded" : undefined };
       if (signal.aborted) return;
@@ -276,8 +285,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
           if (state.report) update({ report: forget(state.report), overview: undefined, workspaces: undefined });
           const use = hepCommands.use(env, next.id);
           const { result, exited } = startHep(use.args, cwd, step, use.timeout);
-          const ended = exited.then(() => { if (switching === ended) switching = undefined; });
-          switching = ended;
+          hold(exited);
           return (await result).code === 0 ? "switched" : "unsure";
         });
         if (outcome === "changed") return update({ notice: "Your workspaces changed. Choose again" });
@@ -316,6 +324,16 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         following = true;
         void pending.catch(none).then(() => delay(250)).then(() => { following = false; if (!signal.aborted) return readLive(); }).catch(none);
       };
+      let awaiting = false;
+      const later = () => {
+        if (awaiting || !actions.laterMcp) return;
+        awaiting = true;
+        void actions.laterMcp(ctx, signal).then(mcp => {
+          if (!mcp) return;
+          const news = mcp.state === "connected" && state.live.mcp.state === "signed_out";
+          update({ live: { ...state.live, mcp }, ...(news ? { notice: "hepm is connected" } : {}) });
+        }).catch(none).finally(() => { awaiting = false; });
+      };
       const readLive = async () => { update({ live: await actions.live(ctx) }); follow(); };
       const hint = target.harness === "omp" ? ["omp may ask your model once for a one-line hint about the new tools."] : [];
       const reconnectMcp = async () => {
@@ -343,7 +361,10 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
           say("Asking hepm how to sign in…");
           return actions.signInMcp!(ctx, step, (url, note) => waiting(say)(url, undefined, note));
         });
-        if (!mcp) return update({ notice: "Sign-in canceled" });
+        if (!mcp) {
+          later();
+          return update({ notice: "Sign-in canceled" });
+        }
         update({ live: { ...state.live, mcp }, notice: mcp.state === "connected" ? "hepm is connected" : mcp.state === "signed_out" ? mcp.why : undefined });
       };
       const refreshModels = async (quietly = false) => {
@@ -467,6 +488,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         }
         if (id === "extra") {
           const notice = await extra!.act!(ctx, control, item);
+          if (notice) await readExtra();
           return update(notice ? { notice } : {});
         }
         if (id === "registry") return void await control.page({ title: "Registry", head: item.detail, tone: item.tone,
@@ -522,6 +544,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       void readHep().catch(none);
       void readExtra().catch(none);
       follow();
+      later();
       if (renewable()) void refreshModels(true).catch(none);
 
       while (!signal.aborted) {

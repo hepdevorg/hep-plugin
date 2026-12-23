@@ -298,7 +298,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     $vars{registry_flag} = { omp => '--agent', pi => '--skill' }->{$harness} if $harness ne 'opencode';
   }
   $vars{plugin_update} = {
-    'claude-code' => "`/plugin update $plugin\@hepos` (or `claude plugin update $plugin\@hepos`), then restart Claude Code",
+    'claude-code' => "`claude plugin marketplace update hepos && claude plugin update $plugin\@hepos` in a terminal, then `/reload-plugins` in Claude Code",
     omp => "`omp plugin marketplace update hepos && omp plugin upgrade $plugin\@hepos`, then restart omp",
     pi => '`pi update --extensions`, then restart Pi',
     opencode => '`opencode plugin update`',
@@ -459,6 +459,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     spew("$out/.claude-plugin/plugin.json", $text);
     spew("$out/hooks/hooks.json", slurp("$src/hooks/hooks.json"));
     copy_executable("$src/scripts/brain-decline", "$out/scripts/brain-decline");
+    copy_executable("$src/scripts/apart", "$out/scripts/apart");
     spew("$out/hooks/panel.ts", render(slurp("$src/hooks/panel.ts"), \%vars, \%conditions, \%skills, 'src/hooks/panel.ts'));
     # What the panel shares with omp and Pi, without the parts that need Node.js.
     spew("$out/scripts/$_.ts", slurp("$src/scripts/$_.ts")) for qw(brain-setup claude-host claude-live hep-tools hub ink panel-layout panel-state panel-steps report session-usage spend-view);

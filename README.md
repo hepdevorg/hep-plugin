@@ -57,8 +57,12 @@ you pick, registers the `hepos` marketplace with auto-update and installs `hep@h
 
 The plugin never writes Claude Code settings: `hep` does every write, when you run Setup and every 6 h
 when the session-start hook refreshes the models (`hep install gateway --models-only`). Third-party
-marketplaces don't update on their own; turn on auto-update for `hepos` in `/plugin`, or run
-`/plugin update hep@hepos` when the plugin tells you a release is out.
+marketplaces don't update on their own; turn on auto-update for `hepos` in `/plugin`, or, when
+the plugin tells you a release is out, run this in a terminal and then `/reload-plugins` in Claude Code:
+
+```sh
+claude plugin marketplace update hepos && claude plugin update hep@hepos
+```
 
 Where the Claude Code plugin works:
 
@@ -81,13 +85,16 @@ refuses it in `claude -p`, subagents included. To allow it, add `Bash(hep brain 
 `/hep` (`/hep-qa` on QA) opens the same panel as in [omp](#omp), beside the transcript or above the prompt in a
 narrower terminal: your spending first, then what needs you, then Brain and the connections. It makes no
 model request, and nothing it shows is sent to the model. Add `doctor`, `setup`, `workspace`, `registry` or
-`brain` to open it on that row. Arrow keys move, Enter does what the row offers, → shows its details, `r`
-reads everything again, and Esc goes back or stops the step under way. What omp's section says about
+`brain` to open it on that row. In a terminal, arrow keys and Tab move, Enter does what the row offers, →
+shows its details, `r` reads everything again, and Esc goes back or stops the step under way. In the Desktop
+and VS Code apps you click, and there are buttons for details, refresh and back. What omp's section says about
 spending, Brain setup, approvals and workspaces holds here too. In Claude Code:
 
-- **hepm:** *Sign in* asks, opens your browser and brings the tools into the running session. Claude Code then
-  asks by itself whether that sign-in was you; choose Yes. Over SSH or without a display the panel shows the
-  address. A plugin cannot list MCP servers or reconnect one, so *Manage* opens Claude Code's `/mcp`.
+- **hepm:** *Sign in* asks, opens your browser and brings the tools into the running session. Newer versions
+  of Claude Code then ask whether that sign-in was you; choose Yes. If you press Esc and finish in the
+  browser later, that question still comes and the row then changes by itself. After a No, only Claude
+  Code's own `/mcp` can sign in for the rest of that session. Over SSH or without a display the panel shows
+  the address. A plugin cannot list MCP servers or reconnect one, so *Manage* opens Claude Code's `/mcp`.
 - **Gateway:** *Set up* lists the files, asks, and runs `hep install gateway`. The running session uses it
   without a restart. You choose the model in Claude Code's own `/model`, which the panel opens.
 - **Workspace:** Claude Code's Gateway uses hep's sign-in, so it follows a switch within ten minutes, unless it
@@ -95,14 +102,16 @@ spending, Brain setup, approvals and workspaces holds here too. In Claude Code:
 - **Brain:** the details say whether your own settings let the agent read Brain without asking, and
   *Allow Brain reads* adds those rules after a question (`hep install brain`).
 - **Updates** is there only when a newer plugin or hep is out. *Update* asks, installs the plugin and runs
-  `/reload-plugins`; the conversation goes on. hep itself you update in a terminal.
+  `/reload-plugins`, which waits until the session is idle; the conversation goes on. hep itself you update in a terminal.
 - **Session** is what Claude Code says the session costs at list prices. It gives plugins no token count.
+- hep gets one signal to stop and time to finish, also when you reload plugins or quit Claude Code. A panel
+  opened meanwhile says that the workspace switch is still finishing.
 - There is no Lesson row, and Registry picks need hep's picker in a terminal.
 
 The panel is an optional [mod](https://code.claude.com/docs/en/plugins/mods/overview), code that runs in
 Claude Code with your permissions; `claude plugin validate` on the plugin lists what it calls. It needs
-Claude Code 2.1.337 or later; 2.1.333 to 2.1.336, and `claude -p`, print the same facts as text that Claude
-does not read. Where mods are off (an older version, `disableAllHooks`, `--safe-mode`, `--bare`, or your
+Claude Code 2.1.337 or later. 2.1.336, and `claude -p`, print the same facts as text that Claude does not
+read; 2.1.333 to 2.1.335 only say that a newer version is needed. Where mods are off (an older version, `disableAllHooks`, `--safe-mode`, `--bare`, or your
 organization's policy) there is no `/hep`, and Claude Code can take that text as an ordinary prompt. The
 skills keep working, and `/hep:doctor` or `hep doctor --harness claude-code --env prod` in a terminal
 answers the same question. Anthropic documents panels for the Desktop app's local sessions and for the VS
@@ -464,8 +473,8 @@ built for the QA environment and following `main`. In Claude Code:
 
 Its skills are `/hep-qa:setup`, `/hep-qa:doctor` and so on, it sets up hep's `qa` environment, and its
 MCP server is `plugin:hep-qa:hepm` (`https://gw.mcp.qa.hep.dev/`). With auto-update on, every
-commit to `main` reaches it within Claude Code's update window; `/plugin update hep-qa@hepos` fetches
-it now. On the CLI-first path, `hep install --harness claude-code --env qa` installs `hep-qa@hepos`.
+commit to `main` reaches it within Claude Code's update window; `claude plugin marketplace update hepos &&
+claude plugin update hep-qa@hepos` in a terminal fetches it now. On the CLI-first path, `hep install --harness claude-code --env qa` installs `hep-qa@hepos`.
 
 In omp, `omp plugin install hep-qa@hepos` installs `omp/hep-qa`: its skills are `/skill:hep-qa-setup` and
 so on, and its MCP server is `hep-qa:hepm`. Its version is hep's last release with `-qa`, such as
@@ -729,7 +738,7 @@ src/                              the Plugin source; edit only here
   omp-marketplace.json              the omp catalog, without sources and versions
   hooks/hooks.json                  Claude Code's hooks
   hooks/panel.ts                    Claude Code's /hep panel (a template): draws it and takes its keys
-  scripts/                          session-start, the Brain line (brain-line, subagent), task recall, the commit note, brain-decline (Claude Code only)
+  scripts/                          session-start, the Brain line (brain-line, subagent), task recall, the commit note, brain-decline and apart, which runs hep and the browser for the panel out of Claude Code's reach (both Claude Code only)
   extension.ts                      the omp and Pi extension (a template). scripts/panel.ts and panel-view.ts run and draw their panel; hub.ts, panel-steps.ts and panel-layout.ts word it, take its steps and lay it out for Claude Code too; only omp gets lesson.ts
   opencode.ts                       the OpenCode plugin's server part (a template)
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)

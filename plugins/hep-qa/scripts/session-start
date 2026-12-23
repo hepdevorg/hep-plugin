@@ -88,7 +88,7 @@ install_entry=''
 case $harness in
   claude-code)
     install_entry='"harness":"claude-code"'
-    update_command="/plugin update $plugin@hepos"
+    update_command="claude plugin marketplace update hepos && claude plugin update $plugin@hepos in a terminal, then /reload-plugins"
     ;;
   omp)
     # As hep's ActiveOMPProfile: a set OMP_PROFILE wins even when empty.

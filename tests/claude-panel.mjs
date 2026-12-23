@@ -3,9 +3,10 @@
 // prompt, fails the test even where the panel catches it.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test, { afterEach } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readGateway, readMcp } from "../src/scripts/claude-live.ts";
@@ -27,8 +28,7 @@ let loads = 0;
 const problems = [];
 afterEach(() => assert.deepEqual(problems.splice(0), []));
 
-async function fixture(t, { plugin = "hep-qa", env: more = {}, settings = {}, version = "2.1.353", interactive = true, surface = "terminal", taken = false, repo = true, project = "launch", caches = {}, busy = false, tools = ["authenticate", "complete_authentication"] } = {}) {
-  const { register } = await import(`../plugins/${plugin}/hooks/panel.ts?${++loads}`);
+async function fixture(t, { plugin = "hep-qa", env: more = {}, settings = {}, version = "2.1.353", interactive = true, surface = "terminal", taken = false, repo = true, project = "launch", caches = {}, tools = ["authenticate", "complete_authentication"] } = {}) {
   const environment = plugin === "hep" ? "prod" : "qa", prefix = `mcp__plugin_${plugin}_hepm__`;
   const dir = mkdtempSync(join(tmpdir(), "hep-claude-")), root = join(dir, "repo"), bin = join(dir, "bin"), data = join(dir, "data");
   for (const path of [root, bin, data, join(dir, "home")]) mkdirSync(path);
@@ -46,7 +46,8 @@ case "$1 $2" in
 "overview "*) [ -f $d/overview ] || exit 2; cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
 "doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"claude-code","environment":"${environment}","checks":['"$(cat $d/checks)"']}';;
 "workspaces list") list=''; for w in ${acme}:Acme ${beta}:Beta; do id=\${w%%:*}; now=false; [ $id = $current ] && now=true; list="$list\${list:+,}{\\"id\\":\\"$id\\",\\"name\\":\\"\${w#*:}\\",\\"current\\":$now}"; done; echo "{\\"env\\":\\"${environment}\\",\\"workspaces\\":[$list]}";;
-"workspaces use") if [ -f $d/stuck ]; then trap 'echo TERM >> $d/signals; sleep 0.6; echo '$3' > $d/current; echo stored >> $d/signals; exit 1' TERM; trap 'echo HUP >> $d/signals' HUP; sleep 9 > /dev/null 2>&1 & wait; fi; echo $3 > $d/current;;
+"workspaces use") if [ -f $d/stuck ]; then trap 'echo TERM >> $d/signals; sleep 1.2; echo '$3' > $d/current; echo stored >> $d/signals; exit 1' TERM; trap 'echo HUP >> $d/signals' HUP; sleep 9 > /dev/null 2>&1 & wait; fi; echo $3 > $d/current;;
+"login "*) trap 'echo TERM >> $d/signals; sleep 0.4; echo stored >> $d/signals; exit 1' TERM; printf 'To sign hep in, open\\n  https://id.qa.hep.dev/device\\nand confirm the code ABCD-EFGH.\\n' >&2; sleep 9 > /dev/null 2>&1 & wait;;
 "brain scope") echo '{"scopes":[{"path":"/projects/accounts"},{"path":"/projects/repo"}]}';;
 "brain api") echo '{"id":"'$current'"}';;
 "brain init") echo "project: $4" > .brain.yaml;;
@@ -54,10 +55,13 @@ case "$1 $2" in
 "install gateway") case " $* " in *" --dry-run "*) echo '{"harnesses":[{"files":["~/.claude/settings.json"]}]}';; *) echo '{}';; esac;;
 esac
 `, { mode: 0o700 });
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "claude $@" >> '${dir}/log'\necho 'updated from 0.0.1 to 99.0.1'\n`, { mode: 0o700 });
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "claude $@" >> '${dir}/log'\n[ -f '${dir}/slow' ] && sleep 0.5; case "$2" in list) cat '${dir}/plugins';; esac\n`, { mode: 0o700 });
+  put("plugins", '[{"id":"hep-qa@hepos","version":"99.9.9"},{"id":"hep@hepos","version":"99.0.1"}]');
+  writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\necho "$1" >> '${dir}/opened'\n[ ! -f '${dir}/browser' ] || { trap 'echo TERM >> ${dir}/browser' TERM; sleep 4; echo closed >> '${dir}/browser'; }\n`, { mode: 0o700 });
   const env = { HOME: join(dir, "home"), PATH: `${bin}:/usr/bin:/bin`, LANG: "C.UTF-8", TERM: "xterm", DISPLAY: ":77", ANTHROPIC_BASE_URL: "https://api.anthropic.com", ...more };
-  const hooks = {}, logs = [], debug = [], opened = [], ran = [], signals = [], children = new Map();
-  let open = false, focused = 0, listed = tools, scrolls = 0;
+  let hooks = {};
+  const timers = new Set(), logs = [], debug = [], ran = [], signals = [], children = new Map(), runs = new Set(), behave = {};
+  let open = false, focused = 0, listed = tools, scrolls = 0, ring;
   const start = (argv, cwd) => new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: "pipe" });
     child.on("error", error => reject(new Error(`failed to start: ${error.code}`)));
@@ -70,18 +74,19 @@ esac
     config: { list: async () => [{ key: "theme", value: "dark" }] },
     tool: {
       list: async () => [{ name: "Bash" }, ...listed.map(name => ({ name: prefix + name }))],
-      async call(input) { assert.deepEqual(input, { tool: `${prefix}authenticate` }); return { result: { status: "auth_url", authUrl: signIn } }; },
+      async call(input) { assert.deepEqual(input, { tool: `${prefix}authenticate` }); await behave.auth; if (behave.refuse) return { result: { status: "unsupported", message: "private" } }; return { result: { status: "auth_url", authUrl: signIn } }; },
     },
-    clock: { after(ms, fn) { const timer = setTimeout(fn, ms); t.after(() => clearTimeout(timer)); return { cancel: () => clearTimeout(timer) }; } },
+    clock: { after(ms, fn) { const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms), cancel = () => { timers.delete(timer); clearTimeout(timer); }; timers.add(timer); t.after(cancel); return { cancel }; } },
     fs: {
       exists: async path => existsSync(path), read: async path => readFileSync(path, "utf8"), list: async path => readdirSync(path).map(name => ({ name })),
       async stat(path) { const s = lstatSync(path); return { kind: s.isFile() ? "file" : "dir", size: s.size, mtimeMs: s.mtimeMs, isLink: s.isSymbolicLink(), version: s.ctimeMs }; },
     },
     process: {
-      hookEnv: async () => ({ CLAUDE_PLUGIN_DATA: data }),
+      hookEnv: async () => ({ CLAUDE_PLUGIN_DATA: data, CLAUDE_PLUGIN_ROOT: fileURLToPath(new URL(`../plugins/${plugin}`, import.meta.url)) }),
       async run(argv, { cwd } = {}) {
-        if (argv[0] === "xdg-open") { opened.push(argv[1]); return { exitCode: 0, stdout: "" }; }
         const child = await start(argv, cwd);
+        runs.add(child);
+        child.on("exit", () => runs.delete(child));
         let stdout = "";
         child.stdout.on("data", chunk => { stdout += chunk; });
         return new Promise(resolve => child.on("close", exitCode => resolve({ exitCode, stdout, stderr: "", isStdoutTruncated: false })));
@@ -103,12 +108,12 @@ esac
     },
     command: {
       async register(spec) { if (taken) throw new Error("taken"); assert.deepEqual([spec.name, spec.immediate], [plugin, interactive || undefined]); },
-      async run({ command, args }) { ran.push(`/${command}${args ? ` ${args}` : ""}`); },
+      async run({ command, args }) { ran.push(`/${command}${args ? ` ${args}` : ""}`); await behave.command; },
     },
     ui: {
       log(line, { to } = {}) { (to === "debug" ? debug : logs).push(line); }, invalidate() {}, toast: text => logs.push(text),
       resolve: () => Object.fromEntries(["Box", "Button", "Input", "Text"].map(type => [type, props => ({ type, ...props })])),
-      async open(pane) { assert.equal(pane.focus, true); if (!interactive && surface === "terminal") return { isPlaced: false }; open = true; focused++; return { isPlaced: true }; },
+      async open(pane) { assert.equal(pane.focus, true); if (!interactive && surface === "terminal") return { isPlaced: false }; open = true; focused++; ring = undefined; return { isPlaced: true }; },
       async close() { open = false; },
       async scroll({ in: id, to }) { assert.deepEqual([id, to], [plugin, "start"]); scrolls++; return {}; },
     },
@@ -118,15 +123,41 @@ esac
     return typeof value[name] === "object" ? strict(value[name], `${path}.${String(name)}`) : value[name];
   } });
   const $ = strict(api, "$");
-  register((name, ...rest) => { hooks[name] = rest.at(-1); return { catch() {} }; });
-  await hooks["session.start"]($, { isInteractive: interactive }, async e => e);
+  const load = async () => {
+    const { register } = await import(`../plugins/${plugin}/hooks/panel.ts?${++loads}`);
+    hooks = {};
+    register((name, ...rest) => { hooks[name] = rest.at(-1); return { catch() {} }; });
+    await hooks["session.start"]($, { isInteractive: interactive }, async e => e);
+  };
+  await load();
   const size = { width: 90, height: 30 };
   const draw = () => hooks["ui.render"]($, { component: "Pane", surface, requestId: plugin, props: { bodyColumns: size.width, scroll: { offset: 0, bodyRows: size.height } } }, () => undefined);
   const lines = node => typeof node === "string" ? [node] : !node ? [] : node.type === "Text" || node.type === "Button" || (node.type === "Box" && node.flexDirection !== "column")
     ? [node.children.flatMap(lines).join(node.flexDirection === "row" ? "  " : "")] : (node.children ?? []).flatMap(lines);
   const nodes = function* (node) { if (node && typeof node === "object") { yield node; for (const child of node.children ?? []) yield* nodes(child); } };
+  // What Claude Code's highlight can be on, in the order Tab takes.
+  const stops = () => [...nodes(draw())].filter(n => n.type === "Button");
+  const move = by => {
+    const keys = stops().map(n => n.key), at = keys.indexOf(ring);
+    return hooks["ui.focus"]($, { component: "Pane", requestId: plugin, element: keys.at(at < 0 ? (by > 0 ? 0 : -1) : (at + by) % keys.length), origin: { kind: "person" } }, ({ element }) => { ring = element; return {}; });
+  };
   const f = {
-    dir, root, put, logs, debug, opened, ran, signals, size, settings, env,
+    // Claude Code's own handling of Tab and Enter, for a key the panel does not take, and for keys that arrive at
+    // once, which it never shows the panel.
+    async tab(shift, together = false) { if (together || await hooks["ui.key"]($, { component: "Pane", requestId: plugin, key: "tab", ...(shift && { shift }) }, () => "claude") === "claude") await move(shift ? -1 : 1); await sleep(5); },
+    async enter(together = false) { if (together || await f.key("return") === "claude") stops().find(n => n.key === ring)?.onPress(); await sleep(5); },
+    ring: () => ring && lines(stops().find(n => n.key === ring)).join(""),
+    behave, timers, say: text => hooks["session.append"]($, { door: "notice", message: { content: [{ type: "text", text }] } }, async e => e),
+    // What Claude Code does to everything a plugin started, and all below it, when it reloads the plugin or quits.
+    async end() {
+      const roots = [...[...children.values()].map(c => c.child), ...runs].filter(c => c.exitCode === null && c.signalCode === null).map(c => c.pid);
+      const table = await new Promise(done => execFile("ps", ["-A", "-o", "pid=,ppid="], (_, out) => done(out.trim().split("\n").map(line => line.trim().split(/\s+/).map(Number)))));
+      const tree = roots.flatMap(function below(pid) { return [...table.filter(([, parent]) => parent === pid).flatMap(([child]) => below(child)), pid]; });
+      for (const signal of ["SIGTERM", "SIGKILL"]) { for (const pid of tree) try { process.kill(pid, signal); } catch {} await sleep(200); }
+      return tree.length;
+    },
+    async reload() { await f.end(); open = false; await load(); },
+    dir, root, put, logs, debug, get opened() { try { return readFileSync(join(dir, "opened"), "utf8").trim().split("\n"); } catch { return []; } }, ran, signals, size, settings, env,
     has: name => existsSync(join(dir, name)), log: () => { try { return readFileSync(join(dir, "log"), "utf8"); } catch { return ""; } },
     shown: () => lines(draw()).join("\n"), nodes: () => [...nodes(draw())], isOpen: () => open, focused: () => focused, scrolls: () => scrolls, connect() { listed = ["brain_recall", "todo_list"]; },
     run: (args = "") => hooks["command.run"]($, { args }),
@@ -198,6 +229,7 @@ test("hepm signs in from the panel, and its address is only ever in the pane", a
   const page = await f.until(/Finish the sign-in in your browser/);
   assert.match(text(page), /Then Claude Code asks whether that was you\. Choose Yes there\./);
   assert.ok(page.replace(/\s/g, "").includes(signIn));
+  await sleep(100);
   assert.deepEqual(f.opened, [signIn]);
   const before = f.focused();
   f.connect();
@@ -298,12 +330,20 @@ test("production finds the newest plugin release the session start saw, installs
   await f.key("right");
   assert.match(await f.until(/hep v0\.1\.19 is available/), /You have v0\.1\.18/);
   assert.doesNotMatch(f.shown(), /private/);
+  f.put("plugins", '[{"id":"hep-qa@hepos","version":"99.9.9"},{"id":"hep@hepos","version":"99.0.2"}]');
+  f.behave.command = new Promise(() => {});
   await f.key("escape", "return");
   await f.until(/Update the hepos plugin\?/);
   await f.key("up", "return");
-  await f.until(/Updated\. Claude Code loads it/);
-  assert.deepEqual(f.log().split("\n").filter(line => line.startsWith("claude")), ["claude plugin marketplace update hepos", "claude plugin update hep@hepos"]);
+  // A newer release than the one that was seen came with it.
+  assert.match(text(await f.until(/Updates +Plugin 99\.0\.2 is installed/)), /Claude Code loads it as soon as this session is idle/);
+  assert.deepEqual(f.log().split("\n").filter(line => line.startsWith("claude")), ["claude plugin marketplace update hepos", "claude plugin update hep@hepos", "claude plugin list --json"]);
   assert.deepEqual(f.ran, ["/reload-plugins"]);
+  // It waits for the end of the turn. Until then the panel is not stuck.
+  await f.to("hepm");
+  await f.key("return");
+  await f.until(/Sign in to hepm\?/);
+  await f.key("escape");
   await f.escape();
 });
 
@@ -402,6 +442,238 @@ test("other apps get buttons for what the keys do", async t => {
   await f.close();
 });
 
+test("Tab moves the one choice that Enter takes, in every question, list and row", async t => {
+  const f = await fixture(t);
+  await f.ready();
+  const chosen = () => /^›.*/m.exec(f.shown())[0].replace(/\s+/g, " ");
+  // Rows.
+  assert.match(chosen(), /hepm/);
+  await f.tab();
+  assert.match(chosen(), /Approvals/);
+  assert.equal(f.ring(), undefined);
+  await f.enter();
+  await f.until(/Second/);
+  // A list.
+  assert.match(chosen(), /First/);
+  await f.tab();
+  assert.match(chosen(), /Second/);
+  await f.tab(true);
+  assert.match(chosen(), /First/);
+  await f.key("escape");
+  // A question: from Sign in back to Cancel, as the review did it.
+  await f.tab(true);
+  await f.enter();
+  await f.until(/Sign in to hepm\?/);
+  await f.key("up");
+  assert.match(chosen(), /Sign in/);
+  await f.tab();
+  assert.match(chosen(), /Cancel/);
+  assert.equal(f.ring(), undefined);
+  await f.enter();
+  await f.until(/At a glance/);
+  // The same in the small pane, where the choices stand side by side.
+  f.size.height = 5;
+  await f.enter();
+  await f.until(/Sign in to hepm\?/);
+  await f.key("left");
+  await f.tab();
+  assert.match(f.shown(), /› \[ Cancel \]/);
+  assert.equal(f.ring(), undefined);
+  await f.tab();
+  assert.match(f.shown(), /› \[ Sign in \]/);
+  // Keys that arrive at once never reach the panel. They agree to nothing.
+  await f.tab(false, true);
+  assert.equal(f.ring(), undefined);
+  await f.enter(true);
+  assert.match(f.shown(), /Sign in to hepm\?/);
+  await f.key("escape");
+  // A search takes no Tab as a letter.
+  f.size.height = 30;
+  await f.to("Workspace");
+  await f.enter();
+  await f.until(/Search/);
+  await f.tab();
+  assert.match(f.shown(), /Search ▏/);
+  await f.key("escape");
+  await f.escape();
+  assert.deepEqual(f.opened, []);
+});
+
+test("in another app the choice follows the highlight that Enter presses there", async t => {
+  const f = await fixture(t, { interactive: false, surface: "vscode" });
+  await f.run();
+  await f.until(/Brain +128 entries/);
+  await f.to("hepm");
+  await f.key("return");
+  await f.until(/Sign in to hepm\?/);
+  await f.tab(false, true);
+  assert.match(f.ring(), /Sign in/);
+  assert.match(f.shown(), /^›.*Sign in/m);
+  await f.tab(false, true);
+  assert.match(f.ring(), /Cancel/);
+  assert.match(f.shown(), /^›.*Cancel/m);
+  await f.enter(true);
+  await f.until(/At a glance/);
+  await f.close();
+  assert.deepEqual(f.opened, []);
+});
+
+test("nothing ends the browser: not Claude Code, and not a time limit", async t => {
+  const f = await fixture(t);
+  f.put("browser", "");
+  await f.ready();
+  await f.to("Approvals");
+  await f.key("return");
+  await f.until(/Second/);
+  await f.key("return");
+  await f.until(/Opened in your browser/);
+  assert.ok(await f.end() > 0, "it is still open");
+  for (let i = 0; i < 40 && !/closed/.test(readFileSync(join(f.dir, "browser"), "utf8")); i++) await sleep(100);
+  assert.equal(readFileSync(join(f.dir, "browser"), "utf8"), "closed\n");
+  await f.close();
+});
+
+test("hep gets one signal and finishes, after Esc and a reload too, and the new panel waits for it", async t => {
+  const f = await fixture(t);
+  await f.ready();
+  f.put("stuck", "");
+  await f.to("Workspace");
+  await f.key("return");
+  await f.until(/Search/);
+  await f.key("return");
+  await f.until(/Switch CLI workspace · QA\?/);
+  await f.key("up", "return");
+  await f.until(/Switching to Beta/);
+  await sleep(150);
+  await f.key("escape");
+  await f.until(/Finishing the switch/);
+  await f.reload();
+  assert.equal(readFileSync(join(f.dir, "signals"), "utf8"), "TERM\n", "not finished");
+  f.put("overview", JSON.stringify(overview("qa", { workspace: { id: beta, name: "Beta" } })));
+  await f.run();
+  assert.match(await f.until(/Finishing the switch/), /Reading your spending/);
+  assert.doesNotMatch(f.shown(), /Acme|Beta/);
+  await f.until(/Workspace +Beta/);
+  assert.equal(readFileSync(join(f.dir, "signals"), "utf8"), "TERM\nstored\n");
+  assert.equal(existsSync(join(f.dir, "data", "switching")), false);
+  await f.escape();
+  // A file that was left behind says nothing about a process that is gone, or that got its number.
+  f.put("data/switching", "999999999\n");
+  await f.run();
+  await f.until(/Workspace +Beta/);
+  await f.escape();
+  f.put("data/switching", `${process.pid}\n`);
+  utimesSync(join(f.dir, "data", "switching"), new Date(0), new Date(0));
+  await f.run();
+  await f.until(/Workspace +Beta/);
+  await f.escape();
+});
+
+test("hep that is signing in gets one signal when Claude Code quits", async t => {
+  const f = await fixture(t);
+  f.put("checks", '{"id":"cli.session","state":"failed","reason":"signed_out","source":"credential_store"}');
+  await f.run("workspace");
+  await f.until(/Workspace +Signed out/);
+  await f.key("return");
+  await f.until(/Sign hep in to hepos\?/);
+  await f.key("up", "return");
+  await f.until(/Confirm the code ABCD-EFGH/);
+  await f.end();
+  await sleep(700);
+  assert.equal(readFileSync(join(f.dir, "signals"), "utf8"), "TERM\nstored\n");
+  await f.close();
+});
+
+test("Esc before the address is there opens nothing", async t => {
+  const f = await fixture(t);
+  let answer;
+  f.behave.auth = new Promise(resolve => { answer = resolve; });
+  await f.ready();
+  await f.key("return");
+  await f.until(/Sign in to hepm\?/);
+  await f.key("up", "return");
+  await f.until(/Asking hepm how to sign in/);
+  await f.key("escape");
+  await f.until(/Sign-in canceled/);
+  answer();
+  await sleep(150);
+  assert.deepEqual(f.opened, []);
+  await f.escape();
+});
+
+test("a sign-in that is finished after Esc shows by itself, also in a panel opened later", async t => {
+  for (const later of [false, true]) {
+    const f = await fixture(t);
+    await f.ready();
+    await f.key("return");
+    await f.until(/Sign in to hepm\?/);
+    await f.key("up", "return");
+    await f.until(/Finish the sign-in/);
+    await f.key("escape");
+    await f.until(/Sign-in canceled/);
+    if (later) { await f.escape(); await f.ready(); }
+    f.connect();
+    assert.match(await f.until(/2 tools ready/), /hepm is connected/);
+    await f.escape();
+  }
+});
+
+test("a No to Claude Code's own question ends the wait", async t => {
+  const f = await fixture(t);
+  await f.ready();
+  await f.key("return");
+  await f.until(/Sign in to hepm\?/);
+  await f.key("up", "return");
+  await f.until(/Finish the sign-in/);
+  await f.say("Another plugin's news");
+  await sleep(3500);
+  await f.say("The sign-in to plugin:hep-qa:hepm didn't finish. Run /mcp to sign in.");
+  const before = f.focused();
+  await sleep(1500);
+  assert.match(f.shown(), /Finish the sign-in/, "the tools can take a moment after a Yes");
+  await f.until(/The sign-in did not finish/);
+  assert.match(f.shown(), /hepm +Signed out +⏎ Sign in/);
+  assert.equal(f.focused(), before + 1);
+  // Then it starts no other one for the panel, and says that only /mcp can.
+  f.behave.refuse = true;
+  await f.key("return");
+  await f.until(/Sign in to hepm\?/);
+  await f.key("up", "return");
+  assert.match(text(await f.until(/hepm +Signed out +⏎ Open \/mcp/)), /Sign in with \/mcp this time .*only from its own \/mcp now/);
+  assert.equal(f.opened.length, 1);
+  await f.key("r");
+  await sleep(200);
+  await f.key("return");
+  await sleep(20);
+  assert.deepEqual([f.ran, f.isOpen()], [["/mcp"], false]);
+});
+
+test("Esc between the two steps of an update stops the second", async t => {
+  const f = await fixture(t, { plugin: "hep", caches: { "startup-a": "1 99.0.1 -\n" } });
+  f.put("slow", "");
+  await f.ready();
+  await f.until(/Updates/);
+  await f.to("Updates");
+  await f.key("return");
+  await f.until(/Update the hepos plugin\?/);
+  await f.key("up", "return");
+  await f.until(/Looking for the new version/);
+  await sleep(100);
+  await f.key("escape");
+  await f.until(/Update canceled/);
+  await sleep(600);
+  assert.doesNotMatch(f.log(), /plugin update hep/);
+  assert.deepEqual(f.ran, []);
+  await f.escape();
+});
+
+test("without a pane no timer is left behind", async t => {
+  const f = await fixture(t, { interactive: false, tools: [] });
+  await f.run();
+  await sleep(120);
+  assert.equal(f.timers.size, 0);
+});
+
 test("headless and older sessions get text that no model reads, and a taken name stays the person's", async t => {
   const headless = await fixture(t, { interactive: false });
   const answer = await headless.run();
@@ -412,6 +684,12 @@ test("headless and older sessions get text that no model reads, and a taken name
   assert.deepEqual(await older.run(), {});
   for (let i = 0; i < 200 && !/hepm: /.test(older.logs.join("\n")); i++) await sleep(10);
   assert.match(older.logs.join("\n"), /hepm: Signed out/);
+  // Before 2.1.336 it cannot start hep, so it knows nothing.
+  for (const interactive of [true, false]) {
+    const old = await fixture(t, { version: "2.1.335", interactive }), { text = old.logs.join("\n") } = await old.run();
+    assert.equal(text, "/hep-qa needs Claude Code 2.1.337 or later. This is 2.1.335. To update it, run in a terminal: claude update");
+    assert.deepEqual([old.isOpen(), old.log()], [false, ""]);
+  }
   assert.equal(older.isOpen(), false);
   const taken = await fixture(t, { taken: true });
   assert.equal(taken.debug.length, 1);

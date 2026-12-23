@@ -27,7 +27,7 @@ check 'Update notice: cold start does not await release discovery' eq "$context"
 check 'Update notice: detached discovery publishes a result' wait_for_update "$case_dir/data"
 run_hook
 check 'Update notice: the newest hep--vX.Y.Z tag, compared as numbers' \
-  contains "$context" 'A newer hep@hepos release, 0.10.0, is available; this session runs 0.1.0. Suggest that the user run /plugin update hep@hepos.'
+  contains "$context" 'A newer hep@hepos release, 0.10.0, is available; this session runs 0.1.0. Suggest that the user run claude plugin marketplace update hepos && claude plugin update hep@hepos in a terminal, then /reload-plugins.'
 check 'Update notice: release version with trusted instructions' \
   contains "$context" 'A newer hep release, v0.2.0, is available. See https://github.com/hepdevorg/hep-cli#install'
 check 'Update notice: never give a subprocess command to the model' lacks "$context" "$upgrade_command"

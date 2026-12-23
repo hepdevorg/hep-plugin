@@ -1,6 +1,6 @@
 .POSIX:
 
-SHELL_SCRIPTS = src/scripts/session-start src/scripts/brain-decline src/scripts/prompt src/scripts/commit src/scripts/subagent src/scripts/brain-line \
+SHELL_SCRIPTS = src/scripts/session-start src/scripts/apart src/scripts/brain-decline src/scripts/prompt src/scripts/commit src/scripts/subagent src/scripts/brain-line \
 	scripts/package-branches scripts/release scripts/validate scripts/vendor-skills tests/run tests/lib tests/*.sh
 
 check: generated validate test lint

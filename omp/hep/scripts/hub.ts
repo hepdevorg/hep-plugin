@@ -33,6 +33,8 @@ export interface Mcp {
   tools?: number;
   hidden?: number;
   why?: string;
+  // Only the harness's own command can start the sign-in now.
+  own?: boolean;
   pending?: Promise<void>;
 }
 export interface Gateway {
@@ -199,8 +201,8 @@ function hepmItem({ target: { server, environment, harness }, live: { mcp }, can
   case "connected": return { ...base, value: `${plural(mcp.tools ?? 0, "tool")} ready`, tone: "ok", action: can.mcp ? "Reconnect" : harness === "claude-code" ? "Manage" : undefined, command: can.mcp ? undefined : base.command,
     detail: `Connected to hepos ${environment.toUpperCase()} in this session.${mcp.hidden ? ` ${plural(mcp.hidden, "more is", "more are")} switched off in ${app}.` : ""}`, facts };
   case "connecting": return { ...base, value: "Connecting…", tone: "busy", detail: `${app} is reading its tools.`, facts, command: undefined };
-  case "signed_out": return { ...base, value: "Signed out", tone: "warn", action: "Sign in", facts,
-    detail: "Sign in once in the browser and your agent gets hepos tools such as Brain and Todo." };
+  case "signed_out": return { ...base, value: "Signed out", tone: "warn", action: mcp.own ? "Open /mcp" : "Sign in", facts,
+    detail: mcp.own ? `${app} starts this sign-in only from its own /mcp now, as it does after a No.` : "Sign in once in the browser and your agent gets hepos tools such as Brain and Todo." };
   case "failed": return { ...base, value: mcp.why ?? "Could not connect", tone: "warn", action: can.mcp ? "Try again" : "Test", facts, detail: "Your agent has no hepos tools until it connects." };
   case "off": return { ...base, value: `Turned off in ${app}`, tone: "off", facts, detail: mcp.why ?? "This session does not load it.",
     command: harness === "omp" ? `/mcp enable ${server}` : "/mcp", action: "Turn on" };

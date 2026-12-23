@@ -5,12 +5,37 @@ import type { Checkout } from "./brain-setup.ts";
 import { deferred, type StartHep } from "./hep-tools.ts";
 import { readGateway, readMcp, type Gateways } from "./claude-live.ts";
 import type { Item, Live, Mcp } from "./hub.ts";
-import { hepCommands, hepVersion, newerPlugin, type Target } from "./panel-state.ts";
+import { hepCommands, hepVersion, installedPlugin, newerPlugin, type Target } from "./panel-state.ts";
 import { releases, type Actions, type Control, type Extra } from "./panel-steps.ts";
 import type { Result } from "./report.ts";
 
 export function after($: EngineInterface, ms: number): Promise<void> {
   return new Promise(resolve => { $.clock.after(ms, resolve); });
+}
+
+// scripts/apart runs what must outlive a reload and Claude Code itself. Windows has no process groups and no such script.
+async function apart($: EngineInterface, options: string[], command: string[]): Promise<string[]> {
+  const [{ platform }, { CLAUDE_PLUGIN_ROOT: root }] = await Promise.all([$.session.info(), $.process.hookEnv()]);
+  return platform === "windows" ? command : ["sh", `${root}/scripts/apart`, ...options, ...command];
+}
+
+// Where a switch of the workspace leaves its process ID until it ends.
+async function marker($: EngineInterface): Promise<string> {
+  return `${(await $.process.hookEnv()).CLAUDE_PLUGIN_DATA}/switching`;
+}
+
+// A switch that an earlier panel started, before a reload or in another session, and that hep has not finished.
+export async function unfinished($: EngineInterface): Promise<{ exited: Promise<void> } | undefined> {
+  const file = await marker($);
+  const running = async () => {
+    const stat = await $.fs.stat(file).catch(() => undefined);
+    // The number can be another process's by now. No switch takes five minutes.
+    if (!stat || Date.now() - stat.mtimeMs > 5 * 60_000) return false;
+    const pid = (await $.fs.read(file).catch(() => "")).trim();
+    return /^\d+$/.test(pid) && await $.process.run(["sh", "-c", 'kill -0 "$1"', "sh", pid]).then(({ exitCode }) => exitCode === 0, () => false);
+  };
+  if (!await running()) return;
+  return { exited: (async () => { do await after($, 500); while (await running()); })() };
 }
 
 // hep gets one SIGTERM, never a second signal and never SIGKILL: it may be storing a sign-in that Accounts already
@@ -20,44 +45,40 @@ export function startHep($: EngineInterface, args: Parameters<StartHep>): Return
   const outcome = deferred<Result>(), ended = deferred<void>();
   const settle = (code: number, stdout = "") => outcome.resolve(signal.aborted ? { code: 130, stdout: "" } : { code, stdout });
   const run = async () => {
-    for (const file of ["hep", `${await $.env.get("HOME")}/.local/bin/hep`]) {
-      if (signal.aborted) return settle(130);
-      const child = await $.process.open({ argv: [file, ...argv], cwd }).catch((error: unknown) => String(error));
-      if (typeof child === "string") {
-        // Only a missing file permits a second attempt.
-        if (child.includes("ENOENT")) continue;
-        return settle(-2);
+    const mark = argv[0] === "workspaces" && argv[1] === "use" ? ["--mark", await marker($)] : [];
+    const command = await apart($, mark, ["hep", ...argv]);
+    if (signal.aborted) return settle(130);
+    const child = await $.process.open({ argv: command, cwd }).catch((error: unknown) => String(error));
+    if (typeof child === "string") return settle(child.includes("ENOENT") ? -1 : -2);
+    const { token } = child;
+    let stdout = "", stopped = false;
+    const stop = (code: number) => {
+      settle(code);
+      if (!stopped) void $.process.signal({ token, signal: "SIGTERM", to: "child" }).catch(() => {});
+      stopped = true;
+    };
+    const abort = () => stop(130);
+    signal.addEventListener("abort", abort, { once: true });
+    const timer = $.clock.after(timeout, () => stop(-2));
+    try {
+      if (signal.aborted) abort();
+      if (input) await $.process.send({ token, text: input }).catch(() => {});
+      await $.process.end({ token }).catch(() => {});
+      for (;;) {
+        const piece = await $.process.read({ token });
+        // 127: there is no hep.
+        if ("exit" in piece) return settle(piece.exit.code === 127 ? -1 : piece.exit.code ?? -2, piece.exit.code === 0 ? stdout : "");
+        if (!("text" in piece)) continue;
+        if (piece.stream === "stderr") heard?.(piece.text);
+        else stdout += piece.text;
+        // One line is the whole answer. hep may live on to store a renewed sign-in, and nobody waits for that.
+        if (line && stdout.includes("\n")) { settle(0, stdout.slice(0, stdout.indexOf("\n"))); timer.cancel(); }
+        else if (stdout.length > 512 * 1024) stop(-2);
       }
-      const { token } = child;
-      let stdout = "", stopped = false;
-      const stop = (code: number) => {
-        settle(code);
-        if (!stopped) void $.process.signal({ token, signal: "SIGTERM", to: "child" }).catch(() => {});
-        stopped = true;
-      };
-      const abort = () => stop(130);
-      signal.addEventListener("abort", abort, { once: true });
-      const timer = $.clock.after(timeout, () => stop(-2));
-      try {
-        if (signal.aborted) abort();
-        if (input) await $.process.send({ token, text: input }).catch(() => {});
-        await $.process.end({ token }).catch(() => {});
-        for (;;) {
-          const piece = await $.process.read({ token });
-          if ("exit" in piece) return settle(piece.exit.code ?? -2, piece.exit.code === 0 ? stdout : "");
-          if (!("text" in piece)) continue;
-          if (piece.stream === "stderr") heard?.(piece.text);
-          else stdout += piece.text;
-          // One line is the whole answer. hep may live on to store a renewed sign-in, and nobody waits for that.
-          if (line && stdout.includes("\n")) { settle(0, stdout.slice(0, stdout.indexOf("\n"))); timer.cancel(); }
-          else if (stdout.length > 512 * 1024) stop(-2);
-        }
-      } finally {
-        timer.cancel();
-        signal.removeEventListener("abort", abort);
-      }
+    } finally {
+      timer.cancel();
+      signal.removeEventListener("abort", abort);
     }
-    settle(-1);
   };
   void run().catch(() => settle(-2)).finally(ended.resolve);
   return { result: outcome.promise, exited: ended.promise };
@@ -96,12 +117,12 @@ export async function brainProject($: EngineInterface, cwd: string): Promise<str
 }
 
 // hep's own rules: not over SSH, and on Linux only with a screen. A browser that did not refuse within two seconds
-// counts as open.
+// counts as open. xdg-open can be the browser itself, so it gets no time limit and no signal.
 async function browse($: EngineInterface, address: string): Promise<boolean> {
   const [client, tty, x, wayland, { platform }] = await Promise.all([$.env.get("SSH_CONNECTION"), $.env.get("SSH_TTY"), $.env.get("DISPLAY"), $.env.get("WAYLAND_DISPLAY"), $.session.info()]);
   if (client || tty || (platform === "linux" && !x && !wayland)) return false;
   const argv = platform === "macos" ? ["open", address] : platform === "windows" ? ["rundll32", "url.dll,FileProtocolHandler", address] : ["xdg-open", address];
-  const opened = $.process.run(argv).then(({ exitCode }) => exitCode === 0, () => false);
+  const opened = $.process.run(await apart($, ["--leave"], argv)).then(({ exitCode }) => exitCode === 0, () => false);
   return Promise.race([opened, after($, 2000).then(() => true)]);
 }
 
@@ -134,38 +155,64 @@ async function command($: EngineInterface, line: string): Promise<void> {
   await $.command.run({ command: name, args: rest.join(" ") }).catch(() => { $.ui.toast(`Run ${line} in the prompt`); });
 }
 
-export function claudeActions<C>($: EngineInterface, target: Target & { plugin: string }, gateways: Gateways, refocus: () => Promise<unknown>): Actions<C> {
-  // A server that has no tools yet can still be connecting. It is waited for once per panel.
-  let waited = false;
+// heard gets each notice Claude Code writes into the conversation. refocus gives the keys back to the panel.
+export interface Session { heard?: (notice: string) => void; refocus(): Promise<unknown> }
+export function claudeActions<C>($: EngineInterface, target: Target & { plugin: string }, gateways: Gateways, session: Session): Actions<C> {
+  // Claude Code still waits for the browser, or for the answer to its own question. That goes on after Esc.
+  let started = false;
+  // After a No it refuses to start another one for a plugin.
+  let refused = false;
+  // Ends when the tools are there, or when Claude Code says how the sign-in went and they are not. A No to its own
+  // question ends a sign-in like that, and nothing else tells.
+  const outcome = async (signal: AbortSignal): Promise<Mcp> => {
+    let told = 0;
+    session.heard = notice => { if (notice.includes(target.server)) told ||= 1; };
+    // Ten minutes: Claude Code gives no word when nobody signs in.
+    for (let i = 0; i < 600 && !signal.aborted; i++) {
+      const now = await mcp($, target.plugin);
+      if (now.state === "connected" || told > 3) {
+        started = false;
+        session.heard = undefined;
+        // Its question took the keys, and left them in the prompt.
+        await session.refocus().catch(() => {});
+        return now.state === "connected" ? now : { state: "signed_out", why: "The sign-in did not finish" };
+      }
+      if (told) told++;
+      await after($, 1000);
+    }
+    if (!signal.aborted) started = false;
+    return { state: "signed_out", why: signal.aborted ? undefined : "The sign-in did not finish" };
+  };
   return {
     can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: false, gatewaySignIn: true, models: false }),
     async live(): Promise<Live> {
       const [state, model, other, baseUrl, set] = await Promise.all([mcp($, target.plugin), $.session.model(), cloud($), $.env.get("ANTHROPIC_BASE_URL"), heposModels($)]);
-      if (state.state === "unknown" && !waited) {
-        waited = true;
-        state.pending = (async () => { for (let i = 0; i < 15 && (await mcp($, target.plugin)).state === "unknown"; i++) await after($, 1000); })();
-      }
-      return { mcp: state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
+      return { mcp: state.state === "signed_out" ? { ...state, own: refused } : state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
     },
     async signInMcp(_, signal, opened) {
       // Claude Code's own tool for this. It answers with the address and finishes the sign-in when the browser comes back.
       const answer = await $.tool.call({ tool: `${hepm(target.plugin)}authenticate` as `mcp__${string}__authenticate` });
       const url = (answer.result as { authUrl?: unknown } | undefined)?.authUrl;
-      if (typeof url !== "string" || !/^https?:$/.test(URL.canParse(url) ? new URL(url).protocol : "")) return { state: "unknown", why: "Claude Code did not start the sign-in" };
+      // Canceled meanwhile: nothing opens any more.
+      if (signal.aborted) return { state: "signed_out" };
+      if (typeof url !== "string" || !/^https?:$/.test(URL.canParse(url) ? new URL(url).protocol : "")) {
+        refused = true;
+        return { state: "signed_out", own: true, why: "Sign in with /mcp this time" };
+      }
       // It does not take the browser's word for it: somebody else's account could be on that page.
       opened(url, "Then Claude Code asks whether that was you. Choose Yes there.");
+      started = true;
       void browse($, url);
-      // Esc, or ten minutes: Claude Code gives no word when nobody signs in.
-      for (let i = 0; i < 600 && !signal.aborted; i++) {
+      return outcome(signal);
+    },
+    // A server that has no tools yet can still be connecting.
+    async laterMcp(_, signal) {
+      if (started) return outcome(signal);
+      for (let i = 0; i < 15 && !signal.aborted; i++) {
         const now = await mcp($, target.plugin);
-        if (now.state === "connected") {
-          // Its question took the keys, and left them in the prompt.
-          await refocus().catch(() => {});
-          return now;
-        }
+        if (now.state !== "unknown") return now;
         await after($, 1000);
       }
-      return { state: "signed_out", why: signal.aborted ? undefined : "The sign-in did not finish" };
     },
     openPage: url => browse($, url),
     command: (_, line) => command($, line),
@@ -179,10 +226,12 @@ export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: st
   const show = async (control: Control, url: string) => {
     if (!await browse($, url)) await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", lines: [url] });
   };
-  // The newest plugin release the session start has seen.
-  let newer: string | undefined;
+  // The newest plugin release the session start has seen, and the one that waits for a reload.
+  let newer: string | undefined, installed: string | undefined;
+  const base = { id: "extra", label: "Updates", group: "glance" as const, tone: "note" as const };
   return {
     async item(_, signal): Promise<Item | undefined> {
+      if (installed) return { ...base, tone: "wait", value: `Plugin ${installed} is installed`, detail: "Claude Code loads it as soon as this session is idle. Then open the panel again.", facts: [] };
       const { args, timeout } = hepCommands.version;
       const { hep, newHep } = hepVersion(await run(args, "/", signal, timeout).result);
       newer = undefined;
@@ -194,7 +243,6 @@ export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: st
         }
       }
       if (!newer && !newHep) return;
-      const base = { id: "extra", label: "Updates", group: "glance" as const, tone: "note" as const };
       const told = newHep ? `hep ${newHep} is available. You have ${hep}.` : "";
       return newer ? { ...base, value: `Plugin ${newer} is ready`, action: "Update", detail: `This session runs ${loaded}.`, facts: told ? [told] : [] }
         : { ...base, value: `hep ${newHep} is ready`, action: "How to update", detail: `You have ${hep}.`, facts: [] };
@@ -203,20 +251,27 @@ export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: st
       if (item.action !== "Update") return void await show(control, releases);
       const effect = "Claude Code installs the new version and loads it. The conversation goes on.";
       if (!await control.ask("Update the hepos plugin?", [effect, "", "Runs claude plugin marketplace update hepos,", `claude plugin update ${id} and /reload-plugins.`], "Update", { effect })) return;
-      const done = await control.run("Update the hepos plugin", async (_signal, say) => {
-        say("Installing the new version…");
+      let installing = false;
+      const done = await control.run("Update the hepos plugin", async (signal, say) => {
+        say("Looking for the new version…");
         try {
           // Without the first, the second knows no new version and still says that all is well.
           await $.process.run(["claude", "plugin", "marketplace", "update", "hepos"], { timeoutMs: 180_000 });
-          const { exitCode, stdout } = await $.process.run(["claude", "plugin", "update", id], { timeoutMs: 180_000 });
-          return exitCode === 0 && stdout.includes(newer!);
-        } catch { return false; }
+          if (signal.aborted) return;
+          installing = true;
+          say("Installing the new version…");
+          await $.process.run(["claude", "plugin", "update", id], { timeoutMs: 180_000 });
+          // What is installed can be newer than the release that was seen.
+          const { stdout } = await $.process.run(["claude", "plugin", "list", "--json"], { timeoutMs: 30_000 });
+          return { version: installedPlugin(stdout, id, loaded!) };
+        } catch { return {}; }
       });
-      if (done === undefined) return "The update can still finish. Then run /reload-plugins";
-      if (!done) return void await control.page({ title: "Update the hepos plugin", tone: "warn", head: "Claude Code did not confirm the update.", lines: ["To see why, run in a terminal:", "", "claude plugin marketplace update hepos", `claude plugin update ${id}`] });
-      // This also ends the panel: the new version has its own.
-      await command($, "/reload-plugins");
-      return "Updated. Claude Code loads it when it is idle";
+      if (!done) return installing ? "The update can still finish. Then run /reload-plugins" : "Update canceled";
+      if (!done.version) return void await control.page({ title: "Update the hepos plugin", tone: "warn", head: "Claude Code did not confirm the update.", lines: ["To see why, run in a terminal:", "", "claude plugin marketplace update hepos", `claude plugin update ${id}`] });
+      installed = done.version;
+      // This waits for the end of the turn, and then ends the panel: the new version has its own.
+      void command($, "/reload-plugins");
+      return `Plugin ${installed} is installed`;
     },
     choice(row, report) {
       const reason = report?.checks.get("brain.access")?.reason;

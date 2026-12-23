@@ -52,7 +52,10 @@ state, reason and source of each. They ignore a check that is not listed and ref
 listed one an unlisted value, so a new value needs a plugin release first.
 
 The panel stops hep with one SIGTERM and never SIGKILL. It does not read a workspace
-again while a `workspaces use` it stopped is still running.
+again while a `workspaces use` it stopped is still running. Claude Code ends what a plugin started, and all
+below it, with SIGTERM and then SIGKILL within a second, on a reload and when it quits. So there hep runs in a
+session of its own (`src/scripts/apart`), which passes on only the first signal. While `workspaces use` runs, the
+file `switching` in the plugin's data directory holds its process ID, for the panel after a reload.
 
 ### GitHub Copilot CLI
 

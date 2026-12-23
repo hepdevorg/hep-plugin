@@ -95,6 +95,15 @@ export function newerPlugin(current: string, cached: string): string | undefined
   if (release.test(latest) && latest.localeCompare(current, "en", { numeric: true }) > 0) return latest;
 }
 
+// The newest installed copy of the plugin, when it is newer than the one this session runs.
+export function installedPlugin(stdout: string, id: string, loaded: string): string | undefined {
+  let list: unknown;
+  try { list = JSON.parse(stdout); } catch { return; }
+  let newest = loaded;
+  for (const entry of Array.isArray(list) ? list : []) if (entry?.id === id) newest = newerPlugin(newest, `0 ${entry.version} -`) ?? newest;
+  return newest === loaded ? undefined : newest;
+}
+
 export const switchTitle = (env: string) => `Switch CLI workspace · ${env.toUpperCase()}`;
 // The other harnesses have a sign-in of their own for the Gateway. Claude Code asks hep for a token every ten minutes.
 const kept = (harness: Scope["harness"], report?: Report) => {
