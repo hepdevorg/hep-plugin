@@ -45,7 +45,9 @@ Restart the harness afterwards. `hep uninstall gateway --harness <id>` restores 
 | OpenCode | `<provider>/<model>`, listed live; sign in with `/connect` | Nothing |
 | Codex | `codex --profile <provider>`, or plain `codex` after an install with `--make-default` | Nothing: Codex reads the Gateway's catalog |
 
-Kiro and Antigravity keep their own models: hep cannot point them at the Gateway.
+Kiro, Cursor CLI and the Antigravity App and IDE keep their own models: hep has no Gateway install for
+them. Antigravity CLI can use the Gateway, but hep does not write that either: the person sets it up with a
+workspace key, as the Antigravity plugin's Setup skill describes. That has been checked on QA only.
 
 The provider is `hep`, in QA `hep-qa-infra`. A model the workspace has not enabled does not exist for
 the person: an owner or admin enables it in the Gateway console, `https://app.llm.hep.dev` (QA:

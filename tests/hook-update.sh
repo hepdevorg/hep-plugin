@@ -23,23 +23,23 @@ json.dump({"version": "v0.1.4", "go": "go1.27.3", "platform": "linux/amd64", "la
            "update_available": True, "upgrade_command": sys.argv[2]}, open(sys.argv[1], "w"), separators=(",", ":"))
 EOF
 run_hook
-check 'Update notice: cold start does not await release discovery' eq "$context" ''
+check 'Update notice: cold start does not await release discovery' eq "$shown$context" ''
 check 'Update notice: detached discovery publishes a result' wait_for_update "$case_dir/data"
 run_hook
 check 'Update notice: the newest hep--vX.Y.Z tag, compared as numbers' \
-  contains "$context" 'Version 0.10.0 of the hepos plugin is out; this session runs 0.1.0. To update, run claude plugin marketplace update hepos && claude plugin update hep@hepos in a terminal, then /reload-plugins.'
+  contains "$shown" 'Version 0.10.0 of the hepos plugin is out; this session runs 0.1.0. To update, run claude plugin marketplace update hepos && claude plugin update hep@hepos in a terminal, then /reload-plugins.'
 check 'Update notice: release version with trusted instructions' \
-  contains "$context" 'hep v0.2.0 is out. How to update it: https://github.com/hepdevorg/hep-cli#install'
-check 'Update notice: never give a subprocess command to the model' lacks "$context" "$upgrade_command"
+  contains "$shown" 'hep v0.2.0 is out. How to update it: https://github.com/hepdevorg/hep-cli#install'
+check 'Update notice: never give a subprocess command to the model' lacks "$shown$context" "$upgrade_command"
 check 'Update notice: hep version --json --check runs without --env' eq "$(calls '^version --json --check$')" 1
 run_hook
-check 'Update notice: once per release' eq "$context" ''
+check 'Update notice: once per release' eq "$shown$context" ''
 check 'update check: at most once a day' eq "$(calls '^version')" 1
 for scope in "$case_dir/data"/startup-*; do :; done
 printf '%s 0.11.0 v0.2.0\n' "$(date +%s)" > "$scope/updates"
 run_hook
 check 'Update notice: the next release is news, the one already told is not' \
-  eq "$(contains "$context" 'Version 0.11.0' && lacks "$context" 'v0.2.0' && echo ok)" ok
+  eq "$(contains "$shown" 'Version 0.11.0' && lacks "$shown" 'v0.2.0' && echo ok)" ok
 
 new_case current
 set_up prod
@@ -48,7 +48,7 @@ make_remote hep--v0.1.0 hep--v0.0.9
 run_hook
 check 'current: detached discovery' wait_for_update "$case_dir/data"
 run_hook
-check 'no Update notice when no release is newer' eq "$context" ''
+check 'no Update notice when no release is newer' eq "$shown$context" ''
 
 new_case qa-unversioned hep-qa
 set_up qa
@@ -56,7 +56,7 @@ make_remote hep-qa--v9.9.9
 run_hook
 check 'hep-qa: CLI discovery only' wait_for_update "$case_dir/data"
 run_hook
-check 'hep-qa (no version): no plugin Update notice' lacks "$context" 'release'
+check 'hep-qa (no version): no plugin Update notice' lacks "$shown$context" 'release'
 check 'hep-qa (no version): no plugin release found' lacks "$(cat "$case_dir/data"/startup-*/updates)" '9.9.9'
 
 new_case ssh-remote
@@ -81,7 +81,7 @@ set_manifest repository "file://$case_dir/no-such-repository.git"
 rm "$case_dir/fake/version.json"
 run_hook
 check 'offline: the hook exits 0' eq "$status" 0
-check 'offline: no Update notice and no error text' eq "$context" ''
+check 'offline: no Update notice and no error text' eq "$shown$context" ''
 check 'offline: the hook writes nothing to stdout but JSON' eq "$(cat "$case_dir/out")" ''
 
 new_case stale
@@ -95,10 +95,10 @@ echo 1 > "$scope/update-attempt"
 rm -r "$case_dir/remote.git"
 printf '{"version":"v0.1.4","latest":null,"update_available":false}\n' > "$case_dir/fake/version.json"
 run_hook
-check 'expired release evidence cannot produce a notice' eq "$context" ''
+check 'expired release evidence cannot produce a notice' eq "$shown$context" ''
 check 'offline discovery still starts' wait_for_calls 2 '^version'
 run_hook
-check 'offline recheck must not extend old release evidence' eq "$context" ''
+check 'offline recheck must not extend old release evidence' eq "$shown$context" ''
 
 new_case switched
 set_up prod
@@ -107,11 +107,11 @@ run_hook
 check 'switch: initial discovery' wait_for_update "$case_dir/data"
 status_json prod "$claude_code_install" | sed 's/workspace-a/workspace-b/' > "$case_dir/fake/status-prod.json"
 run_hook
-check 'no pending notice from the previous workspace' eq "$context" ''
+check 'no pending notice from the previous workspace' eq "$shown$context" ''
 check 'independent discovery in the new workspace' wait_for_update "$case_dir/data" 2
 rm "$case_dir/fake/status-prod.json"
 run_hook
-check 'no pending notice when current status is unavailable' lacks "$context" 'release'
+check 'no pending notice when current status is unavailable' lacks "$shown$context" 'release'
 
 new_case replaced
 set_up prod

@@ -5,7 +5,8 @@ and [Cursor CLI](#cursor-cli), the `hep` package for Pi, the `hep`
 plugin for OpenCode, the `hep` power for Kiro and native plugins for Antigravity,
 [Hermes Agent](#hermes-agent) and [OpenClaw](#openclaw). All include skills and support hepm's
 tools, including Brain. hepos Gateway models work in all of them except Cursor CLI, Kiro and the
-Antigravity App and IDE. In [Antigravity CLI](#antigravity) you set them up by hand.
+Antigravity App and IDE. In [Antigravity CLI](#antigravity) you set them up by hand, which we have checked
+on hepos QA only.
 Hermes and OpenClaw use explicit local commands instead of session-start notices. Terms are defined in
 [GLOSSARY.md](GLOSSARY.md); the design is in the
 [spec](https://github.com/hepdevorg/planning/blob/main/products/hep-plugin/spec.md).
@@ -263,7 +264,10 @@ hep uninstall gateway --harness opencode --env prod
 opencode plugin remove 'github:hepdevorg/hep-plugin#main::path:opencode/hep'
 ```
 
-With several hepos Gateway accounts, repeat `opencode auth logout hep` for each.
+With several hepos Gateway accounts, repeat `opencode auth logout hep` for each. **This does not end every
+sign-in at hepos:** only an account that OpenCode has used since it started is signed out there too. Sign the
+others out in [hepos Accounts](https://app.accounts.hep.dev/profile#harness-sessions), under **Profile and
+sign-in**, which lists each of them.
 
 ### Codex
 
@@ -304,7 +308,7 @@ The plugin never writes Codex's configuration: `hep` does, and `codex plugin add
 it. Codex refreshes Git marketplaces in the background at start and reinstalls their installed plugins
 when the marketplace moved, so a release reaches you at a later start; `codex plugin marketplace upgrade
 hepos` fetches it now, then restart Codex. Codex shows you the plugin's update notices with your first
-message; everything else it has to say goes to the agent. Codex reads the workspace's models live from the Gateway
+message, and an ended sign-in where Codex uses hep's; everything else it has to say goes to the agent. Codex reads the workspace's models live from the Gateway
 (`<gateway>/v1/codex/models`), so there is no Model refresh.
 
 To remove everything, sign out of hepm first, while Codex still knows it. In a terminal:
@@ -474,15 +478,14 @@ skills `/hep:hep-setup` and so on, hepm (`mcp_config.json`, shown as `hep_hepm`)
   }
   ```
 
-  Then start the CLI with the key, and choose the model in `/model`:
+  Then set two variables. The last line waits for the key: paste it and press Enter. It is not shown.
 
   ```sh
-  export GOOGLE_GEMINI_BASE_URL=https://gw.llm.hep.dev
-  read -rs GEMINI_API_KEY && export GEMINI_API_KEY # paste the key, then Enter
-  agy
+  export GOOGLE_GEMINI_BASE_URL=https://gw.llm.hep.dev GEMINI_API_KEY
+  read -rs GEMINI_API_KEY
   ```
 
-  The CLI then uses the key instead of your Google account for every model, Google's included, and web
+  Start `agy` in the same terminal and choose the model in `/model`. The CLI then uses the key instead of your Google account for every model, Google's included, and web
   search needs `gemini-3.1-flash-lite` enabled in the workspace. **We have checked this with Antigravity CLI
   1.6.1 on hepos QA (`https://gw.llm.qa.hep.dev`), not yet on production.**
 
@@ -816,12 +819,20 @@ git config --local --unset-all hep.brainRecall
 At a fresh start the plugin checks the current setup with a short time limit. It says something only when
 there is something to know: hep missing or signed out, no hepos models, a failed check, a repository
 without Brain, a newer release. **It says each once, not at every session**, and again only after the
-state has changed in between. A check that is merely slow says nothing. The plugin never reuses a saved
-status report to recommend a repair. An offer is not a decision: only an explicit request to remember a
-decline suppresses future Brain offers across profiles for that repository.
+state has changed in between. In omp and Pi, where it is one short line for you, it comes at each start
+until it is fixed; a newer release once a day, Brain once. One notice comes at every start everywhere: when
+your models use hep's sign-in and it has ended, nothing answers until you run `hep login`.
 
-You read these notices yourself in omp and Pi, and in Codex those about a newer release. The other tools
-show you none of them: the text goes to the agent, which is asked to pass it on in a sentence.
+When `hep status` takes longer than the start may wait, it finishes in the background and the next start
+within an hour uses the answer. What the plugin keeps of it are a few words such as "configured" and a hash,
+not who you are. omp and Pi use only a fresh answer. An offer is not a decision: only an explicit request to
+remember a decline suppresses future Brain offers across profiles for that repository.
+
+You read these notices yourself in omp and Pi. In Claude Code and Codex you read those about an ended
+sign-in and a newer release. Everything else goes to the agent, which is asked to pass it on in a sentence.
+Unattended runs hear nothing in Claude Code (`claude -p`), Codex (`codex exec`) and Cursor's background
+agents, and the next session with you still does. The other tools do not tell a plugin that a run is
+unattended; there the agent is asked to leave the notices out.
 
 In a repository with `.brain.yaml` the agent also gets a Brain line: a fixed statement that its agents
 recall from Brain before relevant work and that this needs no request. It names hepm's `brain_recall` and, where
@@ -845,11 +856,11 @@ changes and incomplete checks prevent that refresh. A timeout does not count as 
 - **omp and Pi:** interactive startup and `/new` show the notices to you, which name the panel (`/hep`), not as hidden messages for
   a later turn. Resuming, forking or reloading does not repeat offers. State lives under
   `$XDG_STATE_HOME/hep-plugin/<harness>-<plugin>/` (default `~/.local/state/…`).
-- **OpenCode:** the first request of a new top-level session can receive the notices. Later
-  requests do not replay them. State uses the same layout as Pi.
+- **OpenCode:** every request of a new top-level session has what its start said, because the agent can
+  begin with a tool call. State uses the same layout as Pi.
 - **Claude Code and Codex:** SessionStart hooks use the plugin data directory, normally
   `~/.claude/plugins/data/hep-hepos/` or `$CODEX_HOME/plugins/data/hep-hepos/` (`~/.codex/…`).
-  Codex shows you the hook's `systemMessage`, the notice of a newer release. Trust the Codex hooks in
+  Both show you the hook's `systemMessage`, the notices of an ended sign-in and a newer release. Trust the Codex hooks in
   `/hooks` first, after each update of the plugin again. Resume and compaction are not new setups.
 
 - **Copilot CLI:** the `sessionStart` hook answers `{"additionalContext": "…"}` and keeps its state in

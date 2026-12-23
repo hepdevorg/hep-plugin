@@ -73,6 +73,6 @@ Run the same contract against the double and the real dependency. If they disagr
 
 ## Repository freshness
 
-Run `hep brain init --project <slug>` to select a readable project and the company. Edit `.brain.yaml` for committed selection and `.brain.local.yaml` for personal additions. The separate **Under evaluation: treat with caution; validate or rebut** section is subject to freshness checks too. Its absence does not prove there is no relevant guidance.
+Run `hep brain init --project <slug>` to select a readable project and the company; `hep brain scope tree` lists the projects under `/projects/`. Never guess a slug from the directory name. In the person's own terminal, `hep brain init` alone (hep 0.1.19 or later) asks which project it is. Edit `.brain.yaml` for committed selection and `.brain.local.yaml` for personal additions. The separate **Under evaluation: treat with caution; validate or rebut** section is subject to freshness checks too. Its absence does not prove there is no relevant guidance.
 
 `hep brain sync --check` compares committed output without changing the checkout; exit 4 means drift. Regenerate with `hep brain sync` in the same environment and review the managed diff. Keep personal output out of Git.

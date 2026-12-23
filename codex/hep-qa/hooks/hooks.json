@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/commit\" codex",
-            "statusMessage": "hep-qa: looking for a commit worth saving to hepos Brain",
+            "statusMessage": "hep-qa: checking for a new commit",
             "timeout": 5
           }
         ],

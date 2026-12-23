@@ -474,7 +474,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     spew("$out/hooks/hooks.json", json_text({ hooks => {
       SessionStart => [$hook->('session-start', 'checking the hepos setup and updates')],
       SubagentStart => [$hook->('subagent', 'telling the subagent about hepos Brain')],
-      PostToolUse => [{ matcher => '^Bash$', %{ $hook->('commit', 'looking for a commit worth saving to hepos Brain') } }],
+      PostToolUse => [{ matcher => '^Bash$', %{ $hook->('commit', 'checking for a new commit') } }],
     } }));
   } elsif ($claude) {
     my $text = $manifest_text =~ s/^(  "name": *)"hep"/$1"$plugin"/mr;

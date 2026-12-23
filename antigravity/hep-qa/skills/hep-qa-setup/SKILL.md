@@ -118,11 +118,12 @@ own settings. Never edit them yourself, and never ask for the key. Say first:
 
 1. The user gets a workspace key with `gateway.read` and `gateway.execute` in hepos Accounts, under
    Workspace, API keys (https://app.accounts.qa.hep.dev).
-2. They set two variables where they start `agy`. Other Gemini tools started from there use them too.
+2. They set two variables where they start `agy`. Other Gemini tools started from there use them too. The
+   last line waits for the key: paste it and press Enter. It is not shown.
 
    ```sh
-   export GOOGLE_GEMINI_BASE_URL=https://gw.llm.qa.hep.dev
-   read -rs GEMINI_API_KEY && export GEMINI_API_KEY # paste the key, then Enter
+   export GOOGLE_GEMINI_BASE_URL=https://gw.llm.qa.hep.dev GEMINI_API_KEY
+   read -rs GEMINI_API_KEY
    ```
 
 3. They add this to `~/.gemini/antigravity-cli/settings.json`, with one entry for each model that is not

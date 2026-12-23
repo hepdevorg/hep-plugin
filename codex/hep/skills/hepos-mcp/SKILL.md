@@ -39,9 +39,12 @@ the QA names above for `hep-qa`):
 | omp | `/mcp reauth hep:hepm` |
 | Pi | `/mcp login hepm` |
 | OpenCode | `/mcps`, or `opencode mcp auth hepm` |
-| Codex | `/mcp verbose`, then `/mcp login hepm`; on older versions use `codex mcp login hepm` in a terminal |
-| Kiro | Kiro opens the browser sign-in when the power first connects hepm; `/mcp` shows its state |
-| Antigravity | `/plugin`, expand the hep plugin under Installed and choose Sign in. Enter the browser code only in the harness prompt, never chat |
+| Codex | `/mcp verbose`, then `/mcp login hepm`; on older versions use `codex mcp login hepm` in a terminal. Over SSH or without a browser: `codex mcp login hepm --no-browser` in a terminal prints the address and takes the one the browser ends on |
+| Kiro | In Kiro CLI press Ctrl+Y when it says that hepm requires OAuth, or Enter on the server in `/mcp`. It opens no browser: the person opens the address it prints and copies |
+| Antigravity | `/plugin`, expand the hep plugin under Installed and choose Sign in. Enter the browser code only in the harness prompt, never chat. Nothing else on the screen says that a sign-in is needed or has ended |
+
+To choose another workspace the person signs in again. In Antigravity they choose Sign out there first and
+confirm with `y`; in Kiro CLI they press Ctrl+A on the server in `/mcp`.
 
 Access denied is distinct from signed out. Check the actual workspace, product entitlement,
 role and granted scopes. CLI login cannot expand a harness's OAuth grant.
@@ -60,12 +63,13 @@ The error's `data.code` says what to do. In every case the call did not run.
 If a tool is missing, first check activation, discovery and exposure. A connecting server is
 pending. In omp inspect `/mcp list` and `/mcp test hep:hepm` (QA `hep-qa:hepm`) and check
 namespaced tools. In Pi use in-session `/mcp` and Code Mode's `await api("hepm")` when available.
-In OpenCode inspect `/mcps` and the server's Code Mode group. In Claude Code check deferred tool
-search. A connected server may have hidden or restricted tools. If the tool is actually disabled,
+In OpenCode inspect `/mcps`; the tools are not in the tool list, but `search` finds them inside the tool
+`execute`. In Claude Code check deferred tool search. Codex can start a turn before hepm has connected: go on
+and look for the tool again at the next step. A connected server may have hidden or restricted tools. If the tool is actually disabled,
 held for review or needs setup, tell the person which server and tool they need;
 on the server's page in the hepos MCP console (`https://app.mcp.hep.dev`, QA `app.mcp.qa.hep.dev`)
 they can ask an admin to finish setup or connect the shared account, or request a catalog server.
-Re-list tools after a change; most harnesses re-list on their own, Codex needs a new session.
+Re-list tools after a change; most harnesses re-list on their own.
 
 ## Results
 

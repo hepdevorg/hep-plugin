@@ -136,7 +136,7 @@ run_hook
 check 'released tag: discovery completes after cold start' wait_for_update "$case_dir/data"
 run_hook
 check 'released tag: the hook of an earlier hep sees the release' \
-  contains "$context" "Version 9.1.0 of the hepos plugin is out; this session runs $start_version."
+  contains "$shown" "Version 9.1.0 of the hepos plugin is out; this session runs $start_version."
 
 # --- package branches ----------------------------------------------------------------------
 

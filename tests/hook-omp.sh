@@ -33,13 +33,16 @@ run_omp_hook OMP_PROFILE=work PI_PROFILE=work
 check 'omp work profile (OMP_PROFILE=work): its own install is Setup' eq "$context" ''
 run_omp_hook PI_PROFILE=work
 check 'omp: PI_PROFILE names the profile when OMP_PROFILE is unset, as hep reads it' eq "$context" ''
-run_omp_hook
-check 'omp: said once per profile and state, not at every start' eq "$context" ''
-omp_status prod "$omp_install"
-run_omp_hook
-omp_status prod "$omp_work_install"
 run_omp_hook OMP_PROFILE= PI_PROFILE=work
 check 'omp: an empty OMP_PROFILE means the default profile, as hep reads it' contains "$context" 'hepos models are not set up'
+
+new_case omp-slow omp/hep
+omp_status prod "$claude_code_install"
+: > "$case_dir/fake/slow"
+run_omp_hook
+wait_for_status "$case_dir/data"
+run_omp_hook
+check 'omp: only a fresh answer counts, since /hep shows the rest' eq "$context" ''
 
 new_case omp-unknown omp/hep
 run_omp_hook OMP_PROFILE=work

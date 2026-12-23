@@ -13,6 +13,17 @@ check 'hep missing: one notice, and the word to pass it on' eq "$(lines "$contex
 check 'hep missing: the line offers /hep:setup' contains "$context" 'hep, the hepos command, is not installed. It is optional: hepm'"'"'s tools work without it. /hep:setup installs it for hepos models and Brain in repositories.'
 run_hook
 check 'hep missing: not again at the next start' eq "$context" ''
+rm "$case_dir/data"/told-*
+git init -q "$case_dir/project"
+echo 'project: shop' > "$case_dir/project/.brain.yaml"
+run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0
+check 'claude -p: hears the Brain line, but no notice, which could end up in its answer' eq \
+  "$shown:$(contains "$context" 'brain_recall' && lacks "$context" 'not installed' && lacks "$context" 'these notices' && echo ok)" ':ok'
+run_hook_with CLAUDE_CODE_ENTRYPOINT=sdk-cli
+check 'claude -p of an older Claude Code: neither' lacks "$context" 'not installed'
+run_hook_with CLAUDE_CODE_SESSION_ATTENDED=1
+check 'claude -p uses no notice up: the next session with a person has it' contains "$context" 'is not installed'
+check 'a notice asks the agent to stay out of answers with a set format' contains "$context" 'not in an unattended run or an answer in a set format'
 
 new_case local-bin
 mkdir -p "$case_dir/home/.local/bin"
@@ -105,8 +116,23 @@ new_case signed-out
 status_json prod "$claude_code_install" | sed 's/"signed_in":true},"env"/"signed_in":false},"env"/' > "$case_dir/fake/status-prod.json"
 not_set_up qa
 run_hook
-check 'hep signed out: keep sign-in in a terminal' contains "$context" '`hep login --env prod` in the person'"'"'s own terminal signs in again.'
-check 'hep signed out: never request codes in chat' lacks "$context" 'code'
+ended='hepos models in Claude Code do not work: they use hep'"'"'s sign-in, which has ended. To sign in again, run `hep login --env prod` in a terminal.'
+check 'hep signed out: Claude Code shows the person the one command that helps' eq "$shown" "$ended"
+check 'hep signed out: not left to an agent whose model needs that sign-in' eq "$context" ''
+run_hook
+check 'hep signed out: again at every start until it is fixed' eq "$shown" "$ended"
+sign_in_ended prod "$claude_code_install"
+run_hook
+check 'an ended sign-in, which hep reports with an error, is no failed check' eq "$shown:$context" "$ended:"
+run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0
+check 'claude -p: no notice' eq "$shown:$context" ':'
+: > "$case_dir/fake/slow"
+run_hook
+wait_for_status "$case_dir/data"
+run_hook
+check 'an ended sign-in from an earlier answer says how old that is' contains "$shown" 'which has ended (checked 1 min ago).'
+wait_for_status "$case_dir/data"
+rm "$case_dir/fake/slow"
 check 'hep signed out: no automatic refresh' eq "$(calls 'models-only')" 0
 
 new_case signed-out-key-mode

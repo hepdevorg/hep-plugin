@@ -90,6 +90,6 @@ with a chosen audience and save to Brain.
 _Avoid_: auto-capture, memory, summary
 
 **Update notice**:
-A session-start message about a newer **Plugin** or `hep` release, said once per release. The person sees
-it in omp, Pi and Codex; elsewhere the agent is asked to pass it on.
+A session-start message about a newer **Plugin** or `hep` release, said once per release (in omp
+and Pi once a day). The person sees it in omp, Pi, Claude Code and Codex; elsewhere the agent is asked to pass it on.
 _Avoid_: update alert, upgrade prompt

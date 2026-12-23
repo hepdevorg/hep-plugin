@@ -50,7 +50,7 @@ new_case copilot-signed-out copilot/hep
 signed_out prod "$copilot_install"
 run_copilot_hook
 check 'Copilot: a login Gateway without a sign-in asks for hep login' \
-  contains "$context" 'use hep'"'"'s sign-in, which has ended. `hep login --env prod` in the person'"'"'s own terminal'
+  contains "$context" 'use hep'"'"'s sign-in, which has ended. To sign in again, run `hep login --env prod` in a terminal.'
 check 'Copilot: no Model refresh while signed out' eq "$(calls 'models-only')" 0
 
 new_case copilot-refresh copilot/hep-qa

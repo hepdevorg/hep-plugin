@@ -30,16 +30,44 @@ check 'Kiro, a check that is still running: nothing to say' eq "$context" ''
 rm "$case_dir/fake/hang"
 next_session
 check 'Kiro, a slow check in between is no change of state' eq "$context" ''
+wait_for_status "$case_dir/state/hep-plugin/kiro-hep"
 rm "$case_dir/fake/status-prod.json"
 next_session
 check 'Kiro, a failed check: names the command that says more, and no Setup' eq \
-  "$(contains "$context" 'hep could not check the setup of hepos in Kiro.' && contains "$context" '`hep doctor --harness kiro --env prod` in a terminal' && lacks "$context" setup\ installs && echo ok)" ok
+  "$(contains "$context" 'hep could not check the setup of hepos in Kiro.' && contains "$context" '`hep doctor --harness kiro --env prod --probe` in a terminal' && lacks "$context" 'signed out' && echo ok)" ok
+next_session
+check 'Kiro, the check still fails: not said again' eq "$context" ''
+signed_out prod
+next_session
+check 'Kiro, a failed check in between is no change of the setup either' eq "$context" ''
 signed_in prod
 next_session
 check 'Kiro, hep signed in: nothing to say' eq "$context" ''
 signed_out prod
 next_session
 check 'Kiro, hep signed out again: news again' contains "$context" 'is signed out'
+
+new_case kiro-slow kiro/hep
+signed_out prod
+: > "$case_dir/fake/slow"
+next_session
+check 'Kiro, hep slower than a start may wait: nothing yet' eq "$context" ''
+next_session
+check 'Kiro, a second start meanwhile asks hep no second time' eq "$(calls '^status')" 1
+wait_for_status "$case_dir/state/hep-plugin/kiro-hep"
+next_session
+check 'Kiro, the next start has the answer of the slow check' contains "$context" 'is signed out'
+check 'Kiro: what stays of an answer names nobody' eq "$(cat "$case_dir"/state/hep-plugin/kiro-hep/status-* 2>/dev/null | grep -c 'example.com\|Founders\|01a1\|workspace-a')" 0
+wait_for_status "$case_dir/state/hep-plugin/kiro-hep"
+signed_in prod
+next_session
+wait_for_status "$case_dir/state/hep-plugin/kiro-hep"
+signed_out prod
+for answer in "$case_dir"/state/hep-plugin/kiro-hep/status-*; do :; done
+sed "s/^[0-9]*/$(($(date +%s) - 3601))/; s/configured yes/missing no/" "$answer" > "$case_dir/old" && cp "$case_dir/old" "$answer"
+rm "$case_dir/state/hep-plugin/kiro-hep"/told-*
+next_session
+check 'Kiro, an answer of more than an hour ago is not used' eq "$context" ''
 
 new_case kiro-signed-out kiro/hep
 signed_out prod "$claude_code_install"

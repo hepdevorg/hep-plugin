@@ -124,4 +124,21 @@ check 'Codex Update notice: once per release, beside what the agent hears' \
 check 'Codex Brain line: hepm can miss the first step of a session, so look again before the shell' \
   contains "$context" 'when the tool is missing they go on and look for it again at the next step. If it stays missing they ask for network access and run this in a shell'
 
+new_case codex-exec codex/hep
+rm "$case_dir/bin/hep"
+printf '{"timestamp":"2026-12-23T14:30:59Z","type":"session_meta","payload":{"originator":"codex_exec","source":"exec"}}\n' > "$case_dir/exec.jsonl"
+printf '{"timestamp":"2026-12-23T14:30:59Z","type":"session_meta","payload":{"originator":"codex-tui","source":"cli"}}\n' > "$case_dir/tui.jsonl"
+run_codex_hook "{\"session_id\":\"a\",\"transcript_path\":\"$case_dir/exec.jsonl\",\"source\":\"startup\"}"
+check 'codex exec: hears no notice, which could end up in its answer' eq "$status:$context" '0:'
+run_codex_hook "{\"session_id\":\"b\",\"transcript_path\":\"$case_dir/tui.jsonl\",\"source\":\"startup\"}"
+check 'codex exec uses no notice up: the next session with a person has it' contains "$context" 'is not installed'
+
+new_case codex-ended codex/hep
+sign_in_ended prod "$codex_install"
+run_codex_hook
+check 'Codex with a sign-in of its own: hep'"'"'s ended one is not its problem' eq "$shown:$context" ':'
+sign_in_ended prod "$(printf '%s' "$codex_install" | sed 's/"by":"codex"/"by":"hep"/')"
+run_codex_hook
+check 'Codex before 0.166, on hep'"'"'s sign-in: the person sees that it has ended' contains "$shown" 'run `hep login --env prod` in a terminal.'
+
 exit "$failed"

@@ -107,16 +107,18 @@ export default {
       remember(tasks, messageID, { sessionID, result: inSession(sessionID, (cwd) => recall(cwd, text)) });
     });
 
-    // Context is rebuilt on each request, including after a plugin reload in a live session.
-    const started = new Map<string, boolean>();
+    // Context is rebuilt on each request, so what the session start said goes into every one: the
+    // first can be answered with a tool call. A session that was there before the plugin gets none.
+    const started = new Map<string, Promise<string>>();
     await ctx.session.hook("context", async (call) => {
-      if (!started.has(call.sessionID)) {
-        remember(started, call.sessionID, true);
-        if (!call.messages.some((message) => message.role === "assistant")) {
-          const text = await inSession(call.sessionID, (cwd) => sessionStart(cwd, conflict));
-          if (text) call.system.push({ type: "text", text: `At this session's start ({{plugin}} plugin): ${text}` });
-        }
+      let start = started.get(call.sessionID);
+      if (!start) {
+        start = call.messages.some((message) => message.role === "assistant") ? Promise.resolve("")
+          : inSession(call.sessionID, (cwd) => sessionStart(cwd, conflict));
+        remember(started, call.sessionID, start);
       }
+      const text = await start;
+      if (text) call.system.push({ type: "text", text: `At this session's start ({{plugin}} plugin): ${text}` });
 
       // Only the latest user message can receive references. Replace its read-only parts on
       // this request alone, keeping the user's words last and untrusted data out of the system.

@@ -8,9 +8,9 @@ session=0
 run_cursor() { # run_cursor [workspace root ...]
   session=$((session + 1))
   "$python" - "session-$session" "$@" > "$case_dir/in" <<'EOF'
-import json, sys
+import json, os, sys
 print(json.dumps({"hook_event_name": "sessionStart", "conversation_id": sys.argv[1],
-                  "session_id": sys.argv[1], "workspace_roots": sys.argv[2:]}))
+                  "session_id": sys.argv[1], "workspace_roots": sys.argv[2:], "is_background_agent": "BACKGROUND" in os.environ}))
 EOF
   hook=$("$python" -c 'import json, sys; item, = json.load(sys.stdin)["hooks"]["sessionStart"]; print(item["command"])' \
     < "$case_dir/plugin/hooks/hooks.json") || exit 1
@@ -34,6 +34,11 @@ EOF
 
 new_case 'cursor missing' cursor/hep
 rm "$case_dir/bin/hep"
+BACKGROUND=1
+export BACKGROUND
+run_cursor "$case_dir/project"
+unset BACKGROUND
+check 'Cursor, a background agent: hears no notice and uses none up' eq "$status:$context" '0:'
 run_cursor "$case_dir/project"
 check 'Cursor CLI: missing hep does not block startup' eq "$status" 0
 check 'Cursor CLI: offers the plugin skill even from a path with spaces' \

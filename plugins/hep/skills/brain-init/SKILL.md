@@ -46,7 +46,8 @@ and teams from the same list.
 
 The person can also do steps 3 and 4 in one go: with hep 0.1.19 or later, `hep brain init --env prod` in
 their own terminal lists the projects, asks for the scopes, writes the files and syncs. Never run it without
-`--project` yourself: it asks questions. Afterwards check that `.brain.yaml` exists, because skipping also
+`--project` yourself: without a terminal it asks nothing and writes the project that is named like the
+directory, right or wrong. Afterwards check that `.brain.yaml` exists, because skipping also
 ends without an error.
 
 ## 4. Initialize and sync
