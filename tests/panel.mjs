@@ -1237,3 +1237,29 @@ test("a lesson that could not start is offered again on refresh, a saved one sta
 test("text from outside keeps no control sequence", () => {
   assert.equal(text("\x1b[31mred\x1b]8;;https://x\x07link\x1b\\ \u202eend\n\x9b1m"), "redlink  end");
 });
+
+test("a repository that turns Brain off is not asked to set it up or repair it, also by an older hep that calls its file broken", async t => {
+  const invalid = '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"failed","reason":"invalid_configuration","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}';
+  const f = fixture(t, { checks: invalid, answer: overview({ approvals: { state: "ok", waiting: 0, items: [] } }) });
+  const file = join(f.root, ".brain.yaml");
+  writeFileSync(file, "version: 1\nproject: launch\nenabled: false # not here\n");
+  f.ctx.cwd = join(f.root, "packages", "api"); mkdirSync(f.ctx.cwd, { recursive: true });
+  const done = f.open("brain");
+  await f.until(/● Nothing needs you[^]*› · Brain +Off in this repository *\n/);
+  assert.match(f.shown().replace(/\n +/g, " "), /\.brain\.yaml turns Brain off here; remove enabled: false from it to turn it on again\./);
+  f.press("right"); await f.until(/› Brain|Brain *\n/);
+  assert.doesNotMatch(f.shown(), /support|configuration|Set up|Check files/);
+  f.press("esc"); await f.until(/Connections/);
+  writeFileSync(file, "project: launch\n");
+  f.press("r"); await f.until(/Brain +\.brain\.yaml needs a fix/);
+  f.press("esc"); await done;
+});
+
+test("Brain setup stops at a file that turned Brain off while the panel was open", async t => {
+  const f = fixture(t, { checks: bare }), done = f.open("brain");
+  await f.until(/Not set up in this repository +⏎ Set up/);
+  writeFileSync(join(f.root, ".brain.yaml"), "enabled: FALSE\n");
+  f.press("enter"); await f.until(/Brain is turned off in this repository\.[^]*remove enabled: false/);
+  assert.doesNotMatch(f.log(), /brain (?:scope|init|sync)/);
+  f.press("esc", "esc"); await done;
+});

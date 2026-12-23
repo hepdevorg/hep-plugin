@@ -28,6 +28,8 @@ export interface PiContext {
     getProvider(provider: string): unknown;
     getProviderAuthStatus(provider: string): { configured: boolean; source?: string };
     getAll(): readonly Model[];
+    // The ones whose provider has a credential.
+    getAvailable?(): readonly Model[];
     // What an extension registered. hep's lists the models; a provider with a key has nothing to list with.
     getRegisteredProviderConfig?(provider: string): { refreshModels?: unknown } | undefined;
     refresh?(options: { providers: string[]; signal: AbortSignal }): Promise<{ aborted: boolean; errors: ReadonlyMap<string, Error> }>;
@@ -79,8 +81,10 @@ function modelFacts({ cost, contextWindow, input }: Model): string | undefined {
 }
 
 // tried is what listing the models said since the panel opened. Without it, a stored sign-in proves nothing.
-function gateway(ctx: PiContext, provider: string, tried: Tried | undefined, selected = ctx.model): Gateway {
+function gateway(ctx: PiContext, provider: string, tried: Tried | undefined, chosen = ctx.model): Gateway {
   const registry = ctx.modelRegistry;
+  // Pi has a model of this name in place of none.
+  const selected = chosen?.provider === "unknown" && chosen.id === "unknown" ? undefined : chosen;
   const ours = selected?.provider === provider;
   const slugs: string[] = [];
   let listed = false;
@@ -94,7 +98,7 @@ function gateway(ctx: PiContext, provider: string, tried: Tried | undefined, sel
   const count = slugs.length;
   const stored = (): Tried => tried?.state === "ready" && !count ? { state: "failed", why: "your workspace lists no models" } : tried ?? (testable(ctx) ? { state: "pending" } : { state: "unchecked", why: process.env.PI_OFFLINE === undefined ? undefined : "Pi is offline, so the stored sign-in was not tried." });
   return {
-    id: selected?.id, slugs, model: selected && (selected.name || selected.id), provider: selected?.provider, ours, count, gone: ours && count > 0 && !listed,
+    id: selected?.id, slugs, model: selected && (selected.name || selected.id), provider: selected?.provider, ours, count, elsewhere: !selected && registry?.getAvailable?.().some(model => model.provider !== provider), gone: ours && count > 0 && !listed,
     ...(!registry?.getProvider(provider) ? { state: "missing" } : auth && !auth.configured ? { state: auth.source === "stored" ? "expired" : "signed_out" } : stored()),
   };
 }

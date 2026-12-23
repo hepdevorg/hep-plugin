@@ -110,6 +110,8 @@ test("the Gateway's own words, with the device code, reach the panel", async () 
   const login = async (_, { onAuth }) => onAuth({ url: "https://id/device", instructions: "Enter code WXYZ-1234 at https://id/device" });
   await ompActions({}, provider, server, url).signInGateway({ modelRegistry: { authStorage: { oauth: { login } }, refreshProvider: async () => {} } }, signal, (...args) => said.push(args));
   assert.deepEqual(said, [["https://id/device", "Enter code WXYZ-1234 at https://id/device"]]);
+  // Its page comes a moment later. The next test counts pages.
+  while (!pages().includes("https://id/device")) await sleep(5);
 });
 
 test("an address that comes after Esc opens no browser, for hepm and for the Gateway", async t => {
@@ -122,6 +124,13 @@ test("an address that comes after Esc opens no browser, for hepm and for the Gat
   while (!pages().length) await sleep(5);
   await sleep(50);
   assert.deepEqual(pages(), ["https://id/device"]);
+});
+
+test("without a model, omp says whether another provider has one ready", async () => {
+  const gateway = async available => (await ompActions({}, provider, server, url).live({ models: { current: () => undefined }, modelRegistry: { getAvailable: () => available } })).gateway;
+  const { model, elsewhere } = await gateway([{ provider, id: "ours" }]);
+  assert.deepEqual([model, elsewhere], [undefined, false]);
+  assert.equal((await gateway([{ provider, id: "ours" }, { provider: "openai", id: "gpt" }])).elsewhere, true);
 });
 
 test("a canceled or refused sign-in connects nothing and quotes nothing", async t => {
@@ -182,7 +191,7 @@ test("the Gateway names the live model and why its list is old, from what omp kn
     },
   };
   const read = async () => (await ompActions({}, provider, server, url).live(ctx)).gateway;
-  assert.deepEqual(await read(), { id: "claude-opus-5-5", slugs: ["a", "b"], model: "claude-opus-5-5", provider: "anthropic", ours: false, count: 2, gone: false, key: false, state: "ready" });
+  assert.deepEqual(await read(), { id: "claude-opus-5-5", slugs: ["a", "b"], model: "claude-opus-5-5", provider: "anthropic", ours: false, count: 2, elsewhere: false, gone: false, key: false, state: "ready" });
   for (const [state, expected] of [
     [{ status: "cached", stale: true }, "stale"], [{ status: "idle", stale: false }, "pending"], [{ status: "unauthenticated", stale: true }, "expired"],
     [{ status: "unavailable", stale: true, error: "hepos Gateway: could not reach https://private" }, "unreachable"],

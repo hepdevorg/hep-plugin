@@ -937,6 +937,18 @@ test("with changed settings the spending proves the Gateway only when Claude Cod
   }
 });
 
+test("a repository that turns Brain off is a quiet row in Claude Code too, and names no project to hep", async t => {
+  const f = await fixture(t);
+  writeFileSync(join(f.root, ".brain.yaml"), "enabled: false\nproject: launch\n");
+  f.put("checks", '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"failed","reason":"invalid_configuration","source":"checkout"},{"id":"brain.access","state":"skipped","reason":"approval_required","source":"settings"}');
+  await f.run("brain");
+  await f.until(/› · +(?:🧠 )?Brain +Off in this repository/);
+  await f.key("right"); await f.until(/turns Brain off here/);
+  assert.doesNotMatch(f.shown(), /Allow Brain reads|configuration/);
+  assert.doesNotMatch(f.log(), /--project/);
+  await f.escape();
+});
+
 test("each cloud that Claude Code can use is named", async t => {
   for (const [name, cloud] of [["BEDROCK", "Amazon Bedrock"], ["MANTLE", "Amazon Bedrock"], ["VERTEX", "Google Cloud"], ["ANTHROPIC_GOOGLE_CLOUD", "Google Cloud"], ["FOUNDRY", "Microsoft Foundry"], ["ANTHROPIC_AWS", "Claude Platform on AWS"]]) {
     const f = await fixture(t, { env: { [`CLAUDE_CODE_USE_${name}`]: "1", ANTHROPIC_BASE_URL: gateways.qa }, repo: false });

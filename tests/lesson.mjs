@@ -131,6 +131,15 @@ test("a confirmed lesson costs one turn, is compared first and is reported as pr
   assert.deepEqual(f.notices, []);
 });
 
+test("where the repository turned Brain off, the row says that and nothing is drafted or asked", async t => {
+  const f = fixture(t, { config: { off: true } });
+  const { value, detail, health, action, command, facts } = f.row();
+  assert.deepEqual([value, health, action, command, facts], ["Off in this repository", "fine", undefined, undefined, undefined]);
+  assert.match(detail, /remove enabled: false/);
+  await f.run();
+  assert.deepEqual([f.turns, f.asked, f.log()], [[], [], ""]);
+});
+
 test("a failed save starts on Stop, so a second Enter does not send the lesson again", async t => {
   const f = fixture(t, { replies: { capture: [[1, {}]] }, answers: ["Company", undefined] });
   await f.run();

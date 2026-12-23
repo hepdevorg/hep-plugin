@@ -366,3 +366,26 @@ test("another workspace on purpose is a fact on the row, not something that need
   await g.until(/Nothing needs you[^]*○ Workspace +Acme · Gateway last seen in another workspace/);
   g.press("esc"); await old;
 });
+
+test("an empty Pi has no model, not one called unknown, and the row leads to a hepos one", async t => {
+  const nobody = { id: "unknown", name: "unknown", provider: "unknown" };
+  let f = pi(t, { connection: "", installed: false });
+  f.ctx.model = nobody; f.ctx.modelRegistry.getAvailable = () => [];
+  let done = f.open();
+  await f.until(/▲ 1 thing needs you\s+› ▲ Gateway +No model chosen +⏎ Set up/);
+  assert.match(f.shown(), /Pi has no model to work with\. hepos models are not set up in Pi\./);
+  assert.doesNotMatch(f.shown(), /unknown/);
+  f.press("esc"); await done;
+  // Another provider is ready: the person has something to work with.
+  f.ctx.modelRegistry.getAvailable = () => [{ provider: "anthropic", id: "opus" }];
+  done = f.open();
+  await f.until(/● Nothing needs you[^]*○ Gateway +No model chosen/);
+  f.press("esc"); await done;
+  f = pi(t, { connection: "" });
+  f.ctx.model = nobody; f.ctx.modelRegistry.getAvailable = () => f.ctx.modelRegistry.getAll();
+  done = f.open();
+  await f.until(/› ▲ Gateway +No model chosen +⏎ Choose a model/);
+  f.press("enter"); await f.until(/› +Not now/);
+  f.press("g", "l", "m", "enter"); await f.until(/● Nothing needs you[^]*● Gateway +glm-5 · hepos/i);
+  f.press("esc"); await done;
+});

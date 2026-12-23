@@ -30,6 +30,8 @@ export interface OmpContext {
     authStorage?: AuthStorage;
     getProviderModels?(provider: string): readonly Model[];
     getAll?(): readonly Model[];
+    // The ones whose provider has a credential.
+    getAvailable?(): readonly Model[];
     hasProvider?(provider: string): boolean;
     getProviderDiscoveryState?(provider: string): { status: string; stale: boolean; error?: string } | undefined;
     isProviderDiscoveryPending?(provider: string): boolean;
@@ -124,6 +126,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
     const id = selected?.provider ?? "";
     const facts = {
       id: selected?.id, slugs: rows.map(m => m.id), model: selected && (selected.name || selected.id), ours: id === provider, count: rows.length, key,
+      elsewhere: !selected && registry?.getAvailable?.().some(m => m.provider !== provider),
       gone: id === provider && rows.length > 0 && !rows.some(m => m.id === selected?.id),
       provider: (await names())?.providerDisplayName?.(id) ?? id,
     };

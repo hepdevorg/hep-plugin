@@ -1,6 +1,8 @@
 // Sets Brain up for a checkout from the panel, by the brain-init skill's rules: hep writes every file,
 // an existing .brain.yaml is never replaced, and nothing is written before the person agrees.
 import { wrongWorkspace, type HepTools, type Said } from "./hep-tools.ts";
+import { readBrainFile } from "./brain-file.ts";
+import { brainOff } from "./panel-state.ts";
 import type { Control } from "./panel-steps.ts";
 
 // The files and Git of the computer the session runs on.
@@ -8,12 +10,18 @@ export interface Checkout {
   // What it printed, or undefined when it failed.
   git(cwd: string, ...args: string[]): Promise<string | undefined>;
   exists(path: string): Promise<boolean>;
-  // A small text file, or "" for anything else.
-  small(path: string): Promise<string>;
+  // A text file of at most limit bytes, a megabyte without one, or "" for anything else.
+  small(path: string, limit?: number): Promise<string>;
   // Changes with every write to that file, and is "" without one.
   stamp(path: string): Promise<string>;
   // hep's own configuration directory.
   configuration(): Promise<string>;
+}
+// What the checkout's .brain.yaml says. Every reader of it skips one over 16 KB.
+const settings = async ({ small }: Checkout, root: string) => readBrainFile(await small(`${root}/.brain.yaml`, 16 * 1024));
+export async function brainHere(checkout: Checkout, cwd: string): Promise<ReturnType<typeof readBrainFile>> {
+  for (let root = cwd, last; root !== last; last = root, root = root.replace(/[\\/][^\\/]*$/, "")) if (root && await checkout.exists(`${root}/.git`)) return settings(checkout, root);
+  return {};
 }
 const slugs = /^[a-z0-9][a-z0-9-]{0,62}$/;
 // hep takes only plain paths here, so this needs no YAML reader.
@@ -75,6 +83,7 @@ export async function setupBrain(control: Control, { hep, checkout, cwd, env, ap
   const stop = async (head: string, ...lines: string[]) => { await control.page({ title, tone: "warn", head, lines }); };
   const root = (await git(cwd, "rev-parse", "--show-toplevel"))?.replace(/\n$/, "");
   if (!root) return stop("This is not a Git repository.", `Brain keeps a repository's guidance in its files. Open ${app} inside one, or run git init first.`);
+  if ((await settings(checkout, root)).off) return stop("Brain is turned off in this repository.", brainOff.detail);
   const exists = () => checkout.exists(`${root}/.brain.yaml`);
   if (!sync && await exists()) return stop("This repository already has .brain.yaml.", "It is left as it is. Refresh the panel to see its state.");
 

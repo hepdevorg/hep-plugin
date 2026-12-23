@@ -1,7 +1,7 @@
 // How Claude Code's mod starts hep, reads files and takes the panel's steps. Claude Code finds every $ call in the
 // source, so $ is only ever passed to a function of its own, never stored.
 import type { EngineInterface, RenderSurface } from "claude-code";
-import type { Checkout } from "./brain-setup.ts";
+import { brainHere, type Checkout } from "./brain-setup.ts";
 import { asksTmux, clipboardTools, remote, type Copied } from "./clipboard.ts";
 import { deferred, type StartHep } from "./hep-tools.ts";
 import { readGateway, readMcp, type Gateways } from "./claude-live.ts";
@@ -96,9 +96,9 @@ export function claudeCheckout($: EngineInterface): Checkout {
       return done?.exitCode === 0 && !done.isStdoutTruncated ? done.stdout : undefined;
     },
     exists: path => $.fs.exists(path),
-    async small(path) {
+    async small(path, most = limit) {
       const stat = await $.fs.stat(path).catch(() => undefined);
-      return stat?.kind === "file" && !stat.isLink && stat.size <= limit ? $.fs.read(path).catch(() => "") : "";
+      return stat?.kind === "file" && !stat.isLink && stat.size <= most ? $.fs.read(path).catch(() => "") : "";
     },
     async stamp(path) {
       const stat = await $.fs.stat(path).catch(() => undefined);
@@ -113,11 +113,7 @@ export function claudeCheckout($: EngineInterface): Checkout {
 
 // The checkout's Brain project, from the repository's own text: only a valid slug is taken from it.
 export async function brainProject($: EngineInterface, cwd: string): Promise<string | undefined> {
-  for (let root = cwd; root; root = root.slice(0, root.lastIndexOf("/"))) {
-    if (!await $.fs.exists(`${root}/.git`)) continue;
-    const row = /^project:.*$/m.exec(await claudeCheckout($).small(`${root}/.brain.yaml`))?.[0] ?? "";
-    return /^project:\s*(["']?)([a-z0-9][a-z0-9-]{0,62})\1\s*(?:\s#.*)?$/.exec(row)?.[2];
-  }
+  return (await brainHere(claudeCheckout($), cwd)).project;
 }
 
 // hep's own rules: not over SSH, and on Linux only with a screen. A browser that did not refuse within two seconds

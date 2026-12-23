@@ -487,7 +487,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     copy_executable("$src/scripts/apart", "$out/scripts/apart");
     spew("$out/hooks/panel.ts", render(slurp("$src/hooks/panel.ts"), \%vars, \%conditions, \%skills, 'src/hooks/panel.ts'));
     # What the panel shares with omp and Pi, without the parts that need Node.js.
-    spew("$out/scripts/$_.ts", slurp("$src/scripts/$_.ts")) for qw(brain-setup claude-host claude-live clipboard hep-tools hub ink panel-layout panel-state panel-steps report session-usage spend-view);
+    spew("$out/scripts/$_.ts", slurp("$src/scripts/$_.ts")) for qw(brain-file brain-setup claude-host claude-live clipboard hep-tools hub ink panel-layout panel-state panel-steps report session-usage spend-view);
   } else {
     spew("$out/package.json", package_json(package_fields($harness, $env, '.')));
     # OpenCode finds a local plugin directory's server part as server.ts, not through package.json.
