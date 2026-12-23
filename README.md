@@ -831,7 +831,8 @@ remember a decline suppresses future Brain offers across profiles for that repos
 You read these notices yourself in omp and Pi. In Claude Code and Codex you read those about an ended
 sign-in and a newer release. Everything else goes to the agent, which is asked to pass it on in a sentence.
 Unattended runs hear nothing in Claude Code (`claude -p`), Codex (`codex exec`) and Cursor's background
-agents, and the next session with you still does. The other tools do not tell a plugin that a run is
+agents, and the next session with you still does. Where Claude Code is not sure that nobody is there, as in a
+background session, you still read what it shows you itself, and only the agent hears nothing. The other tools do not tell a plugin that a run is
 unattended; there the agent is asked to leave the notices out.
 
 In a repository with `.brain.yaml` the agent also gets a Brain line: a fixed statement that its agents

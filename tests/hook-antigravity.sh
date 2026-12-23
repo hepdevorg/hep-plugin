@@ -41,6 +41,19 @@ run_plugin_hook antigravity
 check 'Antigravity, hep signed out: offers /hep:hep-setup' \
   contains "$context" 'is signed out. It is optional: hepm'"'"'s tools have their own sign-in. /hep:hep-setup signs hep in for Brain in repositories.'
 
+new_case antigravity-no-git antigravity/hep
+connected
+printf '#!/bin/sh\nexit 127\n' > "$case_dir/bin/git"
+chmod +x "$case_dir/bin/git"
+signed_in prod
+run_plugin_hook antigravity "$(antigravity_input /)"
+check 'Antigravity without Git: still answers the object its hooks must' eq "$status:$(cat "$case_dir/out")" '0:{}'
+signed_out prod
+run_plugin_hook antigravity
+check 'Antigravity without Git: still says what there is to know' contains "$context" 'is signed out'
+run_plugin_hook antigravity "$(antigravity_input /tmp)"
+check 'Antigravity without Git: and says it once' eq "$context" ''
+
 new_case antigravity-signed-in antigravity/hep
 connected
 signed_in prod

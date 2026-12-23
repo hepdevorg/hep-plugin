@@ -16,11 +16,13 @@ check 'hep missing: not again at the next start' eq "$context" ''
 rm "$case_dir/data"/told-*
 git init -q "$case_dir/project"
 echo 'project: shop' > "$case_dir/project/.brain.yaml"
-run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0
+run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0 CLAUDE_CODE_ENTRYPOINT=sdk-cli
 check 'claude -p: hears the Brain line, but no notice, which could end up in its answer' eq \
   "$shown:$(contains "$context" 'brain_recall' && lacks "$context" 'not installed' && lacks "$context" 'these notices' && echo ok)" ':ok'
 run_hook_with CLAUDE_CODE_ENTRYPOINT=sdk-cli
 check 'claude -p of an older Claude Code: neither' lacks "$context" 'not installed'
+run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0 CLAUDE_CODE_ENTRYPOINT=cli
+check 'a background session: its agent gets no notice to pass on' lacks "$context" 'not installed'
 run_hook_with CLAUDE_CODE_SESSION_ATTENDED=1
 check 'claude -p uses no notice up: the next session with a person has it' contains "$context" 'is not installed'
 check 'a notice asks the agent to stay out of answers with a set format' contains "$context" 'not in an unattended run or an answer in a set format'
@@ -124,13 +126,21 @@ check 'hep signed out: again at every start until it is fixed' eq "$shown" "$end
 sign_in_ended prod "$claude_code_install"
 run_hook
 check 'an ended sign-in, which hep reports with an error, is no failed check' eq "$shown:$context" "$ended:"
-run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0
+run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0 CLAUDE_CODE_ENTRYPOINT=sdk-cli
 check 'claude -p: no notice' eq "$shown:$context" ':'
+run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0 CLAUDE_CODE_ENTRYPOINT=cli
+check 'a background session, which a person can be in: Claude Code still shows it' eq "$shown" "$ended"
 : > "$case_dir/fake/slow"
 run_hook
 wait_for_status "$case_dir/data"
 run_hook
-check 'an ended sign-in from an earlier answer says how old that is' contains "$shown" 'which has ended (checked 1 min ago).'
+check 'an ended sign-in from an earlier answer: says how old that is and allows for a sign-in since' eq "$shown" \
+  'hep'"'"'s sign-in, which hepos models in Claude Code use, had ended when last checked, 1 min ago. If you have not signed in since, run `hep login --env prod` in a terminal.'
+wait_for_status "$case_dir/data"
+for answer in "$case_dir/data"/status-prod-*; do :; done
+sed "s/^[0-9]*/$(($(date +%s) + 7200))/" "$answer" > "$case_dir/later" && cp "$case_dir/later" "$answer"
+run_hook
+check 'an answer from the future, after the clock was set back, is none' eq "$shown" ''
 wait_for_status "$case_dir/data"
 rm "$case_dir/fake/slow"
 check 'hep signed out: no automatic refresh' eq "$(calls 'models-only')" 0
@@ -145,6 +155,18 @@ check 'hep signed out, Claude Code in key mode: no sign-in warning, its key need
 status_json prod "$key_install" > "$case_dir/fake/status-prod.json"
 run_hook
 check 'Model refresh: no automatic write in key mode even when hep is signed in' eq "$(calls 'models-only')" 0
+
+new_case refresh-other-old
+signed_out prod "$claude_code_install"
+not_set_up qa
+run_hook
+set_up prod
+set_up qa
+: > "$case_dir/fake/slow-qa"
+run_hook
+sleep 0.3
+check 'Model refresh: not on an old answer that the other environment is not set up' eq "$(calls 'models-only')" 0
+wait_for_status "$case_dir/data"
 
 new_case refresh-other-unknown
 set_up prod

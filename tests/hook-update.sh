@@ -25,6 +25,8 @@ EOF
 run_hook
 check 'Update notice: cold start does not await release discovery' eq "$shown$context" ''
 check 'Update notice: detached discovery publishes a result' wait_for_update "$case_dir/data"
+run_hook_with CLAUDE_CODE_SESSION_ATTENDED=0 CLAUDE_CODE_ENTRYPOINT=cli
+check 'Update notice: shown in a background session, which uses it up for nobody' contains "$shown" 'Version 0.10.0'
 run_hook
 check 'Update notice: the newest hep--vX.Y.Z tag, compared as numbers' \
   contains "$shown" 'Version 0.10.0 of the hepos plugin is out; this session runs 0.1.0. To update, run claude plugin marketplace update hepos && claude plugin update hep@hepos in a terminal, then /reload-plugins.'

@@ -69,6 +69,20 @@ rm "$case_dir/state/hep-plugin/kiro-hep"/told-*
 next_session
 check 'Kiro, an answer of more than an hour ago is not used' eq "$context" ''
 
+new_case kiro-old-lock kiro/hep
+signed_in prod
+next_session
+for answer in "$case_dir"/state/hep-plugin/kiro-hep/status-*; do :; done
+mkdir "$answer.lock"
+touch -t 202001010000 "$answer.lock"
+: > "$case_dir/fake/slow"
+: > "$case_dir/fake/calls"
+next_session
+next_session
+check 'Kiro, a lock left by a check that was killed: one start takes over, the next one waits for it' eq "$(calls '^status')" 1
+wait_for_status "$case_dir/state/hep-plugin/kiro-hep"
+check 'Kiro: and nothing of the old lock stays' eq "$(find "$case_dir/state/hep-plugin/kiro-hep" -name '*.renew' -o -name '*.lock')" ''
+
 new_case kiro-signed-out kiro/hep
 signed_out prod "$claude_code_install"
 run_plugin_hook kiro

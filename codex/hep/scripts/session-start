@@ -152,7 +152,7 @@ skill() { # skill <name>: how the user starts one of the plugin's skills
 }
 
 now=$(date +%s)
-quiet=''    # not empty: an unattended run, whose output is not for a person to read
+quiet=''    # all: an unattended run, whose output is not for a person to read. agent: probably one
 context=''  # what the harness gets: the person in omp and Pi, else the agent
 person=''   # what Claude Code and Codex show the person
 notices=''  # not empty: context has notices for the agent to pass on
@@ -166,11 +166,12 @@ say() {
 # tell <the person's line> [<the agent's line>]: without an agent's line the person's goes to the
 # person where the harness shows it, else to the agent.
 tell() {
-  [ -z "$quiet" ] || return 0
+  [ "$quiet" != all ] || return 0
   case $harness:${2:+agent} in
     omp:* | pi:*) say "$1" ;;
     claude-code: | codex:) person="$person${person:+ }$1" ;;
     *)
+      [ -z "$quiet" ] || return 0
       say "${2:-$1}"
       notices=1
       ;;
@@ -179,14 +180,14 @@ tell() {
 
 # once <topic> <state> <lines for tell>: tells it unless the topic was in this state when it last
 # spoke. omp and Pi repeat all but the Brain offer: a short line for the person, who has the panel.
+# Where there may be no person, nothing counts as told.
 once() {
-  [ -z "$quiet" ] || return 0
   case $harness:$1 in
     omp:brain-* | pi:brain-*) ;;
     omp:* | pi:*) tell "$3"; return ;;
   esac
   grep -Fqx -- "$2" "$data/told-$1" 2>/dev/null && return
-  told="$told$1 $2
+  [ -n "$quiet" ] || told="$told$1 $2
 "
   shift 2
   tell "$@"
@@ -239,8 +240,9 @@ recent() { # recent <stamp file> <lifetime>
 
 stamp() { printf '%s\n' "$now" > "$1"; }
 
-# Hash scope keys locally, without storing identity, project or config paths.
-scope_key() { printf '%s\0' "$@" | git hash-object --stdin 2>/dev/null; }
+# Hash scope keys locally, without storing identity, project or config paths. A machine without
+# Git still needs keys for what it is told once.
+scope_key() { printf '%s\0' "$@" | { git hash-object --stdin 2>/dev/null || cksum | tr ' ' -; }; }
 config_key() { # config_key <word>...: a key that also differs by harness, environment and configuration
   scope_key "$harness" "$env" "$profile" "$HOME" "$XDG_CONFIG_HOME" "$CLAUDE_CONFIG_DIR" \
     "$OMP_CONFIG_DIR" "$PI_CODING_AGENT_DIR" "$OPENCODE_CONFIG_DIR" "$OPENCODE_CONFIG" "$CODEX_HOME" \
@@ -365,13 +367,24 @@ judge_status() {
   echo "$state $signed_in $sign_in $refresh $audience"
 }
 
+abandoned() { [ -n "$(find "$1" -prune -mmin +1 2>/dev/null)" ]; } # abandoned <lock>
+
 # check_status <env>: asks hep in the background, never twice at a time for the same installation.
 # A start that does not get the answer in time leaves it to the next one.
 check_status() {
   answer=$data/status-$1-$status_scope
   if ! mkdir "$answer.lock" 2>/dev/null; then
-    # The check that made it is stopped after $job_seconds: an older lock has lost its owner.
-    [ -n "$(find "$answer.lock" -prune -mmin +1 2>/dev/null)" ] || return
+    # The check that made it is stopped after $job_seconds: an older lock has lost its owner. Of the
+    # starts that see this one renews it, and the others then find it new.
+    abandoned "$answer.lock" || return
+    if ! mkdir "$answer.renew" 2>/dev/null; then
+      ! abandoned "$answer.renew" || rmdir "$answer.renew" 2>/dev/null
+      return
+    fi
+    renewed=''
+    if abandoned "$answer.lock"; then touch "$answer.lock" && renewed=1; fi
+    rmdir "$answer.renew"
+    [ -n "$renewed" ] || return
   fi
   (
     result=$(bounded "$hep" status --json --env "$1") || result=''
@@ -392,7 +405,8 @@ read_status() {
     case $harness in omp | pi) return ;; esac
   fi
   read -r checked state signed_in sign_in refresh audience 2>/dev/null < "$answer" || { state=pending; return; }
-  fresh "$checked" "$status_seconds" || [ "$checked" -gt "$now" ] || state=pending
+  # An answer from the future is none: the clock was set back. One can have come since this start began.
+  [ -n "$live" ] || fresh "$checked" "$status_seconds" || fresh "$((checked - 2))" 2 || state=pending
 }
 
 newest_release() { # the newest X.Y.Z tagged <plugin>--vX.Y.Z in `git ls-remote` output on stdin
@@ -539,8 +553,15 @@ mkdir "$run" 2>/dev/null || exit 0
 trap 'rm -rf "$run"' EXIT
 
 delivery=''
-# Claude Code tells its hooks that a run has no person.
-case $harness:${CLAUDE_CODE_SESSION_ATTENDED:-$CLAUDE_CODE_ENTRYPOINT} in claude-code:0 | claude-code:sdk-cli) quiet=1 ;; esac
+# Claude Code tells its hooks in two ways that a run has no person, and each alone can be wrong: a
+# background session is unattended with a person in it, and a session inherits the entrypoint of the
+# run that started it. Then the person still gets what Claude Code itself shows.
+if [ "$harness" = claude-code ]; then
+  case ${CLAUDE_CODE_SESSION_ATTENDED:-unknown}:$CLAUDE_CODE_ENTRYPOINT in
+    0:sdk-*) quiet=all ;;
+    0:* | unknown:sdk-*) quiet=agent ;;
+  esac
+fi
 # Native SessionStart hooks can also fire for /resume, /clear, compaction and
 # forks. The extension adapters filter these events before invoking the script.
 case $harness in
@@ -589,9 +610,9 @@ case $harness in
       case $harness in
         codex)
           transcript=$(json_string transcript_path < "$run/input")
-          [ ! -r "$transcript" ] || ! head -n 1 "$transcript" | grep -q '"originator":"codex_exec"' || quiet=1
+          [ ! -r "$transcript" ] || ! head -n 1 "$transcript" | grep -q '"originator":"codex_exec"' || quiet=all
           ;;
-        cursor) case $(json_member is_background_agent < "$run/input") in *true*) quiet=1 ;; esac ;;
+        cursor) case $(json_member is_background_agent < "$run/input") in *true*) quiet=all ;; esac ;;
       esac
       # A repeated event without a reason can follow a reload. Keep only a
       # fingerprint of the most recently notified session.
@@ -617,7 +638,7 @@ if [ -n "$hep" ]; then
   # What an answer about hep holds for: this binary, by its metadata and not just its path, and the
   # configuration it reads. An in-flight check must not survive a replacement at that path.
   build=$(ls -idLn "$hep" 2>/dev/null)
-  status_scope=$(config_key "$build") || exit 0
+  status_scope=$(config_key "$build")
   check_status "$env"
 fi
 find_repo
@@ -632,11 +653,11 @@ if [ -z "$hep" ]; then
   exit 0
 fi
 
-there=unknown
+there=unknown there_live=''
 if [ "$harness" = claude-code ]; then
   check_status "$other_env"
   read_status "$other_env"
-  there=$state
+  there=$state there_live=$live
 fi
 read_status "$env"
 
@@ -659,23 +680,30 @@ case $state in
     fi
     ;;
   configured)
+    ended=''
+    if [ "$signed_in" = no ] && [ "$sign_in" = hep ]; then
+      ended=1
+      # No model answers until this is fixed, so it comes at every start.
+      login="run \`hep login --env $env\` in a terminal"
+      if [ -z "$live" ]; then
+        # The person can have signed in since.
+        tell "hep's sign-in, which $product models in $harness_name use, had ended when last checked, $(((now - checked) / 60 + 1)) min ago. If you have not signed in since, $login."
+      elif [ "$there" = configured ]; then
+        tell "hep's sign-in for $env has ended. If $harness_name uses the models of $env and not of $other_env, they do not work until you $login."
+      else
+        tell "$product models in $harness_name do not work: they use hep's sign-in, which has ended. To sign in again, $login."
+      fi
+    fi
     if [ "$there" = configured ]; then
       once setup conflict '' "Claude Code is set up for the models of both prod and QA ($plugin@hepos and $other_plugin@hepos), but uses only one of them. $(skill doctor) finds out which, before any setting changes."
-    elif [ "$signed_in" = no ] && [ "$sign_in" = hep ]; then
-      # No model answers until this is fixed, so it comes at every start. After a sign-in an older
-      # answer can still say this once: the time tells.
-      asof=''
-      [ -n "$live" ] || asof=" (checked $(((now - checked) / 60 + 1)) min ago)"
-      tell "$product models in $harness_name do not work: they use hep's sign-in, which has ended$asof. To sign in again, run \`hep login --env $env\` in a terminal."
-    else
+    elif [ -z "$ended" ]; then
       settled setup
-      if [ "$audience" != - ]; then
-        scope=$data/startup-$audience-$(scope_key "$version" "$repository" "$build")
-        mkdir -p "$scope" 2>/dev/null || exit 0
-        # Claude Code has one Gateway configuration for both environments. Only a live answer may
-        # lead to a write.
+      scope=$data/startup-$audience-$(scope_key "$version" "$repository" "$build")
+      if [ "$audience" != - ] && mkdir -p "$scope" 2>/dev/null; then
+        # Claude Code has one Gateway configuration for both environments. Only live answers may
+        # lead to a write, for both of them.
         if [ -n "$live" ] && [ "$refresh" = ok ] &&
-          { [ "$harness" = copilot ] || { [ "$harness" = claude-code ] && [ "$there" = missing ]; }; }; then
+          { [ "$harness" = copilot ] || { [ "$there" = missing ] && [ -n "$there_live" ]; }; }; then
           refresh_models
         fi
         offer_brain

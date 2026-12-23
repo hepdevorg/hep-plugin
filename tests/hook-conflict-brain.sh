@@ -1,6 +1,6 @@
 #!/bin/sh
 # The session-start hook: the environment conflict and the Brain offer.
-# shellcheck source=tests/lib
+# shellcheck source=tests/lib disable=SC2016 # backticks are Markdown
 . "$(dirname -- "$0")/lib"
 
 # --- Environment conflict ------------------------------------------------------------
@@ -15,6 +15,14 @@ check 'environment conflict: the warning points at /hep:doctor' contains "$conte
 check 'environment conflict: no Setup line' lacks "$context" 'not set up'
 sleep 0.3
 check 'environment conflict: no Model refresh (it would write the other environment'"'"'s models)' eq "$(calls 'models-only')" 0
+
+sign_in_ended prod "$claude_code_install"
+for start in first next; do
+  run_hook
+  check "environment conflict, $start start with an ended sign-in: names the command, and when it matters" eq "$shown" \
+    'hep'"'"'s sign-in for prod has ended. If Claude Code uses the models of prod and not of qa, they do not work until you run `hep login --env prod` in a terminal.'
+done
+check 'environment conflict with an ended sign-in: the conflict still comes once' eq "$context" ''
 
 new_case conflict-qa hep-qa
 set_up prod

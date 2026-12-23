@@ -123,6 +123,7 @@ case $1 in
       [ "$1" = --env ] && env=$2
       shift
     done
+    [ ! -e "$FAKE_HEP/slow-$env" ] || sleep 2.5
     cat "$FAKE_HEP/status-$env.json" 2>/dev/null || exit 1
     ;;
   version) cat "$FAKE_HEP/version.json" 2>/dev/null || exit 1 ;;
