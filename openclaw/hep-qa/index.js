@@ -1,7 +1,7 @@
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { createProviderApiKeyAuthMethod } from "openclaw/plugin-sdk/provider-auth";
 import { buildLiveModelProviderConfig, runLiveProviderCatalog } from "openclaw/plugin-sdk/provider-catalog-live-runtime";
-import { connection, discoveryRequest, loginMethod, prepareRuntimeAuthV2, provider, resolveDynamicModel, validateApiKey } from "./gateway.js";
+import { connection, discoveryRequest, loginMethod, prepareDynamicModel, prepareRuntimeAuthV2, provider, resolveDynamicModel, validateApiKey } from "./gateway.js";
 import { registerCommands } from "./commands.js";
 
 async function catalog(ctx) {
@@ -15,6 +15,12 @@ async function catalog(ctx) {
       return request ? { provider: await buildLiveModelProviderConfig(request) } : null;
     },
   });
+}
+
+// Loaded on use: a later OpenClaw without this module loses only the prepared entry.
+async function resolveApiKey(params) {
+  const { resolveApiKeyForProvider } = await import("openclaw/plugin-sdk/provider-auth-runtime");
+  return resolveApiKeyForProvider(params);
 }
 
 export default definePluginEntry({
@@ -38,6 +44,7 @@ export default definePluginEntry({
       catalog: { order: "simple", run: catalog },
       staticCatalog: { order: "simple", run: async () => ({ provider: { ...connection, models: [] } }) },
       prepareRuntimeAuthV2,
+      prepareDynamicModel: ctx => prepareDynamicModel(ctx, { resolveApiKey, list: buildLiveModelProviderConfig }),
       resolveDynamicModel,
     });
   },

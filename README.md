@@ -648,6 +648,8 @@ Refresh with `openclaw models list --all --provider hep --refresh --agent main`,
 `openclaw models auth logout <name> --agent main`. The CLI login is `hep:hep-login`. If you paste a key while
 that login is there, OpenClaw stores the key under the same name, and it replaces the login. OpenClaw
 does not check a pasted key: a wrong one fails at the first message. Replace `main` with the intended agent.
+Agents without a credential of their own use the main agent's, and a key pasted for another agent can
+replace the main agent's. So do not rely on `--agent` to keep two hepos workspaces apart.
 For tools, inspect `openclaw mcp list` first. Only add an absent server:
 
 ```sh
@@ -663,11 +665,13 @@ Check the intended agent's tool permissions. A configured server isn't proof of 
 `hep install registry --harness openclaw` installs approved skills into `~/.openclaw/skills`, for every
 agent.
 
-To remove everything, sign out first: `openclaw plugins uninstall` keeps both sign-ins and the hepm server.
-Run these one at a time, because two of them ask you to confirm. Repeat the `models auth` line for each agent
+To remove everything, first choose another default model if yours is a hepos one, and sign out while the plugin
+is still there: `openclaw plugins uninstall` keeps both sign-ins, the hepm server and the default model. Run
+these one at a time, because three of them ask you to confirm. Repeat the `models auth` line for each agent
 you set up, with the credential's name if it is not `hep:hep-login`:
 
 ```sh
+openclaw models set <provider/model>
 openclaw mcp logout hepm
 openclaw mcp unset hepm
 openclaw models auth logout hep:hep-login --agent main
@@ -675,7 +679,8 @@ hep uninstall registry --harness openclaw --env prod
 openclaw plugins uninstall hep
 ```
 
-Restart the OpenClaw Gateway afterwards.
+If you set `HEPOS_GATEWAY_API_KEY` for the OpenClaw Gateway, remove it from the service's environment. Then
+restart the OpenClaw Gateway.
 
 ### Private provider access
 

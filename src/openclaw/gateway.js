@@ -92,13 +92,46 @@ export function projectRows(rows) {
   return Array.from(models.values());
 }
 
-// OpenClaw can start a turn before it has the live list, and then knows none of our
-// models. Take the name as given for that turn. The Gateway refuses one it does not serve.
-// With a list, OpenClaw's own error for an unknown name says more.
+// The name each registry asked for that our list does not have.
+const unlisted = new WeakMap();
+// When reading the list last failed, by agent and credential. OpenClaw asks several times
+// per message, and each would wait for a Gateway that does not answer.
+const failed = new Map();
+
+// OpenClaw can start a turn before it has our list. Read the list then, so the turn gets
+// the model's own limits and reasoning levels. The agent's own credential reads it.
+export async function prepareDynamicModel(ctx, { resolveApiKey, list }) {
+  if (ctx.provider !== provider) return;
+  unlisted.delete(ctx.modelRegistry);
+  const reader = `${ctx.agentDir}\n${ctx.authProfileId}`;
+  if (Date.now() - failed.get(reader) < 10_000) return;
+  try {
+    checkEndpoint(ctx.config, connection.baseUrl);
+    const signal = AbortSignal.timeout(5000);
+    const { apiKey, profileId: used } = await resolveApiKey({
+      provider, cfg: ctx.config, agentDir: ctx.agentDir, workspaceDir: ctx.workspaceDir,
+      profileId: ctx.authProfileId, lockedProfile: Boolean(ctx.authProfileId), signal,
+    });
+    const request = await discoveryRequest({ config: ctx.config, signal }, { discoveryApiKey: apiKey, profileId: used });
+    const { models } = await list(request);
+    const model = models.find(({ id }) => id === ctx.modelId);
+    if (model) return { ...model, ...connection, provider };
+    unlisted.set(ctx.modelRegistry, ctx.modelId);
+  } catch {
+    // Without the list resolveDynamicModel decides. A sign-in or endpoint error comes
+    // back from prepareRuntimeAuthV2, in words for the person.
+    failed.set(reader, Date.now());
+  }
+}
+
+// When our list could not be read, take the name as given, until OpenClaw has the list.
+// Limits and reasoning levels are unknown then, so ask for a short answer. The Gateway
+// refuses a name it does not serve.
 export function resolveDynamicModel(ctx) {
-  if (ctx.provider !== provider || ctx.modelRegistry.getAll().some(row => row.provider === provider)) return;
+  if (ctx.provider !== provider || unlisted.get(ctx.modelRegistry) === ctx.modelId ||
+      ctx.modelRegistry.getAll().some(row => row.provider === provider)) return;
   const [model] = projectRows([{ id: ctx.modelId }]);
-  return model && { ...model, ...connection, provider };
+  return model && { ...model, maxTokens: 4096, ...connection, provider };
 }
 
 export async function discoveryRequest(ctx, auth) {

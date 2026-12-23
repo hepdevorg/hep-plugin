@@ -69,6 +69,62 @@ test("agent discovery uses resolved credentials only and never serializes them i
   assert.equal(await prod.prepareRuntimeAuthV2({ provider, model, apiKey: key }), undefined);
 });
 
+// A turn before OpenClaw has the list: each has its own registry, as in OpenClaw.
+function turn(change = {}) {
+  const read = [];
+  const ctx = { provider: "hep", modelId: "vendor/model", agentDir: `/agents/${Math.random()}`, authProfileId: "hep:work",
+    modelRegistry: { getAll: () => [] }, ...change };
+  const sdk = {
+    resolveApiKey: async params => { read.push(params); return { apiKey: key, profileId: params.profileId }; },
+    list: async request => {
+      read.push(request);
+      return { models: request.projectRows([{ id: "vendor/model", context_length: 16000, supported_reasoning_levels: ["low", "high"] }]) };
+    },
+  };
+  return { ctx, sdk, read };
+}
+
+test("the first turn gets the listed model's own limits, read with the turn's agent and credential", async () => {
+  const { ctx, sdk, read } = turn();
+  const model = await prod.prepareDynamicModel(ctx, sdk);
+  assert.equal(model.maxTokens, 16000);
+  assert.equal(model.reasoning, true);
+  assert.deepEqual(model.compat.supportedReasoningEfforts, ["low", "high"]);
+  assert.equal(model.provider, "hep");
+  assert.equal(model.baseUrl, "https://gw.llm.hep.dev/v1");
+  assert.equal(read[0].agentDir, ctx.agentDir);
+  assert.equal(read[0].profileId, "hep:work");
+  assert.equal(read[1].discoveryApiKey, key);
+  assert.ok(!JSON.stringify(model).includes(key));
+});
+
+test("a name our list does not have is never sent as a guess", async () => {
+  const { ctx, sdk } = turn({ modelId: "vendor/typo" });
+  assert.equal(await prod.prepareDynamicModel(ctx, sdk), undefined);
+  assert.equal(prod.resolveDynamicModel(ctx), undefined);
+});
+
+test("no credential is read for another provider or a changed address", async () => {
+  const config = { models: { providers: { hep: { baseUrl: "https://gw.llm.hep.dev.example/v1" } } } };
+  for (const change of [{ provider: "openai" }, { config }]) {
+    const { ctx, sdk, read } = turn(change);
+    assert.equal(await prod.prepareDynamicModel(ctx, sdk), undefined);
+    assert.deepEqual(read, []);
+  }
+});
+
+test("a list that cannot be read leaves a short guess, and is not asked for again at once", async () => {
+  const { ctx, sdk } = turn();
+  let asked = 0;
+  sdk.list = async () => { asked++; throw new Error("unavailable"); };
+  assert.equal(await prod.prepareDynamicModel(ctx, sdk), undefined);
+  assert.equal(await prod.prepareDynamicModel(ctx, sdk), undefined);
+  assert.equal(asked, 1);
+  const guess = prod.resolveDynamicModel(ctx);
+  assert.equal(guess.id, "vendor/model");
+  assert.ok(guess.maxTokens <= 4096);
+});
+
 test("a turn before the live list takes the model name as given, for this provider only", () => {
   const resolve = (ctx, known = [{ provider: "openai", id: "other" }]) =>
     prod.resolveDynamicModel({ modelRegistry: { getAll: () => known }, ...ctx });
