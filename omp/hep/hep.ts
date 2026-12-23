@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readBrainFile } from "./scripts/brain-file.ts";
 import { recall } from "./scripts/task-recall.mjs";
 import { ompActions, type OmpContext } from "./scripts/omp-live.ts";
 import { registerPanel, type PanelHost } from "./scripts/panel.ts";
@@ -59,8 +60,8 @@ const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state
 const dataDir = join(stateHome, "hep-plugin", "omp-hep");
 
 // The checkout's Brain project. Without .brain.yaml there is none; an unreadable file or an invalid
-// slug leaves it out.
-function brainConfig(cwd: string): { project?: string } | undefined {
+// slug leaves it out. With `enabled: false` in the file Brain is off here.
+function brainConfig(cwd: string): { off?: true; project?: string } | undefined {
   let root = cwd;
   while (!existsSync(join(root, ".git"))) {
     if (root === dirname(root)) return;
@@ -68,13 +69,9 @@ function brainConfig(cwd: string): { project?: string } | undefined {
   }
   const file = join(root, ".brain.yaml");
   if (!existsSync(file)) return;
-  // The repository's own text: take nothing from it but a valid project slug.
   try {
     const stat = statSync(file);
-    if (stat.isFile() && stat.size <= 16 * 1024) {
-      const row = /^project:.*$/m.exec(readFileSync(file, "utf8"))?.[0] ?? "";
-      return { project: /^project:\s*(["']?)([a-z0-9][a-z0-9-]{0,62})\1\s*(?:\s#.*)?$/.exec(row)?.[2] };
-    }
+    if (stat.isFile() && stat.size <= 16 * 1024) return readBrainFile(readFileSync(file, "utf8"));
   } catch {
     // Unreadable.
   }
@@ -87,7 +84,7 @@ function brainConfig(cwd: string): { project?: string } | undefined {
 // reads, and shares the first batch with those files.
 function brainLine(cwd: string): string | undefined {
   const config = brainConfig(cwd);
-  if (!config) return;
+  if (!config || config.off) return;
   const { project } = config;
   const hep = (process.env.PATH ?? "").split(delimiter).some((directory) => directory && existsSync(join(directory, "hep"))) ? "hep"
     : existsSync(join(homedir(), ".local", "bin", "hep")) ? "~/.local/bin/hep" : undefined;

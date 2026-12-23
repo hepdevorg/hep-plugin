@@ -22,7 +22,7 @@ const wide = /^(?:\p{Emoji_Presentation}|[\u1100-\u115f\u2e80-\u303e\u3041-\ua4c
 const cells = (s: string) => /^[ -~]*$/.test(s) ? s.length : graphemes(s).reduce((n, g) => n + (wide.test(g) ? 2 : 1), 0);
 
 // What the panel's colors are called in Claude Code's themes. The brand's green is not one of them.
-const colors: Record<Exclude<Role, "hepos">, string> = { focus: "suggestion", quiet: "inactive", faint: "subtle", ok: "success", warn: "warning", bad: "error", byok: "ide" };
+const colors: Record<Exclude<Role, "hepos">, string> = { focus: "suggestion", quiet: "inactive", faint: "subtle", rule: "subtle", ok: "success", warn: "warning", bad: "error", byok: "ide" };
 const green: Record<string, string> = { dark: "#86d489", "dark-daltonized": "#86d489", light: "#008e32", "light-daltonized": "#008e32" };
 
 interface Shown { model: Model; screen: Layout; brand: string; page?: Page; scrolled: string; surface: RenderSurface; low: boolean; settled: boolean; below: number; columns: number; alone: boolean; close(): void }

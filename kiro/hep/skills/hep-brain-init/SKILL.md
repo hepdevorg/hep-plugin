@@ -1,6 +1,6 @@
 ---
 name: hep-brain-init
-description: Set up hepos Brain for this Git repository, choose shared and personal scopes, or respond to the session-start Brain offer.
+description: Set up hepos Brain for this Git repository, choose shared and personal scopes, turn Brain off here, or respond to the session-start Brain offer.
 ---
 
 # Initialize hepos Brain in this repository
@@ -10,7 +10,10 @@ This plugin is built for hep's `prod` environment: pass `--env prod` to every `h
 ## 1. Check the repository
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
-If the top level already has `.brain.yaml`, offer `hep brain sync --env prod` to refresh its
+If the top level has a `.brain.yaml` with `enabled: false`, Brain is turned off in this repository for
+everyone: say so and stop. Only the person turns it on, by editing or deleting that file.
+For a request to turn Brain off, go to "Turn Brain off" at the end.
+If it has another `.brain.yaml`, offer `hep brain sync --env prod` to refresh its
 instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi, OpenCode and GitHub
 Copilot CLI; here recall yourself before relevant work, with the hepos Brain skill.
 
@@ -18,7 +21,7 @@ Copilot CLI; here recall yourself before relevant work, with the hepos Brain ski
 
 Ask the user: "Initialize hep brain here?" (yes or no).
 
-On **no**, stop. Only if the person asks to remember that choice for this repository, run:
+On **no**, offer to turn Brain off for everyone, below, then stop. Only if the person asks to remember that choice for this repository, run:
 
 ```sh
 repo=$(git rev-parse --show-toplevel) && data="${XDG_STATE_HOME:-$HOME/.local/state}/hep-plugin/kiro-hep" && mkdir -p "$data" &&
@@ -87,3 +90,14 @@ stop affected work on a suspension. Use the built-in Brain skill to check or cha
 Remind the user to commit `.brain.yaml`, the `.gitignore` change and shared outputs (`AGENTS.md`,
 `LEARNINGS.md`, `.claude/rules/brain/`, `docs/`), never `.brain.local.yaml` or `CLAUDE.local.md`.
 
+
+## Turn Brain off
+
+`enabled: false` as a line of its own in `.brain.yaml` keeps hep and this plugin from using Brain in the
+repository, for everyone. It is the advised choice in a public repository. Ask before writing.
+
+- Without the file, write it at the repository's top level with the lines `version: 1` and `enabled: false`.
+- With one, add the line `enabled: false` and leave the rest. The files hep rendered stay, and stop syncing.
+  If CI runs `hep brain sync --check`, say that this job has to go first: it fails from then on.
+
+Remind the person to commit the file.

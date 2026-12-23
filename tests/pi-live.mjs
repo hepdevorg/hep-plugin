@@ -143,7 +143,7 @@ test("provider, credential, catalog and current model vary independently without
     getProviderAuthStatus: (id) => ({ configured: id === provider, label: "secret" }),
     getAll: () => [prod, qa],
   };
-  assert.deepEqual(await gateway(), { id: "other-model", slugs: ["qa-model"], model: "other-model", provider: "hep", ours: false, count: 1, gone: false, state: "unchecked", why: undefined }, "a stored sign-in that nobody tried is not a working one");
+  assert.deepEqual(await gateway(), { id: "other-model", slugs: ["qa-model"], model: "other-model", provider: "hep", ours: false, count: 1, elsewhere: false, gone: false, state: "unchecked", why: undefined }, "a stored sign-in that nobody tried is not a working one");
   ctx.model = { provider, id: "removed" };
   assert.equal((await gateway()).gone, true);
   ctx.model = qa;

@@ -187,7 +187,8 @@ esac
   };
   return f;
 }
-const text = s => s.replace(/\s+/g, " ");
+// What a panel says, without its rules.
+const text = s => s.replace(/[\s┈]+/g, " ");
 
 test("/hep-qa shows spending first and one repair, and sends nothing to a model", async t => {
   const f = await fixture(t);
@@ -831,18 +832,18 @@ test("the headline cries no wolf while hepm still connects, and never calls what
   assert.match(f.shown(), /hepm +Connecting…/);
   f.connect();
   await f.until(/2 tools ready/);
-  assert.match(f.shown(), /^● Nothing needs you/m);
+  assert.match(f.shown(), /^● Nothing needs you ┈+$/m);
   await f.escape();
   // It never listed a tool: that is not fine, and not known either.
   const g = await fixture(t, { tools: [] });
   g.behave.quick = true;
   g.put("overview", readFileSync(join(f.dir, "overview"), "utf8"));
   await g.ready();
-  await g.until(/^· Not checked: hepm$/m);
+  await g.until(/^· Not checked: hepm ┈+$/m);
   assert.match(g.shown(), /hepm +No tools listed yet/);
   g.put("checks", checks.replace(/,\{"id":"registry[^}]*\}/, ""));
   await g.key("r");
-  await g.until(/^· Not checked: hepm, Registry$/m);
+  await g.until(/^· Not checked: hepm, Registry ┈+$/m);
   await g.escape();
 });
 
@@ -935,6 +936,18 @@ test("with changed settings the spending proves the Gateway only when Claude Cod
     assert.match(await f.until(/settings changed since/), new RegExp(`${sign} +Gateway +[^\\n]*· hepos`), JSON.stringify(settings));
     await f.escape();
   }
+});
+
+test("a repository that turns Brain off is a quiet row in Claude Code too, and names no project to hep", async t => {
+  const f = await fixture(t);
+  writeFileSync(join(f.root, ".brain.yaml"), "enabled: false\nproject: launch\n");
+  f.put("checks", '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"failed","reason":"invalid_configuration","source":"checkout"},{"id":"brain.access","state":"skipped","reason":"approval_required","source":"settings"}');
+  await f.run("brain");
+  await f.until(/› · +(?:🧠 )?Brain +Off in this repository/);
+  await f.key("right"); await f.until(/turns Brain off here/);
+  assert.doesNotMatch(f.shown(), /Allow Brain reads|configuration/);
+  assert.doesNotMatch(f.log(), /--project/);
+  await f.escape();
 });
 
 test("each cloud that Claude Code can use is named", async t => {

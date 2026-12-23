@@ -1,5 +1,5 @@
 // What the panel says, in every harness. Facts come in, rows go out: nothing here runs or draws anything.
-import { flags, text, type Target, type Workspace } from "./panel-state.ts";
+import { brainOff, flags, text, type Target, type Workspace } from "./panel-state.ts";
 import type { Report } from "./report.ts";
 import type { SessionUsage } from "./session-usage.ts";
 import type { Budget, Costs, Spending } from "./spend-view.ts";
@@ -72,6 +72,8 @@ export interface Gateway {
   model?: string;
   provider?: string;
   ours: boolean;
+  // Without a model chosen: another provider has some that the person can use.
+  elsewhere?: boolean;
   // The hepos model in use is not on the list any more.
   gone?: boolean;
   // hep set it up with a workspace key: there is no sign-in to offer.
@@ -220,6 +222,8 @@ export interface State {
   workspaces?: Workspace[]; checkedAt?: number;
   // A switch that hep has not finished: nothing said about workspaces counts until it does.
   switching?: boolean;
+  // The repository's own file turns Brain off, whatever hep says about it.
+  brainOff?: boolean;
   // When the panel began to read what it shows.
   since?: number;
   // hep is trying the Gateway's credential.
@@ -286,7 +290,16 @@ export function gatewayProof({ keyed, report, overview, live: { gateway } }: Sta
   if (own && overview?.spending?.state === "ok") return { state: "ready" };
 }
 
+// Without any model the harness cannot work, so the next step to a hepos one is not just an offer. Claude Code always
+// has a model: there none only means that it did not say which.
 function gatewayItem(state: State): Item {
+  const { model, elsewhere } = state.live.gateway, { harness } = state.target;
+  const stuck = !model && !elsewhere && harness !== "claude-code", item = gatewayRow(state, stuck);
+  if (!stuck || item.health === "checking") return item;
+  return { ...item, health: "needs", tone: item.tone === "bad" ? "bad" : "warn", detail: `${apps[harness]} has no model to work with. ${item.detail.trimStart()}` };
+}
+
+function gatewayRow(state: State, stuck: boolean): Item {
   const { target, can, report, overview } = state, proof = state.live.gateway.state === "unchecked" && !state.probing ? gatewayProof(state) : undefined;
   const live: Gateway = { ...state.live.gateway, ...(state.live.gateway.state !== "unchecked" ? {} : state.probing ? { state: "pending" } : proof) };
   const used = overview?.spending?.state === "ok" ? overview.spending.usage?.models.map(m => m.model) ?? [] : [];
@@ -295,8 +308,8 @@ function gatewayItem(state: State): Item {
   const app = apps[harness];
   const login = harness === "claude-code" ? "/login" : `/login ${provider}`, picker = harness === "omp" ? "/switch" : "/model";
   const base = { id: "gateway", label: "Gateway", group: "connections" as const, brief: !g.model || g.ours ? undefined : [`${g.model} · not hepos`] };
-  const value = !g.model ? "No model chosen" : g.ours ? `${g.model} · hepos` : `${g.model} · ${g.provider}, not hepos`;
-  const saved = g.count ? `${plural(g.count, "hepos model")} saved earlier.` : "No hepos models yet.";
+  const value = !g.model ? harness === "claude-code" ? "Model not known" : "No model chosen" : g.ours ? `${g.model} · hepos` : `${g.model} · ${g.provider}, not hepos`;
+  const saved = g.count ? `${plural(g.count, "hepos model")} saved earlier.` : stuck ? "" : "No hepos models yet.";
   const config = report?.checks.get("gateway.config"), changed = config?.reason === "configuration_changed" ? "The hepos settings changed since hep installed them." : "";
   const repair = `To put hep's own settings back, run in a terminal: hep install gateway ${flags(target)} --force (with a workspace key, add --auth key).`;
   const facts = ["Requests to hepos models go through your workspace's Gateway. Other models do not.", ...(changed ? [repair] : [])];
@@ -389,6 +402,7 @@ function brainItem(state: State): Item {
   const stats = brain?.state === "ok" && brain.entries !== undefined
     ? [plural(brain.entries, "entry", "entries"), brain.changed ? `${brain.changed}${brain.more ? "+" : ""} active this week` : "", brain.attention ? `${brain.attention} disputed or on hold` : ""].filter(Boolean).join(" · ") : "";
   const brief = brain?.state === "ok" && brain.entries !== undefined ? [plural(brain.entries, "entry", "entries")] : undefined;
+  if (state.brainOff) return { ...base, ...brainOff, health: "fine", tone: "off" };
   const facts = ["Brain keeps your company's decisions and verified fixes. Your agent recalls them before it works.",
     ...(brain?.state === "ok" && brain.attention ? [`${plural(brain.attention, "entry is", "entries are")} disputed, suspended or held back until someone looks.`] : []),
     ...(target.harness === "claude-code" ? reads(report) : [])];

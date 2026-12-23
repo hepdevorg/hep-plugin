@@ -85,6 +85,9 @@ check 'Brain offer: not where .brain.yaml exists' lacks "$context" 'brain-init'
 check 'Brain in use: a statement that agents recall without a request' contains "$context" 'recall them first, also to answer a question; this needs no request'
 check 'Brain in use: names the tool, the skill and, without a project, a command that still runs' contains "$context" \
   "They call the tool brain_recall. Without that tool they run this in a shell, with a few search words of their own, letters, digits and spaces only: \`hep brain recall --env prod '<keywords>'\`. With hep and hep-qa both loaded, only the environment this repository belongs to counts. /hep:hepos-brain has the details."
+printf 'version: 1\nenabled: false\n' > "$case_dir/project/.brain.yaml"
+run_hook
+check 'Brain turned off: no offer and no Brain line' eq "$status:$(lacks "$context" Brain && echo ok)" 0:ok
 echo 'project: shop' > "$case_dir/project/.brain.yaml"
 run_hook
 check 'Brain in use: the command to copy has the environment and the project' contains "$context" "\`hep brain recall --env prod --project shop '<keywords>'\`"
@@ -143,6 +146,16 @@ for row in shop:"'shop'" shop:'"shop" # ours' "$slug_63:$slug_63" :"${slug_63}0"
   subagent '"agent_type":"Explore"'
   expected=${row%%:*}
   check "subagent: from \"project: ${row#*:}\" takes ${expected:-nothing}" contains "$context" "\`hep brain recall --env prod${expected:+ --project $expected} '<keywords>'\`"
+done
+for file in 'enabled: false' 'version: 1\nproject: shop\nenabled: FALSE # not here' 'enabled:   False\t\r\nproject: shop\n'; do
+  printf '%b' "$file" > "$case_dir/project/.brain.yaml"
+  subagent '"agent_type":"Explore"'
+  check "subagent: nothing where Brain is turned off: ${file%%\\\\*}" eq "$context:$(cat "$case_dir/err")" ':'
+done
+for file in 'enabled: true' 'enabled: "false"' 'include:\n  enabled: false' '# enabled: false' 'enabled: falsey'; do
+  printf '%b\nproject: shop\n' "$file" > "$case_dir/project/.brain.yaml"
+  subagent '"agent_type":"Explore"'
+  check "subagent: Brain stays on: ${file##*\\\\n}" contains "$context" '--project shop'
 done
 printf 'include:\n  project: nested\n' > "$case_dir/project/.brain.yaml"
 subagent '"agent_type":"Explore"'

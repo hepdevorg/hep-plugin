@@ -27,6 +27,7 @@ const mcp = value => s => { s.live.mcp = value; }, gateway = value => s => { Obj
 const section = (id, value) => s => { s.overview[id] = value; }, probe = value => s => { gateway({ state: "unchecked" })(s); s.overview.spending = { state: "unsupported" }; check("gateway.session", value)(s); check("gateway.catalog", value)(s); };
 const budgets = (...list) => section("spending", { state: "ok", today: 1, month: 2, budgets: list.map(b => ({ name: "x", least: false, ...b })) });
 const changedSettings = s => { gateway({ state: "unchecked" })(s); check("gateway.config", bad("configuration_changed"))(s); check("gateway.session", { state: "skipped", reason: "configuration_unconfirmed" })(s); };
+const none = value => gateway({ id: undefined, model: undefined, provider: undefined, ours: false, ...value }), stuck = other => ({ omp: "needs", pi: "needs", "claude-code": other });
 const elsewhere = [undefined, "unavailable", "signed_out", "unsupported"];
 const differs = state => ({ state, reason: state === "ok" ? "authenticated" : "last_catalog_workspace", workspace_id: beta });
 
@@ -41,6 +42,10 @@ const table = [
   ...["failed", "stale", "expired", "refused", "unreachable", "signed_out"].map(state => ["gateway", state, gateway({ state }), "needs"]),
   ["gateway", "never signed in, another provider", gateway({ state: "signed_out", ours: false }), "fine"], ["gateway", "not set up", gateway({ state: "missing", ours: false }), "fine"],
   ["gateway", "turned off", gateway({ state: "off", ours: false }), "fine"], ["gateway", "the wrong one", gateway({ state: "off", wrong: true }), "needs"],
+  // Without any model the harness cannot work, whatever stands between it and a hepos one. Claude Code always has one.
+  ...["ready", "unchecked", "signed_out", "missing", "off"].flatMap(state => [["gateway", `no model, ${state}`, none({ state }), stuck("fine")],
+    ["gateway", `no model, ${state}, another provider ready`, none({ state, elsewhere: true }), state === "unchecked" ? { omp: "unchecked", pi: "unchecked", "claude-code": "fine" } : "fine"]]),
+  ["gateway", "no model, pending", none({ state: "pending" }), "checking"], ["gateway", "no model, expired", none({ state: "expired", elsewhere: true }), "needs"],
   ["gateway", "in use, nobody tried", probe(undefined), "unchecked"], ["gateway", "a stored key", probe(ok("key_present")), "unchecked"], ["gateway", "being tried", s => { probe(ok("key_present"))(s); s.probing = true; }, "checking"],
   ["gateway", "tried, models listed", probe(ok("models_listed")), "fine"], ["gateway", "tried, no models", probe(ok("empty")), "needs"], ["gateway", "tried, refused", probe(bad("credential_refused")), "needs"],
   ["gateway", "tried, no key", probe(bad("missing_key")), "needs"], ["gateway", "tried, denied", probe(bad("permission_denied")), "needs"], ["gateway", "tried, no answer", probe({ state: "unavailable", reason: "service_unreachable" }), "needs"],
@@ -58,6 +63,9 @@ const table = [
   ["brain", "not set up", check("brain.config", { state: "skipped", reason: "not_configured" }), "fine"], ["brain", "no repository", check("brain.config", { state: "unavailable", reason: "no_accessible_checkout" }), "fine"],
   ["brain", "broken file", check("brain.config", bad("invalid_configuration")), "needs"], ["brain", "no answer about the checkout", check("brain.config"), "unchecked"], ["brain", "no guidance yet", check("brain.render", { state: "skipped", reason: "no_managed_block" }), "fine"],
   ["brain", "no such project", section("brain", { state: "ok", entries: 1, project: { slug: "x", exists: false } }), "needs"], ["brain", "ok without a count", section("brain", { state: "ok" }), "unchecked"],
+  // Turned off by the repository's own file, whatever hep makes of that file or does not say.
+  ...["skipped not_configured", "failed invalid_configuration", "unavailable checkout_unreadable", "ok configured"].map(fact => ["brain", `turned off, ${fact}`, s => { s.brainOff = true; const [state, reason] = fact.split(" "); check("brain.config", { state, reason })(s); }, "fine"]),
+  ["brain", "turned off, a broken block", s => { s.brainOff = true; check("brain.render", bad("invalid_managed_block"))(s); }, "fine"], ["brain", "turned off, no answer", s => { s.brainOff = true; check("brain.config")(s); check("brain.render")(s); s.overview.brain = undefined; }, "fine"],
   ["brain", "a project hep could not look up", section("brain", { state: "ok", entries: 1, project: { slug: "x" } }), "unchecked"],
   ["approvals", "waiting", section("approvals", { state: "ok", waiting: 2, items: [] }), "needs"], ["approvals", "ok without a count", section("approvals", { state: "ok", items: [] }), "unchecked"],
   ["todo", "for the person", section("todo", { state: "ok", decisions: 1, all: false, items: [] }), "needs"], ["todo", "for the workspace", section("todo", { state: "ok", decisions: 1, all: true, items: [] }), "fine"],
@@ -84,7 +92,8 @@ for (const harness of Object.keys(targets)) {
     assert.deepEqual([headline, tone, items.filter(item => item.health !== "fine")], ["Nothing needs you", "ok", []]);
   });
   test(`every row stands where the table says, and the headline follows, in ${harness}`, () => {
-    for (const [row, known, change, health, own] of table) {
+    for (const [row, known, change, stands, own] of table) {
+      const health = stands[harness] ?? stands;
       const state = healthy(harness);
       change(state);
       // Spending proves Claude Code's Gateway. Without it, something else has to.
@@ -165,6 +174,26 @@ test("the table above has every row, and every state that a harness or a section
   for (const [row, id] of [["spend", "spending"], ["approvals", "approvals"], ["todo", "todo"], ["brain", "brain"]]) {
     assert.deepEqual(sectionStates.filter(state => !seen((r, s) => r === row && s.overview?.[id]?.state).has(state)), [], row);
   }
+});
+test("a Brain that the repository turned off asks for nothing, also before hep answers", () => {
+  for (const harness of Object.keys(targets)) for (const report of [undefined, { status: "failed", checks: new Map() }, { status: "missing", checks: new Map() }]) {
+    const { items } = describe({ ...healthy(harness), report, overview: undefined, brainOff: true });
+    const { value, detail, health, action, facts } = items.find(item => item.id === "brain");
+    assert.deepEqual([value, health, action, facts], ["Off in this repository", "fine", undefined, undefined], harness);
+    assert.equal(detail, ".brain.yaml turns Brain off here; remove enabled: false from it to turn it on again.");
+  }
+});
+test("without a model the row says so and leads to a hepos one", () => {
+  for (const [state, action] of [["missing", "Set up"], ["signed_out", "Sign in"], ["ready", "Choose a model"], ["expired", "Sign in"]]) {
+    const pi = healthy("pi");
+    none({ state, count: state === "ready" ? 20 : 0 })(pi);
+    const { headline, start, items } = describe(pi), row = items.find(item => item.id === "gateway");
+    assert.deepEqual([row.value, row.action, row.group, headline, start], ["No model chosen", action, "needs", "1 thing needs you", "gateway"]);
+    assert.match(row.detail, /^Pi has no model to work with\. \S/);
+    assert.doesNotMatch(row.detail, /unknown|undefined|No hepos models yet/);
+  }
+  const claude = healthy("claude-code"); claude.live.gateway.model = claude.live.gateway.id = undefined;
+  assert.equal(describe(claude).items.find(item => item.id === "gateway").value, "Model not known");
 });
 test("nobody waits for ever: what still has no answer after twelve seconds is named", () => {
   const state = healthy("pi");

@@ -267,7 +267,8 @@ user's own rule decides; leave it. For `configuration_changed`, rules hep added 
 suggesting Setup. A report without this check comes from an older hep: unknown, not failed.
 
 {{/if}}
-Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
+Brain is optional. Check for `.brain.yaml` at the current git root. With `enabled: false` in it Brain is
+turned off there on purpose: report that and skip the rest of this Brain check. Otherwise, with permission, use
 `hep brain sync --check --env {{env}}` there (exit 4: out of date). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `{{skill:brain-init}}` skill.
 

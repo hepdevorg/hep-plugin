@@ -120,6 +120,13 @@ pin "prod:shop:$company"
 check 'a QA plugin ignores the production binding' eq "$(prompt retry)" ''
 check 'no request without matching opt-in' test ! -e "$case_dir/fake/calls"
 pin "qa:shop:$company"
+rm -f "$case_dir/fake/calls"
+for file in 'project: shop\nenabled: false # not here' 'enabled: FALSE' 'enabled:   False\t\r\nproject: shop\n'; do
+  printf '%b' "$file" > "$case_dir/project/.brain.yaml"
+  check 'no recall and no request where Brain is turned off, whatever the opt-in' \
+    eq "$(prompt retry; test -e "$case_dir/fake/calls" && echo called)" ''
+done
+echo 'project: shop' > "$case_dir/project/.brain.yaml"
 result=$(prompt 'retry delivery private-canary')
 check 'only project and environment go to Brain' eq "$(cat "$case_dir/fake/calls")" '--env qa brain api GET /v1/resolve?project=shop --json'
 check 'hidden or unrelated guidance never reaches the model' lacks "$result" hidden-

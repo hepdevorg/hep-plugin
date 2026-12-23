@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { brainWorkspace, brainWorkspaceId, runHep, wrongWorkspace } from "./diagnostics.ts";
 import { slug as written, type Item as Row } from "./hub.ts";
 import type { Control, Lesson, PanelContext, Saved } from "./panel.ts";
-import { text } from "./panel-state.ts";
+import { brainOff, text } from "./panel-state.ts";
 import type { Result } from "./report.ts";
 
 interface Model { provider: string; id: string }
@@ -162,7 +162,7 @@ async function classify(ctx: LessonContext, control: Control, page: Page, scope:
 }
 
 export function saveLesson(plugin: string, environment: "prod" | "qa",
-  brainConfig: (cwd: string) => { project?: string } | undefined, slugs: (ctx: LessonContext) => readonly string[] = () => []): Lesson<LessonContext> {
+  brainConfig: (cwd: string) => { off?: boolean; project?: string } | undefined, slugs: (ctx: LessonContext) => readonly string[] = () => []): Lesson<LessonContext> {
   const named = (ctx: LessonContext, { provider, id }: Model) => `${provider}/${written(id, slugs(ctx)) ?? id}`;
   const skill = `/skill:${plugin}-brain`;
   const fallback = (value: string, detail: string, next: string): Row => ({
@@ -184,8 +184,9 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
   }
 
   function row(ctx: LessonContext): Row {
-    if (!ctx.runEphemeralTurn || !ctx.models) return fallback("Needs a newer omp", "This omp cannot draft beside the session.", "Update omp to draft here.");
     const config = brainConfig(ctx.cwd);
+    if (config?.off) return { id: "lesson", label: "Lesson", ...brainOff, health: "fine", tone: "off", group: "glance" };
+    if (!ctx.runEphemeralTurn || !ctx.models) return fallback("Needs a newer omp", "This omp cannot draft beside the session.", "Update omp to draft here.");
     if (!config) return fallback("Needs .brain.yaml", "This checkout has no Brain project.", `Set up: /skill:${plugin}-brain-init`);
     if (!config.project) return fallback("Check .brain.yaml", "It cannot be read or names no valid project.", `Set up: /skill:${plugin}-brain-init`);
     const model = ctx.models.current();

@@ -96,7 +96,8 @@ suggesting an install.
 Registry agents are unsupported here; review approved ones through hepm.
 For requested missing installs or a deliberate change of picks, use the `hep-qa:hep-qa-setup` skill.
 
-Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
+Brain is optional. Check for `.brain.yaml` at the current git root. With `enabled: false` in it Brain is
+turned off there on purpose: report that and skip the rest of this Brain check. Otherwise, with permission, use
 `hep brain sync --check --env qa` there (exit 4: out of date). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `hep-qa:hep-qa-brain-init` skill.
 

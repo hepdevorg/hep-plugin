@@ -8,6 +8,7 @@ import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, readOverview } from "../src/scripts/hub.ts";
 import { inks, signs } from "../src/scripts/ink.ts";
+import { layout, support } from "../src/scripts/panel-layout.ts";
 import { registerPanel } from "../src/scripts/panel.ts";
 import { text } from "../src/scripts/panel-state.ts";
 import { view } from "../src/scripts/panel-view.ts";
@@ -1151,7 +1152,7 @@ test("color and emoji change no width and no word, on the first screen and in th
   const color = { ...plain, fg: (_, s) => `\x1b[35m${s}\x1b[39m`, bold: s => `\x1b[1m${s}\x1b[22m`, bg: (_, s) => `\x1b[48;5;1m${s}\x1b[49m`, depth: "truecolor", dark: true };
   const sections = spent(plan, month_, full, budget);
   const hubAt = (cols, theme) => view({ hub: hub(sections, { session }), focus: "brain" }, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows: 40 }) }, theme, {}, () => {}).render(cols);
-  const words = lines => lines.join(" ").replace(/\x1b\[[\d;]*m|\p{Emoji_Presentation}/gu, "").replace(/\*/g, "").split(/\s+/).join(" ");
+  const words = lines => lines.join(" ").replace(/\x1b\[[\d;]*m|\p{Emoji_Presentation}|┈/gu, "").replace(/\*/g, "").split(/\s+/).join(" ");
   for (const cols of [80, 48]) for (const draw of [hubAt, (cols, theme) => page(sections, cols, { theme, rows: 40 })]) {
     process.env.LC_ALL = "C";
     const bare = draw(cols, plain);
@@ -1161,6 +1162,87 @@ test("color and emoji change no width and no word, on the first screen and in th
     assert.match(rich.join(""), /💰/);
     if (draw !== hubAt || cols === 80) assert.equal(words(rich), words(bare));
     assert.doesNotMatch(bare.join(""), /\x1b|\p{Emoji_Presentation}/u);
+  }
+});
+
+// What stands between the sections of a screen, and that it never doubles or hangs in the air.
+const rhythm = (drawn, where) => {
+  const lines = drawn.map(l => l.replace(/\x1b\[[\d;]*m/g, ""));
+  const kinds = lines.map(l => !l.trim() ? "blank" : /^ *┈+ *$/.test(l) ? "rule" : "text");
+  assert.notEqual(kinds[0], "rule", where); assert.equal(kinds.at(-1), "text", where);
+  for (const [i, kind] of kinds.entries()) if (kind !== "text") assert.equal(kinds[i + 1], "text", `${where}: two separators in a row\n${lines.join("\n")}`);
+  for (const [i, line] of lines.entries()) if (/\S ┈{4,} *$/.test(line)) assert.notEqual(kinds[i + 1], "rule", `${where}: a rule under a line that has one`);
+  return { blanks: kinds.filter(k => k === "blank").length, rules: kinds.filter(k => k === "rule").length, titles: lines.filter(l => /\S ┈{4,} *$/.test(l)).length };
+};
+
+test("space and a rule keep the sections apart at any size, and only healthy connections give way before that", t => {
+  const before = process.env.LC_ALL;
+  t.after(() => { process.env.LC_ALL = before; });
+  process.env.LC_ALL = "C.UTF-8";
+  const cells = s => width(s), sections = { spending: spent(plan, month_, full).spending, approvals: { state: "ok", waiting: 3, items: [{ title: "First" }] }, brain: { state: "ok", entries: 128 }, todo: { state: "ok", decisions: 2, all: true, items: [] } };
+  for (const harness of ["omp", "pi", "claude-code"]) for (const cols of [80, 48]) {
+    const state = hub(sections, { target: { ...omp, harness }, live: { ...connected, mcp: { state: "signed_out" } }, session });
+    const at = rows => {
+      const model = { hub: state, focus: "hepm" };
+      // Claude Code gives the panel about half of its window, in a frame.
+      const lines = harness === "claude-code" ? layout(cells, inks(plain)).pane(model, cols - 4, Math.max(3, rows - 6)).map(({ line }) => line.map(([s]) => s).join(""))
+        : view(model, cells, new AbortController().signal)({ requestRender() {}, size: () => ({ rows }) }, plain, {}, () => {}).render(cols);
+      const where = `${harness} ${cols}x${rows}`;
+      assert.ok(lines.length <= rows && lines.every(l => cells(l) <= cols), where);
+      assert.match(lines.join("\n"), /Spend [^]*hepm +Signed out/, `${where}: spending and what needs the person stay`);
+      const text = lines.join("\n");
+      return { ...rhythm(lines, where), listed: /Gateway {2,}/.test(text), folded: /Gateway[^\n]*: nothing to do/.test(text), head: /At a glance/.test(text) };
+    };
+    const seen = [12, 16, 24, 30, 45].map(at);
+    assert.deepEqual([seen[4].blanks, seen[4].rules, seen[4].titles], [4, 1, 3], `${harness} ${cols}x45`);
+    // Each title begins where the shape of the headline does, after a signpost of its own.
+    const tall = layout(cells, inks(plain)).pane({ hub: state, focus: "hepm" }, cols, 40).map(({ line }) => line.map(([s]) => s).join(""));
+    for (const start of ["▲ 3 things need you ┈", "📊 At a glance ┈", "🔌 Connections ┈"]) assert.equal(tall.filter(l => l.startsWith(start)).length, 1, start);
+    // From tall to short: the healthy connections fold while every section still has its space. Then the blank rows go,
+    // then the rule over the keys, then the titles. Nothing comes back.
+    let last = at(60);
+    for (let rows = 59; rows >= 12; rows--) {
+      const now = at(rows), where = `${harness} ${cols}x${rows}`;
+      if (harness === "claude-code" && rows - 6 < 11) break;
+      if (last.listed && now.folded) assert.ok(last.blanks >= 3 && now.blanks >= 3 && now.rules === 1, `${where}: connections fold before space goes`);
+      else {
+        assert.equal(now.listed, last.listed, `${where}: nothing else ends the list`);
+        assert.ok(now.blanks <= last.blanks && now.rules <= last.rules, where);
+      }
+      if (now.rules < last.rules) assert.equal(last.blanks, 0, `${where}: blank rows go before the rule`);
+      if (last.head && !now.head) assert.deepEqual([last.blanks, last.rules], [0, 0], `${where}: the titles go last`);
+      last = now;
+    }
+    assert.equal(last.listed, false, `${harness} ${cols}: folded in the end`);
+  }
+});
+
+test("the same rhythm in the table, in Details and in a question, and plain blank rows where nothing may be drawn", t => {
+  const before = process.env.LC_ALL;
+  t.after(() => { process.env.LC_ALL = before; delete process.env.NO_COLOR; });
+  const sections = spent(plan, month_, full, budget);
+  const draw = (page, rows = 40) => view({ hub: hub(sections), focus: "brain", page: { done() {}, ...page } }, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows }) }, plain, {}, () => {}).render(80);
+  const pages = {
+    table: { title: "Spend", spending: hub(sections).items[0].spending, options: [{ id: "u", label: "Open in the browser" }] },
+    details: { title: "Brain", head: "128 entries", lines: ["What it is.", "", "A fact.", "", support, "brain.config: configured"], options: [{ id: "a", label: "Check files" }, { id: "b", label: "Open" }] },
+    question: { title: "Set up?", lines: ["It writes:", "a file"], index: 1, options: [{ id: "yes", label: "Set up" }, { id: "no", label: "Cancel" }] },
+  };
+  process.env.LC_ALL = "C.UTF-8";
+  assert.deepEqual(rhythm(draw(pages.table), "table"), { blanks: 2, rules: 3, titles: 0 }, "totals, models, budget with its note, then the keys");
+  assert.deepEqual(rhythm(draw(pages.details), "details"), { blanks: 4, rules: 1, titles: 1 });
+  assert.match(draw(pages.details).join("\n").replace(/\x1b\[[\d;]*m/g, ""), /For support ┈+ *\n +brain\.config/);
+  assert.deepEqual(rhythm(draw(pages.question), "question"), { blanks: 2, rules: 1, titles: 0 });
+  for (const env of [{ LC_ALL: "C" }, { LC_ALL: "C.UTF-8", NO_COLOR: "1" }]) {
+    Object.assign(process.env, env);
+    for (const [name, page] of Object.entries(pages)) {
+      const lines = draw(page);
+      assert.doesNotMatch(lines.join(""), /┈|\p{Emoji_Presentation}/u, name);
+      rhythm(lines, name);
+    }
+    const lines = view({ hub: hub(sections), focus: "brain" }, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows: 40 }) }, plain, {}, () => {}).render(80);
+    assert.doesNotMatch(lines.join(""), /┈|\p{Emoji_Presentation}/u);
+    assert.match(lines.join("\n"), /^ At a glance$[^]*^ Connections$/m);
+    assert.equal(rhythm(lines, "hub").blanks, 5);
   }
 });
 
@@ -1236,4 +1318,30 @@ test("a lesson that could not start is offered again on refresh, a saved one sta
 
 test("text from outside keeps no control sequence", () => {
   assert.equal(text("\x1b[31mred\x1b]8;;https://x\x07link\x1b\\ \u202eend\n\x9b1m"), "redlink  end");
+});
+
+test("a repository that turns Brain off is not asked to set it up or repair it, also by an older hep that calls its file broken", async t => {
+  const invalid = '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"failed","reason":"invalid_configuration","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}';
+  const f = fixture(t, { checks: invalid, answer: overview({ approvals: { state: "ok", waiting: 0, items: [] } }) });
+  const file = join(f.root, ".brain.yaml");
+  writeFileSync(file, "version: 1\nproject: launch\nenabled: false # not here\n");
+  f.ctx.cwd = join(f.root, "packages", "api"); mkdirSync(f.ctx.cwd, { recursive: true });
+  const done = f.open("brain");
+  await f.until(/● Nothing needs you[^]*› · Brain +Off in this repository *\n/);
+  assert.match(f.shown().replace(/\n +/g, " "), /\.brain\.yaml turns Brain off here; remove enabled: false from it to turn it on again\./);
+  f.press("right"); await f.until(/› Brain|Brain *\n/);
+  assert.doesNotMatch(f.shown(), /support|configuration|Set up|Check files/);
+  f.press("esc"); await f.until(/Connections/);
+  writeFileSync(file, "project: launch\n");
+  f.press("r"); await f.until(/Brain +\.brain\.yaml needs a fix/);
+  f.press("esc"); await done;
+});
+
+test("Brain setup stops at a file that turned Brain off while the panel was open", async t => {
+  const f = fixture(t, { checks: bare }), done = f.open("brain");
+  await f.until(/Not set up in this repository +⏎ Set up/);
+  writeFileSync(join(f.root, ".brain.yaml"), "enabled: FALSE\n");
+  f.press("enter"); await f.until(/Brain is turned off in this repository\.[^]*remove enabled: false/);
+  assert.doesNotMatch(f.log(), /brain (?:scope|init|sync)/);
+  f.press("esc", "esc"); await done;
 });

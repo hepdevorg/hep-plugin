@@ -69,7 +69,7 @@ A skill the workspace governs in the hepos Registry, installed per user by Setup
 _Avoid_: workspace skill, marketplace skill
 
 **Brain line**:
-The text that tells an agent or subagent, in a repository with `.brain.yaml`, that recalling from Brain
+The text that tells an agent or subagent, in a repository whose `.brain.yaml` does not turn Brain off, that recalling from Brain
 needs no request, and how to do it with and without hepm. It holds no Brain content, and of the
 repository only the project's slug.
 _Avoid_: Brain prompt, Brain rule

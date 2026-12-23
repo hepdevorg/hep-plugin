@@ -56,6 +56,8 @@ export const marks: Record<Tone, [string, Role]> = {
 };
 // What a page is about, told from its title. The first match wins.
 const topics: [RegExp, string][] = [[/\b(?:lesson|entries|compare)\b/i, signs.lesson!], [/\bspend\b/i, signs.spend!], [/\bbrain\b|guidance/i, signs.brain!], [/approvals/i, signs.approvals!], [/decisions/i, signs.todo!]];
+// The heading over what only helps somebody who looks for a fault.
+export const support = "For support:";
 const headings = { glance: "At a glance", connections: "Connections" };
 
 export function matching(page: Page): Option[] {
@@ -117,6 +119,15 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     return { name, indent: narrow ? 4 : 4 + name };
   };
 
+  // The rule that begins a section, after its first words. It carries no meaning: where the terminal may not draw it,
+  // the rows around it do.
+  const dots = ink.sign("┈").trim();
+  // Whether the rule has a row of its own over the section, or shares the one of its title.
+  const above = false;
+  const ruled = (line: Line, width: number): Row => {
+    const left = width - length(line, cells) - (line.length ? 1 : 0);
+    return plain(dots && left > 3 ? [...line, ...(line.length ? [[" "]] as Line : []), [dots.repeat(left), "rule"]] : line);
+  };
   // One column: the spending, what needs the person, the rest. Spending never gives way to a short screen.
   const hub = (model: Model, width: number, height: number): Row[] => {
     const { hub: { items, headline, tone, notice }, focus } = model;
@@ -128,37 +139,43 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const state: Row[] = [plain([mark(tone), [" "], [headline, undefined, true], ...(beside ? [muted(`   ${notice}`)] : [])]), ...(notice && !beside ? [plain([muted(`  ${fit(notice, width - 2, cells)}`)])] : [])];
     // Not even both lines fit: the notice is the news.
     if (state.length > 1 && fixed.length + 4 > height) state.shift();
-    // What to give up first when it does not fit: the air, then the healthy connections, then the headings.
-    const body = (air: boolean, connections: boolean, titles: boolean) => {
-      const lines: Row[] = [];
+    const begin = (line: Line): Row => above ? plain(line) : ruled(line, width);
+    state[0] = begin(state[0]!.line);
+    const body = (connections: boolean, titles: boolean) => {
+      const lines: Row[] = [], starts: number[] = [];
       let anchor = 0, group = "needs";
       const folded = connections || active?.group === "connections" ? [] : items.filter(i => i.group === "connections");
       for (const item of items.slice(1)) {
         if (folded.includes(item)) continue;
         if (item.group !== group) {
           group = item.group;
-          if (air) lines.push(plain([]));
-          if (titles && (item.group === "glance" || item.group === "connections")) lines.push(plain([muted(headings[item.group])]));
+          starts.push(lines.length);
+          if (titles && (item.group === "glance" || item.group === "connections")) lines.push(begin([[`${ink.sign(signs[item.group]!)}${headings[item.group]}`, "quiet", true]]));
         }
         if (item.id === focus) anchor = lines.length;
         lines.push(row(item, item.id === focus, width, name));
         if (item.id === focus) for (const s of clamp(wrap(text(item.detail), width - indent, cells), 3, width - indent)) lines.push(plain([[" ".repeat(indent)], muted(s)]));
       }
-      if (folded.length) lines.push(...(air ? [plain([])] : []), plain(fold(folded, width)));
-      return { lines, anchor };
+      // Without a rule: the one over the keys comes right after it.
+      if (folded.length) starts.push(lines.push(plain(fold(folded, width))) - 1);
+      return { lines, starts, anchor };
     };
     const room = height - fixed.length - state.length - 1;
-    let gaps = 3, { lines: rest, anchor } = body(true, true, true);
-    for (const [air, connections, titles] of [[false, true, true], [true, false, true], [false, false, true], [false, false, false]] as const) {
-      if (rest.length + gaps <= room) break;
-      ({ lines: rest, anchor } = body(air, connections, titles));
-      gaps = air ? 3 : rest.length + 2 <= room ? 2 : 0;
-    }
-    const space = Math.max(1, room - Math.min(gaps, Math.max(0, room - rest.length)));
+    let { lines: rest, starts, anchor } = body(true, true);
+    // Space between the sections is worth more than a list of healthy connections, so those are folded first. The
+    // titles go last, and only for a row.
+    const space = 1 + (1 + starts.length) * (above && dots ? 2 : 1);
+    if (rest.length + space > room) ({ lines: rest, starts, anchor } = body(false, true));
+    if (rest.length > room) ({ lines: rest, starts, anchor } = body(false, false));
     // On a very short screen the rows around the focused one stay.
-    const start = Math.max(0, Math.min(anchor - Math.floor(space / 3), rest.length - space));
-    const air = plain([]);
-    return [fixed[0]!, ...(gaps > 2 ? [air] : []), ...fixed.slice(1), ...(gaps ? [air] : []), ...state, ...rest.slice(start, start + space), ...(gaps ? [air] : []), plain(hints(active, width))];
+    const first = Math.max(0, Math.min(anchor - Math.floor(room / 3), rest.length - room));
+    // The rows left keep the sections apart: first the rules, then a blank row over each section from the top.
+    const air = plain([]), sections = [0, ...starts.map(() => 0)];
+    let spare = room - rest.length;
+    const some = (rows: Row[]) => spare-- > 0 ? rows : [];
+    const last = some([ruled([], width)]), rules = sections.map(() => above && dots ? some([ruled([], width)]) : []);
+    const [over, ...apart] = sections.map(() => some([air])).map((rows, i) => [...rows, ...rules[i]!]), head = some([air]);
+    return [fixed[0]!, ...head, ...fixed.slice(1), ...over!, ...state, ...rest.slice(first, first + Math.max(1, room)).flatMap((line, i) => [...apart[starts.indexOf(first + i)] ?? [], line]), ...last, plain(hints(active, width))];
   };
   const hints = (active: Item | undefined, width: number) =>
     footer([["↑↓", "Move"], ["⏎", active?.action ?? "Details"], ...(active?.action && active.id !== "spend" ? [["→", "Details"] as [string, string]] : []), ["r", "Refresh"], ["Esc", "Close"]], width);
@@ -183,6 +200,11 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const head = page.head ? wrap(text(page.head), width - 2, cells) : [];
     lines.push(...head.map((s, i) => plain([...(i ? [["  "]] as Line : [mark(page.busy ? "busy" : page.tone ?? "note"), [" "]] as Line), [s, undefined, true]])));
     const facts: Line[] = page.spending ? table(page.spending, marks[page.tone ?? "ok"][1], width - 4, cells, ink).map(line => clip(line, width - 4, cells)) : [...(page.lines ?? []), ...(aid(page) ? [...(page.lines?.length ? [""] : []), aid(page)] : [])].flatMap(line => line ? wrap(text(line), width - 2, cells) : [""]).map(line => [[line]]);
+    // The parts of the spending, and the last part of the details, are sections too.
+    const fact = (line: Line): Row => {
+      const own = page.spending ? !line.length : line[0]?.[0] === support;
+      return own ? plain([["  "], ...ruled(page.spending ? [] : [[support.slice(0, -1), "quiet", true]], width - 4).line]) : plain([["  "], ...line]);
+    };
     const options = matching(page);
     const listed = page.spending ? 0 : options.length;
     const index = page.index = Math.max(0, Math.min(page.index ?? 0, options.length - 1));
@@ -192,7 +214,7 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const room = Math.max(gap, height - lines.length - tail - (listed ? most + gap : 0));
     const maxScroll = Math.max(0, facts.length - room);
     const first = Math.min(scroll, maxScroll);
-    lines.push(...facts.slice(first, first + room).map(line => plain([["  "], ...line])));
+    lines.push(...facts.slice(first, first + room).map(fact));
     if (page.filter !== undefined) lines.push(...air, { line: [["  "], muted("Search"), [" "], [page.filter], accent("▏"), ...(options.length ? [] : [muted("  No match")])], search: true });
     if (listed) {
       lines.push(...air);
@@ -202,7 +224,7 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const hints = page.busy ? keys(page, ["Esc", "Cancel"]) : options.length > 1 || page.filter !== undefined ? [["↑↓", "Move"], ["⏎", "Choose"], ["Esc", "Back"]]
       : options.length ? [["⏎", options[0]!.label], ["Esc", "Back"]] : keys(page, ["Esc", "Back"]);
     if (maxScroll) hints.splice(-1, 0, ["PgDn", "More"]);
-    lines.push(...air, plain(footer(hints as [string, string][], width)));
+    lines.push(...(gap ? [ruled([], width)] : []), plain(footer(hints as [string, string][], width)));
     // A long heading gives way to the choices under it.
     return { rows: lines.length > height ? [lines[0]!, ...lines.slice(lines.length - height + 1)] : lines, scroll: first, maxScroll, whole: lines.length <= height && !maxScroll && listed <= most };
   };

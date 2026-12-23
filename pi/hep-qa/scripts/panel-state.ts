@@ -15,6 +15,9 @@ export function text(s: string) {
   return s.replace(sequences, "").replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, " ").trim();
 }
 
+// The repository's own .brain.yaml can turn Brain off. Nobody is then asked to set it up or repair it.
+export const brainOff = { value: "Off in this repository", detail: ".brain.yaml turns Brain off here; remove enabled: false from it to turn it on again." };
+
 // How many terminal cells a text takes: each harness measures it its own way.
 export type Cells = (s: string) => number;
 const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });

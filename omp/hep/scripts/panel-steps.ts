@@ -1,10 +1,10 @@
 // Every step the panel takes, in every harness: what it asks, runs and says. How it starts hep, reads files and
 // draws comes from the harness. No runtime import of its own: Claude Code loads this file into a mod, which has no Node.js.
-import { setupBrain, type Checkout } from "./brain-setup.ts";
+import { brainHere, setupBrain, type Checkout } from "./brain-setup.ts";
 import { deferred, type HepTools } from "./hep-tools.ts";
 import { apps, describe, gatewayProof, patience, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
 import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, text, verified, type Target } from "./panel-state.ts";
-import type { Address, Model, Page } from "./panel-layout.ts";
+import { support, type Address, type Model, type Page } from "./panel-layout.ts";
 import type { Copied } from "./clipboard.ts";
 import type { Report } from "./report.ts";
 import type { SessionUsage } from "./session-usage.ts";
@@ -141,6 +141,8 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       if (earlier) hold(earlier.exited);
       const state: State = { target, live: await actions.live(ctx, reloaded ? signal : undefined), can: actions.can(ctx), now: Date.now(),
         lesson: lesson?.row(ctx), session: actions.session?.(ctx), cost: await actions.cost?.(ctx), switching: switching !== undefined, notice: reloaded ? "Pi reloaded" : undefined };
+      const readBrain = async () => (await brainHere(checkout, cwd)).off === true;
+      state.brainOff = await readBrain();
       if (signal.aborted) return;
       const askOverview = async (): Promise<Overview | null> => {
         const slug = await project(cwd);
@@ -275,6 +277,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         // From now "Checking…" ends by itself, whatever still has no answer. A switch takes the time it needs.
         update({ since: Date.now() });
         void delay(patience).then(() => { if (turn === reading) update(); }).catch(none);
+        void readBrain().then(off => { if (newest()) update({ brainOff: off }); }, none);
         const overview = askOverview();
         void overview.then(value => {
           if (!newest()) return;
@@ -477,7 +480,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         // Every choice below the first one switches the model, so a second Enter keeps it.
         const id = await control.page({ title: "Choose a hepos model", filter: "",
           lines: pi ? ["Price per million tokens in/out · context · images", "This session only. For new ones too: /model, then Ctrl+S."] : undefined,
-          options: [{ id: "", label: now ? `Keep ${now}` : "Keep this session's model", keep: true },
+          options: [{ id: "", label: now ? `Keep ${now}` : "Not now", keep: true },
             ...list.map(m => ({ id: m.id, label: m.name, note: m.facts ?? (m.name === m.id ? undefined : m.id) }))] });
         if (!id) return;
         const name = list.find(m => m.id === id)?.name ?? id;
@@ -547,9 +550,9 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
           if (url) await openPage(url);
           return;
         }
-        const checks = state.report?.checks, own = extra?.choice?.(item.id, state.report);
+        const checks = state.report?.checks, off = item.id === "brain" && state.brainOff, own = off ? undefined : extra?.choice?.(item.id, state.report);
         const ids = { workspace: ["cli.session", "cli.workspace"], gateway: ["gateway.config", "gateway.session", "gateway.workspace", "gateway.catalog"], brain: ["brain.config", "brain.render", "brain.access"], registry: ["registry.installs"] }[item.id] ?? [];
-        const support = ids.flatMap(id => { const c = checks?.get(id); return c ? [`${id}: ${c.reason.replaceAll("_", " ")}`] : []; });
+        const checked = off ? [] : ids.flatMap(id => { const c = checks?.get(id); return c ? [`${id}: ${c.reason.replaceAll("_", " ")}`] : []; });
         const options = [
           ...(item.action && item.id !== "spend" ? [{ id: "act", label: item.action }] : []),
           ...(item.id === "gateway" && state.can.gatewayRefresh && actions.refreshModels && item.action !== "Refresh" && state.live.gateway.state !== "missing" ? [{ id: "refresh", label: "Refresh the model list" }] : []),
@@ -558,7 +561,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
           ...(own ? [{ id: "own", label: own.label }] : []),
           ...pages(item.id),
         ];
-        const choice = await control.page({ title: item.label, head: item.value, tone: item.tone, lines: [...(item.detail ? [item.detail, ""] : []), ...(item.facts ?? []), ...(support.length ? ["", "For support:", ...support] : [])], options });
+        const choice = await control.page({ title: item.label, head: item.value, tone: item.tone, lines: [...(item.detail ? [item.detail, ""] : []), ...(item.facts ?? []), ...(checked.length ? ["", support, ...checked] : [])], options });
         if (choice === "act") await act(item.id);
         else if (choice === "refresh") await refreshModels();
         else if (choice === "reload") await reloadPi();
