@@ -1,6 +1,6 @@
 // Doctor v1 as every harness's panel reads it. No runtime import: Claude Code loads this file into
 // a mod, which has no Node.js.
-export type Harness = "omp" | "pi" | "claude-code";
+export type Harness = "omp" | "pi" | "claude-code" | "opencode";
 export type Scope = { harness: Harness; environment: "prod" | "qa"; profile?: string };
 export type Result = { code: number; stdout: string };
 

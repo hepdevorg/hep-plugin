@@ -1,4 +1,4 @@
-// The headline's rule, as a table over every row, what can be known about it, and the three harnesses.
+// The headline's rule, as a table over every row, what can be known about it, and the four harnesses.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { describe, gatewayStates, mcpStates, patience, readOverview, sectionStates } from "../src/scripts/hub.ts";
@@ -10,10 +10,11 @@ const targets = {
   omp: { harness: "omp", profile: "default", environment: "prod", provider: "hep", server: "hep:hepm" },
   pi: { harness: "pi", environment: "prod", provider: "hep", server: "hepm" },
   "claude-code": { harness: "claude-code", environment: "prod", provider: "hep", server: "plugin:hep:hepm" },
+  opencode: { harness: "opencode", environment: "prod", provider: "hep", server: "hepm" },
 };
 // What each harness knows at a healthy start.
 const healthy = harness => ({
-  target: targets[harness], now, can: { mcp: harness !== "claude-code", gatewayRefresh: harness !== "claude-code", gatewayTest: harness === "pi", gatewayProbe: harness !== "omp", gatewaySignIn: harness !== "pi", models: harness !== "claude-code" },
+  target: targets[harness], now, can: { mcp: harness !== "claude-code", gatewayRefresh: harness !== "claude-code" && harness !== "opencode", gatewayTest: harness === "pi", gatewayProbe: harness !== "omp", gatewaySignIn: harness !== "pi", models: harness !== "claude-code" && harness !== "opencode" },
   live: { mcp: { state: "connected", tools: 14, ...(harness === "pi" ? { at: now } : {}) }, gateway: { id: "opus", model: "opus", slugs: ["opus"], provider: "hep", ours: true, count: 1, state: harness === "claude-code" ? "unchecked" : "ready" } },
   report: { status: "ok", checks: new Map(Object.entries({
     "cli.session": ok("credential_present"), "brain.config": ok("configured"), "brain.render": ok("managed_block_present"), "registry.installs": ok("empty"),
@@ -27,7 +28,7 @@ const mcp = value => s => { s.live.mcp = value; }, gateway = value => s => { Obj
 const section = (id, value) => s => { s.overview[id] = value; }, probe = value => s => { gateway({ state: "unchecked" })(s); s.overview.spending = { state: "unsupported" }; check("gateway.session", value)(s); check("gateway.catalog", value)(s); };
 const budgets = (...list) => section("spending", { state: "ok", today: 1, month: 2, budgets: list.map(b => ({ name: "x", least: false, ...b })) });
 const changedSettings = s => { gateway({ state: "unchecked" })(s); check("gateway.config", bad("configuration_changed"))(s); check("gateway.session", { state: "skipped", reason: "configuration_unconfirmed" })(s); };
-const none = value => gateway({ id: undefined, model: undefined, provider: undefined, ours: false, ...value }), stuck = other => ({ omp: "needs", pi: "needs", "claude-code": other });
+const none = value => gateway({ id: undefined, model: undefined, provider: undefined, ours: false, ...value }), stuck = other => ({ omp: "needs", pi: "needs", opencode: "needs", "claude-code": other });
 const elsewhere = [undefined, "unavailable", "signed_out", "unsupported"];
 const differs = state => ({ state, reason: state === "ok" ? "authenticated" : "last_catalog_workspace", workspace_id: beta });
 
@@ -44,7 +45,7 @@ const table = [
   ["gateway", "turned off", gateway({ state: "off", ours: false }), "fine"], ["gateway", "the wrong one", gateway({ state: "off", wrong: true }), "needs"],
   // Without any model the harness cannot work, whatever stands between it and a hepos one. Claude Code always has one.
   ...["ready", "unchecked", "signed_out", "missing", "off"].flatMap(state => [["gateway", `no model, ${state}`, none({ state }), stuck("fine")],
-    ["gateway", `no model, ${state}, another provider ready`, none({ state, elsewhere: true }), state === "unchecked" ? { omp: "unchecked", pi: "unchecked", "claude-code": "fine" } : "fine"]]),
+    ["gateway", `no model, ${state}, another provider ready`, none({ state, elsewhere: true }), state === "unchecked" ? { omp: "unchecked", pi: "unchecked", opencode: "unchecked", "claude-code": "fine" } : "fine"]]),
   ["gateway", "no model, pending", none({ state: "pending" }), "checking"], ["gateway", "no model, expired", none({ state: "expired", elsewhere: true }), "needs"],
   ["gateway", "in use, nobody tried", probe(undefined), "unchecked"], ["gateway", "a stored key", probe(ok("key_present")), "unchecked"], ["gateway", "being tried", s => { probe(ok("key_present"))(s); s.probing = true; }, "checking"],
   ["gateway", "tried, models listed", probe(ok("models_listed")), "fine"], ["gateway", "tried, no models", probe(ok("empty")), "needs"], ["gateway", "tried, refused", probe(bad("credential_refused")), "needs"],
@@ -78,7 +79,7 @@ const table = [
   ["gateway", "changed settings, no answer", s => { probe({ state: "skipped", reason: "configuration_unconfirmed" })(s); check("gateway.config", bad("configuration_changed"))(s); }, "unchecked"],
   // Spending answers to hep's own sign-in. Only the harness can still say that the Gateway uses that one, and no key.
   ["gateway", "changed settings, spending answers", s => changedSettings(s), "unchecked"],
-  ["gateway", "changed settings, spending answers, with hep's sign-in", s => { changedSettings(s); s.live.gateway.login = true; }, "fine"],
+  ["gateway", "changed settings, spending answers, with hep's sign-in", s => { changedSettings(s); s.live.gateway.login = true; }, { omp: "fine", pi: "fine", "claude-code": "fine", opencode: "unchecked" }],
   ["gateway", "a key, spending answers", s => { gateway({ state: "unchecked" })(s); check("gateway.session", ok("key_present"))(s); }, "unchecked"],
   ["gateway", "changed settings, models listed", s => { gateway({ state: "ready" })(s); check("gateway.config", bad("configuration_changed"))(s); }, "fine"],
   // A section that did not come, did not answer, is out of reach for this person, or that hepos does not have yet.
@@ -132,10 +133,12 @@ const decisions = {
   "gateway.config": { setup: unset, row: "gateway", fine: ["unavailable different_config_root", "failed configuration_changed", "failed not_installed"], needs: ["pending install_incomplete", "ok configured"], unchecked: ["unavailable manifest_unreadable"] },
   "gateway.provider": native, "gateway.selection": native, "gateway.turn": "hep never asks a model",
   // With spending that answers. What a try found is in gateway.catalog.
-  "gateway.session": { setup: gateway({ state: "unchecked" }), row: "gateway", fine: ["ok uses_cli_session"],
+  // OpenCode has a sign-in of its own, so neither hep's nor its spending proves that one.
+  "gateway.session": { setup: gateway({ state: "unchecked" }), row: "gateway", fine: ["ok uses_cli_session"], opencode: { "ok uses_cli_session": "unchecked" },
     unchecked: [...open, ...unread, ...wrong, "ok authenticated", "ok key_present", "unknown reported_signed_in", "stale reported_signed_in", "unknown reported_signed_out", "stale reported_signed_out"] },
   "gateway.workspace": { row: "workspace", fine: [...open, ...unread, ...wrong, "ok authenticated", "unknown last_catalog_workspace", "stale last_catalog_workspace"] },
-  "gateway.catalog": { setup: probe(undefined), row: "gateway", fine: ["ok models_listed"], needs: [...wrong, "ok empty", "failed catalog_refused"],
+  // The Gateway plugin in OpenCode is the only one that says there how the last listing went, for an hour.
+  "gateway.catalog": { setup: probe(undefined), row: "gateway", opencode: { "unknown reported_models_listed": "fine", "unknown reported_empty_catalog": "needs", "unknown reported_catalog_failure": "needs" }, fine: ["ok models_listed"], needs: [...wrong, "ok empty", "failed catalog_refused"],
     unchecked: [...open, ...unread, "skipped no_signed_in_report", "pending awaiting_catalog_report", ...["reported_catalog_failure", "reported_models_listed", "reported_empty_catalog"].flatMap(reason => [`unknown ${reason}`, `stale ${reason}`])] },
   "gateway.comparison": "gateway.workspace says which one",
   "hepm.stdio": native, "hepm.registration": native, "hepm.session": native, "hepm.workspace": native, "hepm.discovery": native, "hepm.read": native,
@@ -149,7 +152,7 @@ const decisions = {
 test("every state and reason hep can give has a decision, and the row follows it", () => {
   assert.deepEqual(Object.keys(decisions).sort(), Object.keys(facts).sort());
   for (const [id, list] of Object.entries(facts)) {
-    const { row, setup, ...by } = decisions[id], given = list.map(([state, reason]) => `${state} ${reason}`);
+    const { row, setup, opencode = {}, ...by } = decisions[id], given = list.map(([state, reason]) => `${state} ${reason}`);
     if (typeof decisions[id] !== "string") assert.deepEqual(Object.values(by).flat().sort(), [...given].sort(), `${id}: each fact has one decision`);
     for (const harness of Object.keys(targets)) for (const [state, reason, source] of list) {
       const now = healthy(harness), told = `${id}: ${state} ${reason} in ${harness}`;
@@ -159,7 +162,7 @@ test("every state and reason hep can give has a decision, and the row follows it
       now.report.checks.set(id, { state, reason, source, ...(reason === "last_catalog_workspace" ? { workspace_id: beta } : {}) });
       const { headline, items } = describe(now);
       if (row === undefined) { assert.deepEqual({ headline, items }, { headline: without.headline, items: without.items }, `${told}: a row uses it`); continue; }
-      const health = Object.keys(by).find(health => by[health].includes(`${state} ${reason}`));
+      const health = (harness === "opencode" && opencode[`${state} ${reason}`]) || Object.keys(by).find(health => by[health].includes(`${state} ${reason}`));
       assert.equal(items.find(i => i.id === row).health, health, told);
       assert.equal(headline === "Nothing needs you", health === "fine", `${told}, ${headline}`);
     }
@@ -205,6 +208,17 @@ test("the table above has every row, and every state that a harness or a section
   for (const [row, id] of [["spend", "spending"], ["approvals", "approvals"], ["todo", "todo"], ["brain", "brain"]]) {
     assert.deepEqual(sectionStates.filter(state => !seen((r, s) => r === row && s.overview?.[id]?.state).has(state)), [], row);
   }
+});
+test("on another computer only what the harness knows there is told, and what it cannot know is no alarm", () => {
+  const state = { ...healthy("opencode"), away: true, report: undefined, overview: undefined };
+  const { headline, scope, items } = describe(state);
+  assert.deepEqual([headline, scope, items.map(({ id, health }) => `${id} ${health}`)], ["Nothing needs you", "OpenCode on another computer", ["spend unavailable", "workspace unavailable", "gateway fine", "hepm fine"]]);
+  assert.match(items[1].detail, /runs on another computer\. Its spending, approvals, workspace and Brain are only known there/);
+  unset(state);
+  const { action, command, facts } = describe(state).items.find(item => item.id === "gateway");
+  assert.deepEqual([action, command, facts.slice(-2)], [undefined, undefined, ["To add them, run on that computer:", "hep install gateway --harness opencode --env prod"]]);
+  gateway({ state: "unchecked", why: "Not known there." })(state);
+  assert.equal(describe(state).headline, "Not checked: Gateway");
 });
 test("a Brain that the repository turned off asks for nothing, also before hep answers", () => {
   for (const harness of Object.keys(targets)) for (const report of [undefined, { status: "failed", checks: new Map() }, { status: "missing", checks: new Map() }]) {

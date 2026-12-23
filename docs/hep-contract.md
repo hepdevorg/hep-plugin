@@ -50,10 +50,11 @@ Do not print raw subprocess output, credentials, private paths or sign-in links.
   Kiro and Antigravity have diagnostics but no Gateway or Registry installer; Cursor CLI has no
   Gateway installer.
 
-The panel (`/hep` in Claude Code, omp and Pi) runs `hep doctor` and `hep overview` when it opens, and the
+The panel (`/hep` in Claude Code, omp, Pi and OpenCode) runs `hep doctor` and `hep overview` when it opens, and the
 commands marked "panel" below when the person chooses them. `src/scripts/report.ts` lists the checks they read, with every
 state, reason and source of each. They ignore a check that is not listed and refuse a report that gives a
-listed one an unlisted value, so a new value needs a plugin release first.
+listed one an unlisted value, so a new value needs a plugin release first. In OpenCode with a server on another
+computer the panel runs no hep at all.
 
 The panel stops hep with one SIGTERM and never SIGKILL. It does not read a workspace
 again while a `workspaces use` it stopped is still running. Claude Code ends what a plugin started, and all
@@ -135,7 +136,7 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep brain context`, `recall`, `scope show /projects/<slug> --json` | `hepos-brain` | exists |
 | `hep overview --env <env> [--project <slug>] --json` | panel, on open and refresh | needs a hep that has it; exit 2 leaves the rows out. One line of `hep.overview/v1`: `spending`, `approvals`, `brain` and `todo`, each with its own `state`. Only `https` addresses under `hep.dev` are opened |
 | `hep login --env <env>` | panel, after a question | exists. The panel reads the address and code from stderr (`open … and confirm the code …`) |
-| `hep install gateway --harness omp\|pi\|claude-code --env <env> [--omp-profile <profile>] --json --dry-run`, then `--yes` | panel, `--yes` after a question that lists `files` | exists |
+| `hep install gateway --harness omp\|pi\|claude-code\|opencode --env <env> [--omp-profile <profile>] --json --dry-run`, then `--yes` | panel, `--yes` after a question that lists `files` | exists |
 | `hep brain scope tree --json --env <env>` | panel (Brain setup), `brain-init` | exists. `scopes[].path` under `/projects/` are the projects to choose from; exit 5 no access |
 | `hep brain init --env <env>` | printed by `brain-init`, for the person's own terminal | hep v0.1.19 and later ask there for the project and the scopes, write the files and sync. Skipping writes nothing and exits 0 |
 | `hep brain init --project <slug> --env <env>`, then `hep brain sync --env <env>` | panel (Brain setup), after one question | exists. The panel lists what changed from `git status` |

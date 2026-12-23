@@ -80,7 +80,7 @@ with `hep.brainRecall`.
 _Avoid_: auto-recall, memory injection
 
 **Panel**:
-What `/hep` opens in Claude Code, omp and Pi: the person's hepos spending, what waits for
+What `/hep` opens in Claude Code, omp, Pi and OpenCode's terminal app: the person's hepos spending, what waits for
 them, Brain and their connections. It makes no model request by itself.
 _Avoid_: dashboard, doctor (the skill and the `hep doctor` command)
 
