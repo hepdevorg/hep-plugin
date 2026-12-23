@@ -4,7 +4,7 @@ import type { Report } from "./report.ts";
 import type { SessionUsage } from "./session-usage.ts";
 import type { Budget, Costs, Spending } from "./spend-view.ts";
 
-export const apps = { omp: "omp", pi: "Pi", "claude-code": "Claude Code" };
+export const apps = { omp: "omp", pi: "Pi", "claude-code": "Claude Code", opencode: "OpenCode" };
 
 // wait is work for the person, warn and bad are connections to repair, note is a choice, off says nothing is known.
 export type Tone = "ok" | "wait" | "warn" | "bad" | "note" | "off" | "busy";
@@ -46,6 +46,7 @@ export const gatewayStates = ["ready", "unchecked", "failed", "stale", "pending"
 export const sectionStates = ["ok", "signed_out", "unsupported", "unavailable"] as const;
 export interface Mcp {
   state: (typeof mcpStates)[number];
+  // Absent from a harness that does not count them for the panel.
   tools?: number;
   hidden?: number;
   why?: string;
@@ -56,6 +57,7 @@ export interface Mcp {
   own?: string;
   // Pi was asked to connect again and says only in its chat how that went.
   told?: boolean;
+  // Settles when there is something new to read.
   pending?: Promise<void>;
 }
 // An MCP error can quote a response with its headers. Only the kind of failure leaves here.
@@ -86,8 +88,12 @@ export interface Gateway {
   count: number;
   // unchecked: this session uses it or a sign-in is stored, and nobody tried whether it works.
   state: (typeof gatewayStates)[number];
+  // The newest answer to a message that went to a hepos model, from a harness that keeps them. away is one of another
+  // session. null when the harness could not say.
+  last?: { at: number; failed?: "budget" | "sign-in" | "model" | "other"; away?: boolean } | null;
 }
-export interface Live { mcp: Mcp; gateway: Gateway }
+// lost: the harness lost its server. What that said before does not count any more.
+export interface Live { mcp: Mcp; gateway: Gateway; lost?: boolean }
 // The next steps this harness lets the panel take. A row without one prepares its command.
 // gatewayTest: only listing the models shows whether the stored sign-in works, so the panel does that.
 // gatewayProbe: hep may try the credential it set up here, where the harness does not tell.
@@ -205,7 +211,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 const money = (n: number) => n > 0 && n < .01 ? "under $0.01" : `$${n.toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export function ago(at: number, now: number) {
   const minutes = Math.floor((now - at) / 60_000);
-  return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ago` : `${Math.floor(minutes / 1440)} days ago`;
+  return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ago` : `${plural(Math.floor(minutes / 1440), "day")} ago`;
 }
 const hour = 3_600_000;
 const quiet = { unsupported: "Not available yet", unavailable: "No answer right now" };
@@ -224,6 +230,8 @@ export interface State {
   switching?: boolean;
   // The repository's own file turns Brain off, whatever hep says about it.
   brainOff?: boolean;
+  // The harness works on another computer. The hep and the files here say nothing about that one.
+  away?: boolean;
   // When the panel began to read what it shows.
   since?: number;
   // hep is trying the Gateway's credential.
@@ -239,24 +247,30 @@ export interface State {
   notice?: string;
 }
 
-function hepmItem({ target: { server, environment, harness }, live: { mcp }, can, now }: State): Item {
-  const app = apps[harness], pi = harness === "pi";
+const lostServer = ({ harness }: Target) => `${apps[harness]} lost its server and tries to reach it again.`;
+
+function hepmItem({ target, live: { mcp, lost }, can, now }: State): Item {
+  const { server, environment, harness } = target;
+  const app = apps[harness], pi = harness === "pi", servers = harness === "opencode" ? "/mcps" : "/mcp";
+  // The harness's own list of servers does more with one that is connected.
+  const manages = harness === "claude-code" || harness === "opencode";
   // Without its /mcp, Pi would send the command to the model as a prompt.
   const gone = pi && !can.mcp ? { action: undefined, command: undefined } : {};
-  const base = { id: "hepm", label: "hepm", group: "connections" as const, command: harness === "omp" ? `/mcp test ${server}` : "/mcp" };
+  const base = { id: "hepm", label: "hepm", group: "connections" as const, command: harness === "omp" ? `/mcp test ${server}` : servers };
   const facts = [`${server} gives your agent hepos tools: Brain, Todo, Approvals, Registry and Chat.`, "hepm has its own sign-in. Its workspace is not checked here."];
+  if (lost) return { ...base, command: undefined, health: "unchecked", value: "Not known", tone: "off", detail: lostServer(target), facts };
   const last = mcp.at ?? mcp.since, old = last !== undefined && now - last >= hour;
   switch (mcp.state) {
-  case "connected": return { ...base, health: old ? "unchecked" : "fine", value: `${plural(mcp.tools ?? 0, "tool")}${mcp.at !== undefined ? `, connected ${ago(mcp.at, now)}` : old ? ", not checked lately" : " ready"}`, tone: old ? "off" : "ok", action: can.mcp ? "Reconnect" : harness === "claude-code" ? "Manage" : undefined, command: can.mcp ? undefined : base.command,
+  case "connected": return { ...base, health: old ? "unchecked" : "fine", value: mcp.tools === undefined ? "Connected" : `${plural(mcp.tools, "tool")}${mcp.at !== undefined ? `, connected ${ago(mcp.at, now)}` : old ? ", not checked lately" : " ready"}`, tone: old ? "off" : "ok", action: manages ? "Manage" : can.mcp ? "Reconnect" : undefined, command: can.mcp && !manages ? undefined : base.command,
     detail: `Connected to hepos ${environment.toUpperCase()} in this session.${mcp.hidden ? ` ${plural(mcp.hidden, "more is", "more are")} switched off in ${app}.` : ""}${pi ? " Pi does not say if the connection drops later." : ""}`, facts, ...gone };
   case "connecting": return { ...base, health: "checking", value: "Connecting…", tone: "busy", detail: `${app} is reading its tools.`, facts, command: undefined };
-  case "signed_out": return { ...base, health: "needs", value: "Signed out", tone: "warn", action: mcp.own ? "Open /mcp" : "Sign in", facts,
+  case "signed_out": return { ...base, health: "needs", value: "Signed out", tone: "warn", action: mcp.own ? `Open ${servers}` : "Sign in", facts,
     detail: mcp.own ?? "Sign in once in the browser and your agent gets hepos tools such as Brain and Todo.", ...gone };
   case "failed": return { ...base, health: "needs", value: mcp.why ?? "Could not connect", tone: "warn", action: can.mcp ? "Try again" : "Test", facts, detail: "Your agent has no hepos tools until it connects.", ...gone };
   case "off": return { ...base, health: "fine", value: `Turned off in ${app}`, tone: "off", facts, detail: mcp.why ?? "This session does not load it.",
-    command: harness === "omp" ? `/mcp enable ${server}` : "/mcp", action: "Turn on", ...gone };
-  case "other": return { ...base, health: "needs", value: "Name taken by another server", tone: "warn", facts, action: "Review", command: harness === "omp" ? "/mcp list" : "/mcp",
-    detail: `${server} points to a different address in your settings, so sign-in is blocked.`, ...gone };
+    command: harness === "omp" ? `/mcp enable ${server}` : servers, action: "Turn on", ...gone };
+  case "other": return { ...base, health: "needs", value: mcp.why ? "Its address is not known" : "Name taken by another server", tone: "warn", facts, action: "Review", command: harness === "omp" ? "/mcp list" : servers,
+    detail: mcp.why ?? `${server} points to a different address in your settings, so sign-in is blocked.`, ...gone };
   default:
     if (mcp.told) return { ...base, health: "unchecked", value: `${plural(mcp.tools ?? 0, "tool")}, see Pi's chat`, tone: "off", facts, action: "Reconnect", ...gone,
       detail: "Pi reports the result in its chat. This row changes when hepm has answered." };
@@ -275,12 +289,16 @@ export function slug(id: string, known: readonly string[]): string | undefined {
 const unread = (report: Report | undefined, id: string) => report?.checks.get(id)?.reason === "unread";
 
 // What hep found when it tried the credential of a Gateway whose harness does not tell. Undefined while nobody did.
-export function gatewayProof({ keyed, report, overview, live: { gateway }, target }: State): Pick<Gateway, "state" | "why" | "key"> | undefined {
+export function gatewayProof(state: State): Pick<Gateway, "state" | "why" | "key"> | undefined {
+  const { keyed, report, overview, live: { gateway }, target } = state;
   // Only hep knows whether Claude Code still has the settings that an answer over the credential is about.
   const key = keyed || undefined, unsure = target.harness === "claude-code" && unread(report, "gateway.config");
-  switch (report?.checks.get("gateway.catalog")?.reason) {
+  const { last } = gateway, reason = report?.checks.get("gateway.catalog")?.reason;
+  switch (reason) {
   case "unread": return;
-  case "models_listed": return unsure ? undefined : { state: "ready", key };
+  // hep's try lists the models. It does not take back what the last message got.
+  case "models_listed": if (target.harness === "opencode" && (last === null || (last?.failed && state.now - last.at < hour))) return accepted(state);
+    return unsure ? undefined : { state: "ready", key };
   case "empty": return { state: "failed", key, why: "your workspace lists no models" };
   case "missing_key": case "invalid_key": return { state: "refused", key: true };
   // Whether that is a key or hep's sign-in is what gateway.session says.
@@ -290,10 +308,46 @@ export function gatewayProof({ keyed, report, overview, live: { gateway }, targe
   // A timeout says nothing about the Gateway: hep asks Accounts in the same three seconds.
   case "service_unreachable": return { state: "unreachable", key };
   }
+  // With a key hep can try it, and that says more than any older answer.
+  if (target.harness === "opencode") return keyed && (reason === undefined || reason === "probe_not_requested") ? undefined : accepted(state);
   // Spending comes from the Gateway with hep's own sign-in, so it proves nothing about a key. With changed settings
   // hep does not say which of the two it is, and only the harness can.
   const session = report?.checks.get("gateway.session")?.reason, own = session === "uses_cli_session" || (session === "configuration_unconfirmed" && gateway.login);
   if (own && !unsure && overview?.spending?.state === "ok") return { state: "ready" };
+}
+
+// OpenCode keeps its sign-in itself, and marks one that hepos ended. Everything else that shows whether it works is an
+// answer over it: to a message, or to its Gateway plugin, which lists the models when OpenCode starts and lists them
+// again after a failure. hepos ends a sign-in that nobody used for seven days.
+const week = 168 * hour;
+function accepted({ report, overview, live: { gateway: { last } }, now }: State): Pick<Gateway, "state" | "why"> | undefined {
+  const note = report?.checks.get("gateway.catalog"), session = report?.checks.get("gateway.session");
+  const noted = (check: typeof note) => check?.age_seconds === undefined ? undefined : now - check.age_seconds * 1000;
+  const listed = noted(note), good = last && !last.failed ? last.at : undefined;
+  if (listed !== undefined && listed > (good ?? 0) && now - listed < hour) {
+    if (note!.reason === "reported_empty_catalog") return { state: "failed", why: "your workspace lists no models" };
+    if (note!.reason === "reported_catalog_failure") return { state: "failed", why: "hepos did not list them the last time" };
+  }
+  if (last === null) return { state: "unchecked", why: "OpenCode did not give its messages, so nobody can tell whether the last one failed. Press r to try again." };
+  const lists = note?.reason === "reported_models_listed";
+  // An old failure gives way to a list that hepos gave since.
+  if (last?.failed && !(lists && listed! > last.at && now - last.at >= hour)) return { state: "unchecked", why: `Your last message to a hepos model failed ${ago(last.at, now)}${last.away ? " in another session. That" : ". The"} session says why. Your next one shows if it works again.` };
+  const renewed = lists && session?.reason === "reported_signed_in" ? noted(session) : undefined;
+  const at = Math.max(good ?? 0, (lists && listed) || 0, renewed ?? 0);
+  if (!at || now - at >= week) return at ? { state: "unchecked", why: `hepos last answered OpenCode ${ago(at, now)}. Your next message to a hepos model shows if the sign-in still works.` } : undefined;
+  if (now - at < hour) return { state: "ready" };
+  if (overview?.spending?.state === "unavailable") return { state: "unchecked", why: "hepos gives no answer right now. Press r to try again." };
+  return { state: "ready", why: `hepos last answered OpenCode ${ago(at, now)}, and nothing failed since.` };
+}
+// The answer that the newest message got, when it was a refusal and nothing newer says otherwise.
+function refusal({ report, overview, live: { gateway: { last, ours, key } }, keyed, now }: State): "budget" | "sign-in" | "model" | undefined {
+  if (!ours || !last?.failed || last.failed === "other" || now - last.at >= hour) return;
+  const { failed } = last, budgets = overview?.spending?.state === "ok" ? overview.spending.budgets : [], note = report?.checks.get("gateway.catalog");
+  // Raised or begun again since.
+  if (failed === "budget" && budgets.length && budgets.every(b => b.used !== undefined && b.used < 100)) return;
+  // hep tries a key itself. A newer list came with the sign-in that the message was refused with.
+  if (failed === "sign-in" && (key || keyed || (note?.reason === "reported_models_listed" && now - (note.age_seconds ?? 0) * 1000 > last.at))) return;
+  return failed;
 }
 
 // Without any model the harness cannot work, so the next step to a hepos one is not just an offer. Claude Code always
@@ -306,13 +360,16 @@ function gatewayItem(state: State): Item {
 }
 
 function gatewayRow(state: State, stuck: boolean): Item {
-  const { target, can, report, overview } = state, proof = state.live.gateway.state === "unchecked" && !state.probing ? gatewayProof(state) : undefined;
-  const live: Gateway = { ...state.live.gateway, ...(state.live.gateway.state !== "unchecked" ? {} : state.probing ? { state: "pending" } : proof) };
+  const { target, can, report, overview, away } = state;
+  // A part of OpenCode's proof is in hep's report.
+  const asking = state.probing || (target.harness === "opencode" && !report && !away);
+  const proof = state.live.gateway.state === "unchecked" && !asking ? gatewayProof(state) : undefined;
+  const live: Gateway = { ...state.live.gateway, ...(state.live.gateway.state !== "unchecked" ? {} : asking ? { state: "pending" } : proof) };
   const used = overview?.spending?.state === "ok" ? overview.spending.usage?.models.map(m => m.model) ?? [] : [];
   const g = { ...live, model: (live.id && slug(live.id, [...live.slugs ?? [], ...used])) || live.model };
   const { harness, provider } = target;
   const app = apps[harness];
-  const login = harness === "claude-code" ? "/login" : `/login ${provider}`, picker = harness === "omp" ? "/switch" : "/model";
+  const login = harness === "opencode" ? "/connect" : harness === "claude-code" ? "/login" : `/login ${provider}`, picker = harness === "omp" ? "/switch" : harness === "opencode" ? "/models" : "/model";
   const config = report?.checks.get("gateway.config");
   const lost = g.state === "unchecked" ? unread(report, "gateway.catalog") || unread(report, "gateway.session") || (harness === "claude-code" && unread(report, "gateway.config"))
     : g.state === "missing" && unread(report, "gateway.config");
@@ -326,11 +383,24 @@ function gatewayRow(state: State, stuck: boolean): Item {
   // hep found this out, so hep tries again.
   const again = proof ? { action: "Try again", command: undefined } : { action: "Refresh", command: can.gatewayRefresh ? undefined : picker };
   const signIn = { health: "needs" as const, tone: g.ours ? "bad" as const : "warn" as const, action: "Sign in", command: can.gatewaySignIn ? undefined : login, facts };
+  if (state.live.lost) return { ...base, health: "unchecked", value: g.model ? value : "Not known", tone: "off", detail: lostServer(target), facts };
+  const choose = { action: "Choose a model", command: can.models ? undefined : picker };
+  if (harness === "opencode" && state.live.gateway.state === "unchecked" && !asking) {
+    const message = `your last message${state.live.gateway.last?.away ? " in another session" : ""}`;
+    switch (refusal(state)) {
+    case "budget": return { ...base, health: "needs", value, tone: "bad", action: "See spending", facts, detail: `hepos refused ${message}, because a budget is used up.` };
+    case "sign-in": return { ...base, ...signIn, value, detail: `hepos did not accept the sign-in with ${message}.` };
+    case "model": return { ...base, health: "needs", value, tone: "warn", ...choose, facts, detail: `hepos refused ${message}, because you cannot use this model.` };
+    }
+    // Nothing here depends on hepos, so nobody has to check it.
+    if (g.state === "unchecked" && !g.ours && !stuck) return { ...base, health: "fine", value: g.model ? `${g.model} · ${g.provider}, not hepos` : value, tone: "note", ...(g.count ? choose : {}), facts,
+      detail: `${g.model ? "This session uses a model outside hepos. " : ""}${saved}` };
+  }
   switch (g.state) {
   // A model that is not on the list any more is about to fail.
-  case "ready": return { ...base, health: g.gone ? "needs" : "fine", value, tone: g.gone ? "warn" : "ok", action: "Choose a model", command: can.models ? undefined : picker, facts,
-    detail: `${g.gone ? "Your workspace no longer lists this model. " : !g.model || g.ours ? "" : "This session uses a model outside hepos. "}${plural(g.count, "hepos model")} available.${g.key ? " It uses a workspace key, so it needs no sign-in." : ""}${changed && ` ${changed}`}` };
-  case "unchecked": return { ...base, health: "unchecked", value, tone: "off", ...(g.count ? { action: "Choose a model", command: can.models ? undefined : picker } : {}), facts,
+  case "ready": return { ...base, health: g.gone ? "needs" : "fine", value, tone: g.gone ? "warn" : harness === "opencode" && g.why ? "note" : "ok", ...choose, facts,
+    detail: `${g.gone ? "Your workspace no longer lists this model. " : !g.model || g.ours ? "" : "This session uses a model outside hepos. "}${plural(g.count, "hepos model")} available.${g.key ? " It uses a workspace key, so it needs no sign-in." : ""}${harness === "opencode" && g.ours && g.why ? ` ${g.why}` : ""}${changed && ` ${changed}`}` };
+  case "unchecked": return { ...base, health: "unchecked", value, tone: "off", ...(g.count ? choose : {}), facts,
     detail: changed ? `${changed} So hep cannot check them. ${repair}` : g.why ?? (g.ours ? "This session uses hepos, but nobody could check whether it works. Press r to try again." : `${saved} Nobody could check whether they work.`) };
   case "pending": return { ...base, health: "checking", value, tone: "busy", detail: "Checking with hepos…", facts };
   // Never signed in, and working with another provider: an offer, not a repair.
@@ -345,8 +415,9 @@ function gatewayRow(state: State, stuck: boolean): Item {
   case "failed": return { ...base, health: "needs", value, tone: g.ours ? "bad" : "warn", ...again, facts, detail: `${saved} Could not refresh: ${g.why}.` };
   case "off": return { ...base, health: g.wrong ? "needs" : "fine", value, tone: g.wrong ? "warn" : "off", detail: g.why ?? `hepos models are turned off in ${app}'s settings.`, facts };
   default:
+    if (away) return { ...base, health: "fine", value, tone: "note", detail: `hepos models are not set up in ${app} there.`, facts: [...facts, "", "To add them, run on that computer:", `hep install gateway ${flags(target)}`] };
     if (config?.state === "ok") return { ...base, health: "needs", value, tone: "warn", action: harness === "pi" ? "Reload Pi" : undefined, facts,
-      detail: `hepos models are set up. ${harness === "pi" ? "Pi loads them when it reloads." : `Restart ${app} to load them.`}` };
+      detail: `hepos models are set up. ${harness === "pi" ? "Pi loads them when it reloads." : harness === "opencode" ? "OpenCode loads them by itself. If it does not, run in a terminal: opencode service restart" : `Restart ${app} to load them.`}` };
     if (lost) return { ...base, health: "unchecked", value, tone: "off", facts, detail: "hep gave no usable answer." };
     if (config?.reason === "manifest_unreadable") return { ...base, health: "unchecked", value, tone: "off", facts, detail: "hep could not read what it installed here." };
     return { ...base, health: "fine", value, tone: "note", action: "Set up", facts,
@@ -373,7 +444,7 @@ function workspaceItem({ target, report, overview, workspaces, checkedAt, switch
     if (other && other !== current.id) {
       const name = workspaces?.find(w => w.id === other)?.name ?? "another workspace", sure = seen?.state === "ok";
       return { ...base, health: "fine", value: `${current.name} · Gateway ${sure ? "in" : "last seen in"} ${name}`, brief: [`${current.name} · Gateway: ${name}`], tone: "note", action: "Switch", facts: [`ID: ${current.id}`, ...facts],
-        detail: `hep and the Gateway have sign-ins of their own.${target.harness === "claude-code" ? "" : ` To move the Gateway to ${current.name} too, run /login ${target.provider}.`}` };
+        detail: `hep and the Gateway have sign-ins of their own.${target.harness === "claude-code" ? "" : ` To move the Gateway to ${current.name} too, run ${target.harness === "opencode" ? "/connect" : `/login ${target.provider}`}.`}` };
     }
     return { ...base, health: "fine", value: current.name, tone: "ok", action: "Switch", facts: [`ID: ${current.id}`, ...facts], detail: `You are signed in. Checked ${ago(at, now)}.` };
   }
@@ -387,7 +458,9 @@ function workspaceItem({ target, report, overview, workspaces, checkedAt, switch
 function registryItem({ target, report }: State): Item {
   const check = report?.checks.get("registry.installs");
   const kind = target.harness === "omp" ? "agents" : target.harness === "pi" ? "skills" : "skills and agents";
-  return { id: "registry", label: "Registry", group: "connections", action: "How to add", health: !report ? "checking" : check?.state === "ok" ? "fine" : check?.state === "pending" ? "needs" : "unchecked",
+  // Where the whole line does not fit.
+  const brief = target.harness === "opencode" && check?.reason === "installed" ? ["Approved ones installed"] : undefined;
+  return { id: "registry", label: "Registry", brief, group: "connections", action: "How to add", health: !report ? "checking" : check?.state === "ok" ? "fine" : check?.state === "pending" ? "needs" : "unchecked",
     value: check?.reason === "installed" ? `Approved ${kind} installed` : check?.reason === "empty" ? `No ${kind} yet` : check?.state === "pending" ? "An install did not finish" : "Not checked",
     tone: check?.reason === "installed" ? "ok" : check?.state === "pending" ? "warn" : "off",
     detail: `Add ${kind} your workspace approved.`, command: `hep install registry ${flags(target)}`, facts: [] };
@@ -564,9 +637,13 @@ function spent({ today, month, unpriced, openToday, usage: u, budgets }: Extract
 
 // Always the first block. What is not known keeps its place and says why.
 function spendItem(state: State): Item {
-  const { overview, report } = state;
+  const { overview, report, target, away } = state;
   const base = { id: "spend", label: "Spend", group: "spend" as const, action: "Details", detail: "", session: sessionLine(state) };
   const without = (value: string, brief: string, health: Health = "unchecked"): Item => ({ ...base, health, value, brief: [brief], tone: health === "checking" ? "busy" : "off" });
+  // The one place that says it. Approvals and the others have no row then.
+  if (away) return { ...without("Only known there, like approvals and Brain", "Not known from here", "unavailable"),
+    detail: `${apps[target.harness]} runs on another computer. Its spending, approvals, decisions, workspace and Brain are only known there.`,
+    facts: ["This panel does not show the ones of the hep on this computer.", "", "To see them, run on that computer:", `hep overview --env ${target.environment}`] };
   if (report?.status === "missing") return without("Install hep to see your spending", "Install hep to see it");
   if (overview === undefined) return without("Reading your spending…", "Reading…", "checking");
   if (overview === null) return without("Update hep to see your spending", "Update hep to see it");
@@ -590,8 +667,9 @@ function spendItem(state: State): Item {
 
 const order = { bad: 0, warn: 1, wait: 2, busy: 3, note: 3, ok: 3, off: 3 };
 export function describe(state: State): Hub {
-  const { target, notice } = state;
-  const items = [spendItem(state), ...overviewItems(state), brainItem(state), ...(state.lesson ? [state.lesson] : []), workspaceItem(state), gatewayItem(state), hepmItem(state), registryItem(state), ...(state.extra ? [state.extra] : [])];
+  const { target, notice, away } = state;
+  const items = away ? [spendItem(state), gatewayItem(state), hepmItem(state)]
+    : [spendItem(state), ...overviewItems(state), brainItem(state), ...(state.lesson ? [state.lesson] : []), workspaceItem(state), gatewayItem(state), hepmItem(state), registryItem(state), ...(state.extra ? [state.extra] : [])];
   // Nobody waits for ever: what has not answered by now is not known.
   if (state.since !== undefined && state.now - state.since >= patience) for (const item of items) if (item.health === "checking") item.health = "unchecked";
   // A budget that runs out is worth a color, not a repair: it keeps its place on top.
@@ -603,8 +681,8 @@ export function describe(state: State): Hub {
   // Without anything to do, a budget that runs out is the news.
   const spend = items[0]!, { limit } = spend;
   return {
-    env: target.environment.toUpperCase(), scope: target.harness === "omp" ? `omp profile ${target.profile}` : apps[target.harness], notice,
-    headline: needs.length ? `${plural(needs.length, "thing needs", "things need")} you` : limit ?? (loading ? "Checking…" : unknown ? `Not checked: ${unknown}` : "Nothing needs you"),
+    env: target.environment.toUpperCase(), scope: target.harness === "omp" ? `omp profile ${target.profile}` : `${apps[target.harness]}${away ? " on another computer" : ""}`, notice,
+    headline: needs.length ? `${plural(needs.length, "thing needs", "things need")} you` : limit ?? (loading ? "Checking…" : unknown ? `Not checked: ${unknown}` : `Nothing needs you${away ? ` in ${apps[target.harness]}` : ""}`),
     tone: needs[0]?.tone ?? (limit ? spend.tone : loading ? "busy" : unknown ? "off" : "ok"),
     items: [...rest("spend"), ...needs, ...rest("glance"), ...rest("connections")],
     start: needs[0]?.id ?? "spend",

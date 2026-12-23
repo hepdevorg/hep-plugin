@@ -96,7 +96,8 @@ For requested missing installs or a deliberate change of picks, use the `/skill:
 
 Brain is optional. Check for `.brain.yaml` at the current git root. With `enabled: false` in it Brain is
 turned off there on purpose: report that and skip the rest of this Brain check. Otherwise, with permission, use
-`hep brain sync --check --env qa` there (exit 4: out of date). Rendered instructions may be
+`hep brain sync --check --env qa` there (exit 4: out of date; exit 6: refused, for example because two
+Brain entries put the same file: read hep's message and don't rerun sync). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `/skill:hep-qa-brain-init` skill.
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
