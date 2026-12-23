@@ -21,6 +21,7 @@
     },
     {
       "name": "hep-qa",
+      "version": "0.6.0-qa",
       "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
       "source": "./omp/hep-qa",
       "category": "development",
