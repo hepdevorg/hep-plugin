@@ -95,7 +95,7 @@ shadowed; don't claim they loaded. For opt-in use the `/hep-brain-init` skill.
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
-Compare 0.5.1 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
+Compare 0.6.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
 If behind: `cursor-agent plugin marketplace update hepos`, then restart Cursor CLI and check `hep` in `/plugin` (for `--plugin-dir`, run `git pull --ff-only` in the checkout and restart instead).
 
 ## Report

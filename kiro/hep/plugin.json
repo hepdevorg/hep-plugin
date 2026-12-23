@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "hep",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "hepos in Kiro: hepm's tools including Brain and built-in skills that teach the agent hepos, set up through the hep command.",
   "author": {
     "name": "hepdevorg",
