@@ -47,7 +47,7 @@ function fixture(t, { live = connected, actions = {}, target = omp, answer = ove
   writeFileSync(join(bin, "hep"), `#!/bin/sh
 d='${cwd}'; echo "$@" >> $d/log; current=$(cat $d/current)
 case "$1 $2" in
-"overview "*) [ -f $d/slow ] && sleep 2; [ -f $d/overview ] || exit $(cat $d/overviewcode 2>/dev/null || echo 2); cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
+"overview "*) [ -f $d/slow ] && sleep 2; while [ -f $d/held ]; do sleep .05; done; [ -f $d/overview ] || exit $(cat $d/overviewcode 2>/dev/null || echo 2); cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
 "doctor "*) probe=''; case " $* " in *" --probe "*) probe=',{"id":"cli.workspace","state":"ok","reason":"authenticated","source":"accounts","workspace_id":"'$current'"}';; esac
  echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"${target.harness}",${target.profile ? `"profile":"${target.profile}",` : ""}"environment":"qa","checks":['"$(cat $d/checks)$probe"']}';;
 "workspaces list") for w in ${acme}:Acme ${beta}:Beta; do id=\${w%%:*}; now=false; [ $id = $current ] && now=true; list="$list\${list:+,}{\\"id\\":\\"$id\\",\\"name\\":\\"\${w#*:}\\",\\"current\\":$now}"; done; echo "{\\"env\\":\\"qa\\",\\"workspaces\\":[$list]}";;
@@ -634,12 +634,12 @@ test("every row works while a slow service holds up a refresh", async t => {
   const f = fixture(t);
   const done = f.open();
   await f.until(/Approvals +2/); await f.focus("Spend");
-  f.put("slow", "");
+  f.put("held", "");
   f.press("r"); await f.until(/Refreshing/);
   f.press("enter"); await f.until(/hepos\n +Month +\$45\.60/);
   f.press("esc"); await f.until(/At a glance/);
   f.press("r"); // Still the same refresh.
-  await sleep(100);
+  rmSync(join(f.root, "../held")); await f.until(/^(?![^]*Refreshing)/);
   assert.equal(f.log().match(/^overview/gm).length, 2);
   f.press("esc"); await done;
 });
