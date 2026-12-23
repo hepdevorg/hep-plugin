@@ -1,5 +1,4 @@
 {
-  "modules": ["./panel.ts"],
   "hooks": {
     "UserPromptSubmit": [
       {

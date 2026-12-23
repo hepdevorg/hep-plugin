@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { describe, readOverview } from "../src/scripts/hub.ts";
 import { inks, signs } from "../src/scripts/ink.ts";
 import { registerPanel } from "../src/scripts/panel.ts";
+import { text } from "../src/scripts/panel-state.ts";
 import { view } from "../src/scripts/panel-view.ts";
 import { sessionUsage } from "../src/scripts/session-usage.ts";
 
@@ -1005,4 +1006,8 @@ test("a lesson that could not start is offered again on refresh, a saved one sta
   f.press("r"); await sleep(200);
   assert.match(f.shown(), /Recorded · Provisional/);
   f.press("esc"); await done;
+});
+
+test("text from outside keeps no control sequence", () => {
+  assert.equal(text("\x1b[31mred\x1b]8;;https://x\x07link\x1b\\ \u202eend\n\x9b1m"), "redlink  end");
 });

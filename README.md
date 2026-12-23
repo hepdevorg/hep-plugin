@@ -78,30 +78,6 @@ refuses it in `claude -p`, subagents included. To allow it, add `Bash(hep brain 
 `permissions.allow` in your user settings, or `Bash(~/.local/bin/hep brain recall *)` where `hep` is not on
 `PATH`. It only reads.
 
-`/hep` (`/hep-qa` on QA) opens a panel beside the transcript, or above the prompt in a narrower terminal,
-without a model turn: workspace, hep sign-in, Gateway and model, hepm, Registry, Brain reads and updates,
-opened on the one thing to repair. Add `doctor`, `setup`, `workspace`, `registry` or `brain` to jump to a
-section. In the terminal, arrow keys move, Enter reviews, Esc goes back one level, `r` refreshes and `v`
-verifies workspace access with permission. Switching the CLI workspace asks first and affects every CLI
-terminal in that environment, not the Gateway or hepm grants. A switch you cancel midway can still happen:
-the panel then forgets the workspace, and neither verifies nor switches again until hep ends. A prepared
-command such as `/mcp` is never submitted and never replaces a draft. Nothing the panel shows is sent to the
-model.
-
-The panel is an optional [mod](https://code.claude.com/docs/en/plugins/mods/overview), code that runs in
-Claude Code with your permissions; `claude plugin validate` on the plugin lists what it calls. It needs
-Claude Code 2.1.337 or later; 2.1.333 to 2.1.336, and `claude -p`, print the same facts as text that Claude
-does not read. Where mods are off (an older version, `disableAllHooks`, `--safe-mode`, `--bare`, or your
-organization's policy) there is no `/hep`, and Claude Code can take that text as an ordinary prompt. The
-skills keep working, and `/hep:doctor` or `hep doctor --harness claude-code --env prod` in a terminal
-answers the same question. Anthropic documents panels for the Desktop app's local sessions and for the VS
-Code extension 2.1.299 or later, where you click instead of pressing keys; we have tested the terminal.
-Desktop's WSL sessions load no plugins.
-
-After `/plugin update hep@hepos` run `/reload-plugins`: the panel, skills and hooks are the new
-version's and the conversation goes on. Settings that `hep install` changes need neither that nor a
-restart: Claude Code applies them to the running session, except the default model (use `/model`).
-
 ### omp
 
 omp installs the same marketplace natively, from a shell:
@@ -720,7 +696,6 @@ src/                              the Plugin source; edit only here
   plugin.json                       hep's Claude Code manifest: name and version
   omp-marketplace.json              the omp catalog, without sources and versions
   hooks/hooks.json                  Claude Code's hooks
-  hooks/panel.ts                    Claude Code's /hep panel (a template)
   scripts/                          session-start, the Brain line (brain-line, subagent), task recall, the commit note, brain-decline (Claude Code only)
   extension.ts                      the omp and Pi extension (a template). scripts/hub.ts words their panel, panel-view.ts draws it, panel.ts runs its steps; only omp gets lesson.ts
   opencode.ts                       the OpenCode plugin's server part (a template)
@@ -759,8 +734,7 @@ for omp, `pi/<plugin>` for Pi, `opencode/<plugin>` for OpenCode, `codex/<plugin>
 `env`, `scripts/session-start` and the skills, and except in Pi, OpenCode, Kiro and Antigravity its
 `.mcp.json` (hepm at the environment's URL, in Codex named `hepm` or `hepm-qa`); for
 Claude Code also `.claude-plugin/plugin.json` (`hep-qa`'s named `hep-qa` and without a `version`, so
-Claude Code follows `main` by commit SHA), `hooks/hooks.json`, the panel `hooks/panel.ts` with the report
-reader and wording it shares with omp and Pi, and `brain-decline`; for omp and Pi
+Claude Code follows `main` by commit SHA), `hooks/hooks.json` and `brain-decline`; for omp and Pi
 `package.json` and the extension `<plugin>.ts`; for OpenCode `package.json` and `server.ts` from
 `src/opencode.ts`; for Codex `.codex-plugin/plugin.json` (from `src/plugin.json`, `hep-qa`'s without a
 `version`) and `hooks/hooks.json`; for Kiro the Agent Plugins 1.1 `plugin.json`
@@ -781,7 +755,7 @@ Own skills are templates. `{{name}}` is replaced by a value of the plugin being 
 Cursor CLI, Hermes and OpenClaw), `brain_guidance` (the system prompt text of Hermes and OpenClaw),
 `hepm` (the server as the harness names it), `hepm_url`, `hepm_sign_in`, `accounts_console` (hepos
 Accounts' console origin), `provider` (the Gateway's
-model provider, `hep` or `hep-qa-infra`), `gateway_prod` and `gateway_qa` (the Gateways' origins), `data` (the session start's
+model provider, `hep` or `hep-qa-infra`), `data` (the session start's
 data directory), `harness_config` and `plugin_update`, except in Kiro and Antigravity `registry_kinds`,
 in Pi and OpenCode `gateway_target` and `gateway_module`, in omp, Pi, Cursor CLI, Hermes and OpenClaw
 `registry_flag`, and in Copilot CLI, Cursor CLI, Kiro and
@@ -848,7 +822,7 @@ make check   # the plugins are current, scripts/validate, tests/run, perl -c and
 ```
 
 `tests/run` runs the hook against fake `hep` executables and local git repositories, with no network,
-loads the omp and Pi extensions, the OpenCode plugin and the Claude Code panel into fake APIs, and tests the generator, `scripts/validate`
+loads the omp and Pi extensions and the OpenCode plugin into fake omp, Pi and OpenCode APIs, and tests the generator, `scripts/validate`
 (against a fake `claude`) and the release flow. It needs `python3`, `perl`, `git` and Node.js 22.18 or
 later. `tests/run tests/<file>.sh` runs one file. Set `HERMES_PYTHON` to the Python of a Hermes Agent
 1.0.8 install to also load the plugins in the real Hermes; without it, as in CI, those tests are skipped.

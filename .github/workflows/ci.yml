@@ -15,7 +15,7 @@ concurrency:
 
 env:
   CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-  CLAUDE_CODE_VERSION: 2.1.353
+  CLAUDE_CODE_VERSION: 2.1.309
 
 jobs:
   validate:

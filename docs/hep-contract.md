@@ -46,14 +46,12 @@ Do not print raw subprocess output, credentials, private paths or sign-in links.
   Kiro and Antigravity have diagnostics but no Gateway or Registry installer; Cursor CLI has no
   Gateway installer.
 
-Claude Code's panel runs only `hep doctor`, with `--probe` after a question, `hep workspaces list`,
-`hep version --json --check` and, after a second question, `hep workspaces use <id>`. The omp and Pi panel
-runs `hep doctor` and `hep overview` when it opens, and the commands marked "omp and Pi panel" below when
-the person chooses them. `src/scripts/report.ts` lists the checks they read, with every state, reason
-and source of each. They ignore a check that is not listed and refuse a report that gives a listed one an
-unlisted value, so a new value needs a plugin release first.
+The omp and Pi panel runs `hep doctor` and `hep overview` when it opens, and the commands marked "omp and Pi
+panel" below when the person chooses them. `src/scripts/report.ts` lists the checks they read, with every
+state, reason and source of each. They ignore a check that is not listed and refuse a report that gives a
+listed one an unlisted value, so a new value needs a plugin release first.
 
-Every panel stops hep with one SIGTERM and never SIGKILL. The omp and Pi panel does not read a workspace
+The panel stops hep with one SIGTERM and never SIGKILL. It does not read a workspace
 again while a `workspaces use` it stopped is still running.
 
 ### GitHub Copilot CLI

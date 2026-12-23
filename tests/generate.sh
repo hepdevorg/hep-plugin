@@ -22,12 +22,6 @@ check 'generate: hep has src/plugin.json; hep-qa is named hep-qa, has no version
 check 'generate: plugins/hep keeps the reload-models skill' [ -f "$tree/plugins/hep/skills/reload-models/SKILL.md" ]
 check 'generate: plugins/hep-qa keeps the reload-models skill' [ -f "$tree/plugins/hep-qa/skills/reload-models/SKILL.md" ]
 
-check 'plugins/hep-qa: the optional panel is one module beside the settings hooks, for its own environment' \
-  eq "$(json_field "$tree/plugins/hep-qa/hooks/hooks.json" '(j["modules"], "SessionStart" in j["hooks"])'):$(grep -cE 'environment: "qa".*server: "plugin:hep-qa:hepm"' "$tree/plugins/hep-qa/hooks/panel.ts")" \
-  "(['./panel.ts'], True):1"
-check 'plugins/hep: the panel compares plugin releases with its own' \
-  grep -q "loaded: string | undefined = \"$(json_field "$tree/src/plugin.json" 'j["version"]')\"" "$tree/plugins/hep/hooks/panel.ts"
-
 # --- Every plugin -----------------------------------------------------------------------
 
 built_in=$(sed -n 's/^skill hepos-\(.*\)$/hepos-\1 \1/p; s/^skill \(.*\)$/\1/p' "$tree/src/skills.lock" | tr '\n' ' ')
@@ -164,7 +158,7 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
   done
   check "$plugin_dir: each skill's frontmatter name is its folder name" eq "$misnamed" ''
   leftover=''
-  for file in "$dir"/*.ts "$dir"/hooks/*.ts "$dir"/*.js "$dir"/*.py "$dir"/*.json "$dir"/*.yaml "$dir"/provider/* "$dir"/skills/*/SKILL.md; do
+  for file in "$dir"/*.ts "$dir"/*.js "$dir"/*.py "$dir"/*.json "$dir"/*.yaml "$dir"/provider/* "$dir"/skills/*/SKILL.md; do
     folder=$(basename "$(dirname "$file")")
     case " $built_in " in *" $folder "* | *" ${folder#hep-} "* | *" ${folder#hep-qa-} "*) continue ;; esac
     [ ! -f "$file" ] || ! grep -q '{{' "$file" || leftover="$leftover $file"
