@@ -1,12 +1,13 @@
 // Draws the omp and Pi panel in the harness's own theme and turns keys into choices.
 import { inks, type Theme } from "./ink.ts";
 import { layout, matching, type Model, type Page } from "./panel-layout.ts";
-import { fit, type Cells } from "./panel-state.ts";
+import { fit, text, type Cells } from "./panel-state.ts";
 
 export { matching };
 export type { Model, Option, Page } from "./panel-layout.ts";
 type Keys = { keysFor?(action: string): string[]; getKeys?(action: string): string[] };
-type Terminal = { requestRender(): void; size?(): { rows: number }; terminal?: { rows: number } };
+// omp lends the terminal to a program with suspend. Pi stops and starts.
+type Terminal = { requestRender(force?: boolean): void; size?(): { rows: number }; terminal?: { rows: number }; suspend?<T>(work: () => Promise<T>): Promise<T>; stop?(): void; start?(): void };
 type Factory = (terminal: Terminal, theme: Theme, keys: Keys, done: (result: "close") => void) => {
   render(width: number): string[]; handleInput(data: string): void; invalidate(): void; dispose(): void;
 };
@@ -24,6 +25,35 @@ function chord(data: string): string {
   if (!m || +m[1] > 0x10ffff) return data;
   const name = String.fromCodePoint(+m[1]);
   return m[2] === "5" ? `ctrl+${name}` : !m[2] || m[2] === "1" ? chord(name) : data;
+}
+
+// The address on a screen of its own, which the terminal wraps by itself: only then is a selection over several lines
+// one address again. Nothing of it stays on the screen or in the scrollback.
+async function alone(terminal: Terminal, model: Model, page: Page, signal: AbortSignal) {
+  const { stdin, stdout } = process, render = model.render;
+  const show = async () => {
+    const { promise, resolve } = Promise.withResolvers<void>(), end = () => resolve();
+    model.render = () => { if (model.page !== page) end(); };
+    signal.addEventListener("abort", end, { once: true });
+    stdout.write(`\x1b[?1049h\x1b[2J\x1b[H${page.busy && page.head ? `${text(page.head)}\r\n\r\n` : ""}Open the address below.\r\n\r\n${text(page.address!.url)}\r\n\r\nEnter Back`);
+    stdin.setRawMode?.(true);
+    stdin.once("data", end);
+    stdin.resume();
+    try { await promise; } finally {
+      stdin.off("data", end);
+      stdin.pause();
+      stdin.setRawMode?.(false);
+      signal.removeEventListener("abort", end);
+      stdout.write("\x1b[?1049l");
+      model.render = render;
+    }
+  };
+  if (terminal.suspend) await terminal.suspend(show);
+  else {
+    terminal.stop?.();
+    try { await show(); } finally { terminal.start?.(); }
+  }
+  terminal.requestRender(true);
 }
 
 export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
@@ -51,6 +81,8 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
         const { page, hub } = model;
         if (page) {
           if (esc.includes(key) || (key === "left" && page.filter === undefined)) return page.done();
+          if (page.address && key === "c") return page.address.copy();
+          if (page.address && key === "a") return void alone(terminal, model, page, signal);
           if (page.busy) return;
           const options = matching(page);
           if (down.includes(key) || up.includes(key)) {

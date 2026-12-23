@@ -1,11 +1,11 @@
 // /hep-qa in Claude Code: the panel omp and Pi have, drawn in a pane of Claude Code's own. Optional: where mods
 // are off, Claude Code skips this file and the rest of the plugin works. Claude Code reads $ calls from the source,
 // so $ is never stored or renamed.
-import type { EngineInterface, EventOf, On } from "claude-code";
-import { after, brainProject, claudeActions, claudeCheckout, claudeExtra, startHep, unfinished, type Session } from "../scripts/claude-host.ts";
+import type { EngineInterface, EventOf, On, RenderSurface } from "claude-code";
+import { after, brainProject, claudeActions, claudeCheckout, claudeExtra, copy, startHep, unfinished, type Session } from "../scripts/claude-host.ts";
 import { deferred, hepTools } from "../scripts/hep-tools.ts";
 import { brandName, inks, type Role, type Span } from "../scripts/ink.ts";
-import { layout, matching, type Layout, type Model, type Page, type Row } from "../scripts/panel-layout.ts";
+import { layout, matching, type Address, type Layout, type Model, type Page, type Row } from "../scripts/panel-layout.ts";
 import { graphemes, sections } from "../scripts/panel-state.ts";
 import { createPanel, type PanelContext } from "../scripts/panel-steps.ts";
 
@@ -25,7 +25,7 @@ const cells = (s: string) => /^[ -~]*$/.test(s) ? s.length : graphemes(s).reduce
 const colors: Record<Exclude<Role, "hepos">, string> = { focus: "suggestion", quiet: "inactive", faint: "subtle", ok: "success", warn: "warning", bad: "error", byok: "ide" };
 const green: Record<string, string> = { dark: "#86d489", "dark-daltonized": "#86d489", light: "#008e32", "light-daltonized": "#008e32" };
 
-interface Shown { model: Model; screen: Layout; brand: string; page?: Page; scrolled: string; terminal: boolean; close(): void }
+interface Shown { model: Model; screen: Layout; brand: string; page?: Page; scrolled: string; surface: RenderSurface; low: boolean; settled: boolean; close(): void }
 let shown: Shown | undefined;
 let drawn = deferred<void>();
 let interactive = false;
@@ -43,20 +43,35 @@ async function show($: EngineInterface): Promise<(model: Model, signal: AbortSig
       resolve();
       void $.ui.close({ id: PANE }).catch(() => {});
     };
-    model.render = () => { $.ui.invalidate("ui.render"); };
+    model.render = () => {
+      // An address below the panel needs the lines that the panel has.
+      const low = model.page?.address?.shown === "below";
+      if (shown?.model === model && shown.low !== low) {
+        shown.low = low;
+        shown.settled = false;
+        void $.ui.open({ ...pane, rows: low ? 3 : pane.rows }).catch(() => {});
+      }
+      $.ui.invalidate("ui.render");
+    };
     model.close = close;
     signal.addEventListener("abort", close, { once: true });
     // A theme that follows the terminal tells neither light nor dark. Its own green is readable on both.
-    shown = { model, screen: layout(cells, ink), brand: green[String(theme)] ?? "success", scrolled: "", terminal: true, close };
+    shown = { model, screen: layout(cells, ink), brand: green[String(theme)] ?? "success", scrolled: "", surface: "terminal", low: false, settled: false, close };
     drawn.resolve();
     model.render();
   });
 }
 
 function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" }, now: Shown) {
-  const { Box, Button, Input, Text } = $.ui.resolve(e);
+  const { Box, Button, Input, Link, Text } = $.ui.resolve(e);
   const { bodyColumns: width, scroll: { bodyRows: height } } = e.props;
-  const { model, screen, brand } = now, { page } = model, terminal = now.terminal = e.surface === "terminal";
+  const { model, screen, brand } = now, { page } = model, terminal = e.surface === "terminal", address = page?.address;
+  now.surface = e.surface;
+  // The lines below a pane above the prompt are known once that pane is low.
+  if (now.low && !now.settled && (height <= 3 || !terminal || e.props.placement === "dock")) {
+    now.settled = true;
+    model.render();
+  }
   // A pane keeps its scroll across pages and sizes: each has to open on its first line.
   const size = `${width}x${height}`;
   if (now.page !== page || now.scrolled !== size) {
@@ -79,10 +94,23 @@ function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" 
     const label = row.line.map(([s]) => s).join("").trim();
     return Box({ key: `line-${i}`, children: row.id !== undefined ? [button(`row-${row.id}`, label || "Choose", press(row.id), spans(row.line))] : row.line.length ? spans(row.line) : [Text({ children: [" "] })] });
   };
+  // An address inside is one text for the same reason as below. A part of it would be a trap.
+  const room = address ? height - 1 - Math.ceil(address.url.length / width) : 0;
+  const body = page && address?.shown === "inside" ? [
+    ...(page.head && room !== 0 ? [Text({ bold: true, children: [page.head] })] : []),
+    ...(room < 0 ? [Text({ children: ["Make this window larger to see the address."] }), Text({ color: colors.quiet, children: ["a Hide"] })]
+      : [Text({ children: ["Open the address below.   ", Text({ color: colors.quiet, children: ["a Hide"] })] }), Text({ children: [Link({ href: address.url })] })]),
+  ] : screen.pane(model, width, height).map(line);
   // Another app has no keys for these. In the terminal the last line names the keys.
-  const extra = terminal ? [] : page ? [...(page.spending ? page.options ?? [] : []).map(o => button(`choice-${o.id}`, o.label, press(o.id))), button("back", page.busy ? "Cancel" : "Back", () => page.done())]
+  const extra = terminal ? [] : page ? [...(page.spending ? page.options ?? [] : []).map(o => button(`choice-${o.id}`, o.label, press(o.id))), ...(address ? [button("show", address.shown ? "Hide address" : "Show address", () => reveal(model, address)), ...(address.copied ? [button("copy", "Copy again", () => address.copy())] : [])] : []),
+    button("back", page.busy ? "Cancel" : "Back", () => page.done())]
     : [button("details", "Details", () => model.more(model.focus)), button("refresh", "Refresh", () => model.refresh())];
-  return Box({ flexDirection: "column", children: [...screen.pane(model, width, height).map(line), ...(extra.length ? [Box({ flexDirection: "row", columnGap: 2, children: extra })] : [])] });
+  return Box({ flexDirection: "column", children: [...body, ...(extra.length ? [Box({ flexDirection: "row", columnGap: 2, children: extra })] : [])] });
+}
+
+function reveal(model: Model, address: Address) {
+  address.shown = address.shown ? undefined : "below";
+  model.render();
 }
 
 // The keys omp's panel has. Those not named here are Claude Code's, such as the pane's own scrolling.
@@ -91,6 +119,8 @@ function key(now: Shown, name: string, shift = false): boolean {
   const step = name === "down" || (name === "tab" && !shift) ? 1 : name === "up" || name === "tab" ? -1 : 0;
   if (page) {
     if (name === "escape" || (name === "left" && page.filter === undefined && !page.options?.some(o => o.id === "no"))) { page.done(); return true; }
+    if (page.address && name === "c") { page.address.copy(); return true; }
+    if (page.address && name === "a") { reveal(model, page.address); return true; }
     // Tab never leaves the choices: Claude Code would highlight one that Enter does not choose.
     if (page.busy) return name === "tab";
     const options = matching(page), by = step || (page.filter === undefined && page.options?.some(o => o.id === "no") ? name === "right" ? 1 : name === "left" ? -1 : 0 : 0);
@@ -116,7 +146,7 @@ function key(now: Shown, name: string, shift = false): boolean {
 // Claude Code has a highlight of its own, and presses what it is on. In the terminal the panel's choice is the only
 // one, so that highlight stays off. In another app it is the only one, so the choice follows it.
 function follows(now: Shown, element: string | undefined): boolean {
-  if (now.terminal) return false;
+  if (now.surface === "terminal") return false;
   const { model } = now, { page } = model, id = element?.replace(/^(?:row|choice)-/, "");
   if (id === undefined || id === element) return true;
   if (!page) model.focus = id;
@@ -139,7 +169,7 @@ export function register(on: On) {
     const hep = hepTools(run);
     // One panel for the whole session: it remembers a switch that hep has not finished.
     ({ open } = createPanel<Context>({ registerCommand() {} }, "hep-qa", target, claudeActions<Context>($, target, gateways, session), {
-      hep, diagnose: hep.diagnose, checkout: claudeCheckout($), delay: ms => after($, ms), unfinished: () => unfinished($), show: async ({ placed }) => placed ? show($) : undefined,
+      hep, diagnose: hep.diagnose, checkout: claudeCheckout($), delay: ms => after($, ms), copy: text => copy($, text, shown?.surface ?? "terminal"), unfinished: () => unfinished($), show: async ({ placed }) => placed ? show($) : undefined,
     }, { project: cwd => brainProject($, cwd), extra: claudeExtra<Context>($, target, loaded, run) }));
     // Taken by a command of the person's own: theirs stays.
     await $.command.register({
@@ -193,6 +223,24 @@ export function register(on: On) {
   on("ui.close", ($, e, next) => {
     if (e.id === PANE) shown?.close();
     return next(e);
+  });
+
+  // Below the panel's frame, and one text: a selection over its lines is then one address again.
+  on("ui.render", { component: "AbovePrompt" }, ($, e, next) => {
+    const address = shown?.model.page?.address;
+    if (!shown || !address?.shown) return next(e);
+    // Where it does not fit, or the person folded this place away, it goes into the panel.
+    const fits = !e.props.isCollapsed && 1 + Math.ceil(address.url.length / e.props.bodyColumns) <= e.props.maxRows;
+    if (address.shown === "below" && shown.settled && !fits) {
+      address.shown = "inside";
+      shown.model.render();
+    }
+    if (address.shown === "inside") return next(e);
+    const { Box, Link, Text } = $.ui.resolve(e);
+    return Box({ flexDirection: "column", children: [
+      // Claude Code puts its own mark on the first row.
+      Text({ children: [" "] }), Text({ children: [Link({ href: address.url })] }),
+    ] });
   });
 
   on("ui.render", { component: "Pane" }, ($, e, next) => e.requestId === PANE && shown ? draw($, e, shown) : next(e));

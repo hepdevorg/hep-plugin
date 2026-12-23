@@ -7,12 +7,23 @@ import { clip, length, summary, table, type Spending } from "./spend-view.ts";
 
 // keep leaves things as they are: a search never finds it.
 export interface Option { id: string; label: string; note?: string; keep?: boolean }
+// An address to open by hand. It is long, so it is in the clipboard, and shown only when asked for.
+export interface Address {
+  url: string;
+  // What became of the copy. Empty until that is known.
+  words: string;
+  copied: boolean;
+  copy(): void;
+  // Where it stands now: below the panel, or in it where there is no room below.
+  shown?: "below" | "inside";
+}
 // One step over the panel: a question, a list to pick from, facts, or work under way.
 export interface Page {
   title: string;
   head?: string;
   tone?: Tone;
   lines?: string[];
+  address?: Address;
   options?: Option[];
   // The spending, in place of a heading and lines.
   spending?: Spending;
@@ -67,6 +78,10 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     while (cells(line()) > width && kept.length > 1) kept.splice(-2, 1);
     return kept.flatMap(([key, does], i): Line => [...(i ? [["   "] as Span] : []), [key, undefined, true], [" "], muted(does)]);
   };
+  const aid = ({ address }: Page) => !address ? "" : address.shown ? "Open the address below." : address.words;
+  // Esc comes last and never goes. Next to go is copying, which the panel did by itself.
+  const keys = ({ address }: Page, ...own: [string, string][]): [string, string][] =>
+    [...(address ? [["a", address.shown ? "Hide address" : "Show address"], ...(address.copied ? [["c", "Copy again"]] : [])] as [string, string][] : []), ...own];
   // One row: its shape, signpost and name, then what it says.
   const row = (item: Item, active: boolean, width: number, name: number, line?: Line): Row => {
     const room = width - 4 - name;
@@ -163,7 +178,7 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const lines: Row[] = [crumb(model, page, width), ...air];
     const head = page.head ? wrap(text(page.head), width - 2, cells) : [];
     lines.push(...head.map((s, i) => plain([...(i ? [["  "]] as Line : [mark(page.busy ? "busy" : page.tone ?? "note"), [" "]] as Line), [s, undefined, true]])));
-    const facts: Line[] = page.spending ? table(page.spending, marks[page.tone ?? "ok"][1], width - 4, cells, ink).map(line => clip(line, width - 4, cells)) : (page.lines ?? []).flatMap(line => line ? wrap(text(line), width - 2, cells) : [""]).map(line => [[line]]);
+    const facts: Line[] = page.spending ? table(page.spending, marks[page.tone ?? "ok"][1], width - 4, cells, ink).map(line => clip(line, width - 4, cells)) : [...(page.lines ?? []), ...(aid(page) ? [...(page.lines?.length ? [""] : []), aid(page)] : [])].flatMap(line => line ? wrap(text(line), width - 2, cells) : [""]).map(line => [[line]]);
     const options = matching(page);
     const listed = page.spending ? 0 : options.length;
     const index = page.index = Math.max(0, Math.min(page.index ?? 0, options.length - 1));
@@ -180,10 +195,10 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
       const top = Math.max(0, Math.min(index - Math.floor(most / 2), options.length - most));
       for (const [i, option] of options.slice(top, top + most).entries()) lines.push(choice(option, top + i === index, width));
     }
-    const keys: [string, string][] = page.busy ? [["Esc", "Cancel"]] : options.length > 1 || page.filter !== undefined ? [["↑↓", "Move"], ["⏎", "Choose"], ["Esc", "Back"]]
-      : options.length ? [["⏎", options[0]!.label], ["Esc", "Back"]] : [["Esc", "Back"]];
-    if (maxScroll) keys.splice(-1, 0, ["PgDn", "More"]);
-    lines.push(...air, plain(footer(keys, width)));
+    const hints = page.busy ? keys(page, ["Esc", "Cancel"]) : options.length > 1 || page.filter !== undefined ? [["↑↓", "Move"], ["⏎", "Choose"], ["Esc", "Back"]]
+      : options.length ? [["⏎", options[0]!.label], ["Esc", "Back"]] : keys(page, ["Esc", "Back"]);
+    if (maxScroll) hints.splice(-1, 0, ["PgDn", "More"]);
+    lines.push(...air, plain(footer(hints as [string, string][], width)));
     // A long heading gives way to the choices under it.
     return { rows: lines.length > height ? [lines[0]!, ...lines.slice(lines.length - height + 1)] : lines, scroll: first, maxScroll, whole: lines.length <= height && !maxScroll && listed <= most };
   };
@@ -245,16 +260,16 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const { short, busy } = page, said = page.lines ?? [], asks = page.options?.some(o => o.id === "no");
     // A title says what is asked. On other pages the heading says what is known.
     const lead = short?.lead ?? ((room: number) => fit(text(asks ? page.title : page.head ?? page.title), room, cells));
-    const does = short?.effect ?? said[0] ?? "";
+    const aided = aid(page), does = aided || (short?.effect ?? said[0] ?? "");
     const effects = does ? split(does) : [];
     const rest: Line[] = page.spending ? table(page.spending, marks[page.tone ?? "ok"][1], width, cells, ink).map(line => clip(line, width, cells))
-      : (short?.rest ?? (short ? said.filter(s => s !== does) : said.slice(1))).flatMap(split).map(s => [[s, "quiet"]]);
+      : (short?.rest ?? (short ? said.filter(s => s !== does) : aided ? said : said.slice(1))).flatMap(split).map(s => [[s, "quiet"]]);
     const options = page.options ?? [], order = [...options.filter(o => o.id === "no"), ...options.filter(o => o.id !== "no")];
     const chosen = options[Math.max(0, Math.min(page.index ?? 0, options.length - 1))]?.id;
     const choices = order.map(o => ({ id: o.id, label: `[ ${fit(text(o.label), width - 8, cells)} ]`, on: o.id === chosen }));
     // Side by side where they fit, or else one under the other.
     const across = choices.reduce((n, c) => n + cells(c.label) + 4, 0) <= width;
-    const buttons: Row[] = busy ? [plain(footer([["Esc", "Cancel"]], width))] : !choices.length ? [] : across ? [{ line: [], choices }] : choices.map(c => ({ line: [], choices: [c] }));
+    const buttons: Row[] = busy || page.address ? [plain(footer(keys(page, ["Esc", busy ? "Cancel" : "Back"]), width))] : !choices.length ? [] : across ? [{ line: [], choices }] : choices.map(c => ({ line: [], choices: [c] }));
     const most = Math.max(2, height - buttons.length - effects.length);
     // The names in the question get the most cells they can have. Halving finds it: one cell at a time is slow.
     let asked = wrap(lead(width * most, cells), width, cells);

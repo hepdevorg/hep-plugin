@@ -1,7 +1,8 @@
 // How Claude Code's mod starts hep, reads files and takes the panel's steps. Claude Code finds every $ call in the
 // source, so $ is only ever passed to a function of its own, never stored.
-import type { EngineInterface } from "claude-code";
+import type { EngineInterface, RenderSurface } from "claude-code";
 import type { Checkout } from "./brain-setup.ts";
+import { clipboardTools, type Copied } from "./clipboard.ts";
 import { deferred, type StartHep } from "./hep-tools.ts";
 import { readGateway, readMcp, type Gateways } from "./claude-live.ts";
 import type { Item, Live, Mcp } from "./hub.ts";
@@ -128,6 +129,21 @@ async function browse($: EngineInterface, address: string): Promise<boolean> {
   return Promise.race([opened, after($, 2000).then(() => true)]);
 }
 
+// surface is the app that draws the panel. Each but the terminal has its own clipboard, and answers for it.
+export async function copy($: EngineInterface, text: string, surface: RenderSurface): Promise<Copied | undefined> {
+  if (surface === "terminal") {
+    const [client, tty, wayland, x, { platform }] = await Promise.all([$.env.get("SSH_CONNECTION"), $.env.get("SSH_TTY"), $.env.get("WAYLAND_DISPLAY"), $.env.get("DISPLAY"), $.session.info()]);
+    const tools = clipboardTools({ platform: platform === "macos" || platform === "windows" ? platform : "linux", ssh: Boolean(client || tty), wsl: platform === "wsl", wayland: Boolean(wayland), x11: Boolean(x) });
+    for (const tool of tools) {
+      // xclip and wl-copy stay behind to hand the text out. They must not hold the pipes that Claude Code reads.
+      const argv = platform === "windows" ? tool : ["sh", "-c", 'exec "$@" > /dev/null 2>&1', "sh", ...tool];
+      if (await $.process.run(argv, { stdin: text, timeoutMs: 3000 }).then(({ exitCode }) => exitCode === 0, () => false)) return "copied";
+    }
+  }
+  const { isCopied } = await $.ui.copy({ text, surface });
+  return !isCopied ? undefined : surface === "terminal" ? "sent" : "copied";
+}
+
 async function cloud($: EngineInterface): Promise<string | undefined> {
   const names = ["Amazon Bedrock", "Amazon Bedrock", "Google Cloud", "Google Cloud", "Microsoft Foundry", "Claude Platform on AWS"];
   const flags = await Promise.all([
@@ -226,9 +242,6 @@ export function claudeActions<C>($: EngineInterface, target: Target & { plugin: 
 // A newer plugin or hep, and the choice to let the agent read Brain without asking.
 export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: string }, loaded: string | undefined, run: (...args: Parameters<StartHep>) => ReturnType<StartHep>): Extra<C> {
   const id = `${target.plugin}@hepos`;
-  const show = async (control: Control, url: string) => {
-    if (!await browse($, url)) await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", lines: [url] });
-  };
   // The newest plugin release the session start has seen, and the one that waits for a reload.
   let newer: string | undefined, installed: string | undefined;
   const base = { id: "extra", label: "Updates", group: "glance" as const, tone: "note" as const };
@@ -251,7 +264,7 @@ export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: st
         : { ...base, value: `hep ${newHep} is ready`, action: "How to update", detail: `You have ${hep}.`, facts: [] };
     },
     async act(_, control, item) {
-      if (item.action !== "Update") return void await show(control, releases);
+      if (item.action !== "Update") return void await control.open(releases);
       const effect = "Claude Code installs the new version and loads it. The conversation goes on.";
       if (!await control.ask("Update the hepos plugin?", [effect, "", "Runs claude plugin marketplace update hepos,", `claude plugin update ${id} and /reload-plugins.`], "Update", { effect })) return;
       let installing = false;

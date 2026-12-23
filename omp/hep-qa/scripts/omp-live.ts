@@ -77,6 +77,9 @@ async function browse(address: string): Promise<boolean> {
   child.on("error", () => resolve(false)).on("exit", code => resolve(code === 0)).unref();
   return promise.finally(() => clearTimeout(timer));
 }
+// omp's own way to its terminal: what an extension writes there itself is dropped.
+// @ts-ignore: resolved by omp at run time
+const clipboard = (): Promise<{ copyToClipboard?(text: string, options: { terminalOnly: boolean; passthrough: boolean }): Promise<void> } | undefined> => import("@oh-my-pi/pi-coding-agent/utils/clipboard").catch(() => undefined);
 // @ts-ignore: resolved by omp at run time
 const registry = (): Promise<{ lookup(id: string): { get(scope: unknown): unknown } | undefined } | undefined> => import("@oh-my-pi/pi-coding-agent/config/registry").catch(() => undefined);
 // @ts-ignore: resolved by omp at run time
@@ -217,6 +220,11 @@ export function ompActions(host: Host, provider: string, server: string, url: st
     },
     session: ctx => sessionUsage(ctx.sessionManager, provider),
     openPage: browse,
+    async terminalCopy(text) {
+      const send = (await clipboard())?.copyToClipboard;
+      await send?.(text, { terminalOnly: true, passthrough: true });
+      return send !== undefined;
+    },
   };
   return actions;
 }

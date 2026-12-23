@@ -59,10 +59,11 @@ esac
   writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "claude $@" >> '${dir}/log'\n[ -f '${dir}/slow' ] && sleep 0.5; case "$2" in list) cat '${dir}/plugins';; esac\n`, { mode: 0o700 });
   put("plugins", '[{"id":"hep-qa@hepos","version":"99.9.9"},{"id":"hep@hepos","version":"99.0.1"}]');
   writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\necho "$1" >> '${dir}/opened'\n[ ! -f '${dir}/browser' ] || { trap 'echo TERM >> ${dir}/browser' TERM; sleep 4; echo closed >> '${dir}/browser'; }\n`, { mode: 0o700 });
+  writeFileSync(join(bin, "xclip"), `#!/bin/sh\n[ ! -f '${dir}/noclip' ] || exit 1\necho "$*" >> '${dir}/clip'\ncat > '${dir}/copy'\nsleep 3 &\n`, { mode: 0o700 });
   const env = { HOME: join(dir, "home"), PATH: `${bin}:/usr/bin:/bin`, LANG: "C.UTF-8", TERM: "xterm", DISPLAY: ":77", ANTHROPIC_BASE_URL: "https://api.anthropic.com", ...more };
   let hooks = {};
-  const timers = new Set(), logs = [], debug = [], ran = [], signals = [], children = new Map(), runs = new Set(), behave = {};
-  let open = false, focused = 0, listed = tools, scrolls = 0, ring;
+  const timers = new Set(), logs = [], debug = [], ran = [], signals = [], children = new Map(), runs = new Set(), asked = [], behave = {};
+  let open = false, focused = 0, listed = tools, scrolls = 0, ring, rows;
   const start = (argv, cwd) => new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), { cwd, env, stdio: "pipe" });
     child.on("error", error => reject(new Error(`failed to start: ${error.code}`)));
@@ -84,8 +85,9 @@ esac
     },
     process: {
       hookEnv: async () => ({ CLAUDE_PLUGIN_DATA: data, CLAUDE_PLUGIN_ROOT: fileURLToPath(new URL(`../plugins/${plugin}`, import.meta.url)) }),
-      async run(argv, { cwd } = {}) {
+      async run(argv, { cwd, stdin = "" } = {}) {
         const child = await start(argv, cwd);
+        child.stdin.on("error", () => {}).end(stdin);
         runs.add(child);
         child.on("exit", () => runs.delete(child));
         let stdout = "";
@@ -113,9 +115,10 @@ esac
     },
     ui: {
       log(line, { to } = {}) { (to === "debug" ? debug : logs).push(line); }, invalidate() {}, toast: text => logs.push(text),
-      resolve: () => Object.fromEntries(["Box", "Button", "Input", "Text"].map(type => [type, props => ({ type, ...props })])),
-      async open(pane) { assert.equal(pane.focus, true); if (!interactive && surface === "terminal") return { isPlaced: false }; open = true; focused++; ring = undefined; return { isPlaced: true }; },
+      resolve: () => Object.fromEntries(["Box", "Button", "Input", "Link", "Text"].map(type => [type, props => ({ type, ...props })])),
+      async open(pane) { assert.equal(pane.focus, true); if (!interactive && surface === "terminal") return { isPlaced: false }; open = true; focused++; rows = pane.rows; ring = undefined; return { isPlaced: true }; },
       async close() { open = false; },
+      async copy({ text, surface }) { asked.push([surface, text]); return behave.uncopied ? { isCopied: false, reason: "no-clipboard" } : { isCopied: true }; },
       async scroll({ in: id, to }) { assert.deepEqual([id, to], [plugin, "start"]); scrolls++; return {}; },
     },
   };
@@ -127,7 +130,12 @@ esac
   const load = async () => {
     const { register } = await import(`../plugins/${plugin}/hooks/panel.ts?${++loads}`);
     hooks = {};
-    register((name, ...rest) => { hooks[name] = rest.at(-1); return { catch() {} }; });
+    register((name, ...rest) => {
+      if (name === "ui.render" && rest[0].component === "AbovePrompt") (hooks[name] ??= (...args) => hooks[name].pane(...args)).band = rest.at(-1);
+      else if (name === "ui.render") (hooks[name] ??= (...args) => hooks[name].pane(...args)).pane = rest.at(-1);
+      else hooks[name] = rest.at(-1);
+      return { catch() {} };
+    });
     await hooks["session.start"]($, { isInteractive: interactive }, async e => e);
   };
   await load();
@@ -148,6 +156,9 @@ esac
     async tab(shift, together = false) { if (together || await hooks["ui.key"]($, { component: "Pane", requestId: plugin, key: "tab", ...(shift && { shift }) }, () => "claude") === "claude") await move(shift ? -1 : 1); await sleep(5); },
     async enter(together = false) { if (together || await f.key("return") === "claude") stops().find(n => n.key === ring)?.onPress(); await sleep(5); },
     ring: () => ring && lines(stops().find(n => n.key === ring)).join(""),
+    asked, copied: () => { try { return readFileSync(join(dir, "copy"), "utf8"); } catch { return ""; } },
+    // What stands under the panel's frame. collapsed is the person's own choice.
+    async below(isCollapsed = false, maxRows = 20) { return hooks["ui.render"].band($, { component: "AbovePrompt", surface, requestId: "band", props: { bodyColumns: size.width, isCollapsed, maxRows } }, () => undefined); },
     behave, timers, say: text => hooks["session.append"]($, { door: "notice", message: { content: [{ type: "text", text }] } }, async e => e),
     // What Claude Code does to everything a plugin started, and all below it, when it reloads the plugin or quits.
     async end() {
@@ -160,7 +171,7 @@ esac
     async reload() { await f.end(); open = false; await load(); },
     dir, root, put, logs, debug, get opened() { try { return readFileSync(join(dir, "opened"), "utf8").trim().split("\n"); } catch { return []; } }, ran, signals, size, settings, env,
     has: name => existsSync(join(dir, name)), log: () => { try { return readFileSync(join(dir, "log"), "utf8"); } catch { return ""; } },
-    shown: () => lines(draw()).join("\n"), nodes: () => [...nodes(draw())], isOpen: () => open, focused: () => focused, scrolls: () => scrolls, connect() { listed = ["brain_recall", "todo_list"]; },
+    shown: () => lines(draw()).join("\n"), nodes: () => [...nodes(draw())], isOpen: () => open, focused: () => focused, scrolls: () => scrolls, rows: () => rows, connect() { listed = ["brain_recall", "todo_list"]; },
     run: (args = "") => hooks["command.run"]($, { args }),
     async key(...names) { const answers = []; for (const key of names) { answers.push(await hooks["ui.key"]($, { component: "Pane", requestId: plugin, key }, () => "claude")); await sleep(5); } return answers.at(-1); },
     async until(pattern) { for (let i = 0; i < 400; i++) { if (pattern.test(f.shown())) return f.shown(); await sleep(10); } assert.match(f.shown(), pattern); },
@@ -221,7 +232,7 @@ test("every question starts on Cancel, and a second Enter agrees to nothing", as
   await f.escape();
 });
 
-test("hepm signs in from the panel, and its address is only ever in the pane", async t => {
+test("hepm signs in from the panel, and its address is only in the clipboard", async t => {
   const f = await fixture(t);
   await f.ready();
   await f.key("return");
@@ -229,7 +240,14 @@ test("hepm signs in from the panel, and its address is only ever in the pane", a
   await f.key("up", "return");
   const page = await f.until(/Finish the sign-in in your browser/);
   assert.match(text(page), /Then Claude Code asks whether that was you\. Choose Yes there\./);
-  assert.ok(page.replace(/\s/g, "").includes(signIn));
+  assert.match(text(await f.until(/Nothing opened\?/)), /Nothing opened\? The address is in your clipboard: paste it in a browser\. .*a Show address c Copy again Esc Cancel/);
+  assert.doesNotMatch(f.shown(), /https:|private/);
+  assert.equal(f.copied(), signIn);
+  assert.equal(readFileSync(join(f.dir, "clip"), "utf8"), "-selection clipboard\n", "the address is no argument");
+  f.put("copy", "");
+  await f.key("c");
+  await f.until(/Copied again\. Paste it in a browser\./);
+  assert.equal(f.copied(), signIn);
   await sleep(100);
   assert.deepEqual(f.opened, [signIn]);
   const before = f.focused();
@@ -241,6 +259,73 @@ test("hepm signs in from the panel, and its address is only ever in the pane", a
   await f.key("return");
   await sleep(20);
   assert.deepEqual([f.ran, f.isOpen()], [["/mcp"], false]);
+});
+
+test("a shows the address under the frame as one text, and only there", async t => {
+  const f = await fixture(t);
+  await f.ready();
+  assert.equal(await f.below(), undefined);
+  await f.key("return");
+  await f.until(/Sign in to hepm\?/);
+  assert.deepEqual([f.copied(), f.asked], ["", []], "nothing is copied before a yes");
+  await f.key("up", "return");
+  await f.until(/Nothing opened\?/);
+  await f.key("a");
+  assert.match(text(f.shown()), /Open the address below\. a Hide address c Copy again Esc Cancel/);
+  assert.doesNotMatch(f.shown(), /https:/);
+  const band = await f.below();
+  assert.deepEqual(band.children.slice(1).map(({ type, children }) => [type, children.map(({ type, href }) => [type, href])]), [["Text", [["Link", signIn]]]]);
+  assert.equal(f.rows(), 3, "the panel makes room for it");
+  // Without that room, or with that place folded away, it goes into the panel, as one text too.
+  for (const [folded, room] of [[true, 20], [false, 1]]) {
+    f.size.height = 3;
+    f.shown();
+    assert.equal(await f.below(folded, room), undefined);
+    assert.equal(f.rows(), 28, "with every line the panel can have");
+    assert.deepEqual(f.nodes().filter(n => n.type === "Link").map(n => n.href), [signIn]);
+    f.size.height = 2;
+    assert.match(f.shown(), /^Open the address below\. +a Hide\n/, "the address comes first");
+    f.size.height = 3;
+    assert.match(f.shown(), /^Finish the sign-in in your browser\nOpen the address below\. +a Hide\n/);
+    f.size.width = 20;
+    assert.match(f.shown(), /^Finish the sign-in in your browser\nMake this window larger to see the address\.\na Hide$/, "never a part of it");
+    assert.equal(f.nodes().some(n => n.type === "Link"), false);
+    f.size.width = 90;
+    await f.key("a", "a");
+    f.size.height = 30;
+    assert.ok(await f.below(folded, room), "a panel that is not low yet says nothing about the room");
+  }
+  await f.key("a");
+  assert.equal(await f.below(), undefined);
+  assert.match(f.shown(), /Nothing opened\?/);
+  assert.equal(f.rows(), 28);
+  await f.key("a", "escape");
+  await f.until(/Sign-in canceled/);
+  assert.equal(await f.below(), undefined);
+  assert.equal(f.rows(), 28);
+  await f.escape();
+  assert.deepEqual([f.logs, f.debug], [[], []]);
+});
+
+test("a copy is claimed only when a program took it, and other apps answer for their own clipboard", async t => {
+  const signIn_ = async (f, key) => { await f.run(); await f.until(/Brain +128 entries/); await f.to("hepm"); await f.key("return"); await f.until(/Sign in to hepm\?/); await f.key("up", "return"); return text(await f.until(/Nothing opened\?/)); };
+  for (const [what, options, prepare, says, asked] of [
+    ["over SSH", { env: { SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" } }, () => {}, /The address was sent to your terminal's clipboard: paste it/, "terminal"],
+    ["without a program", {}, f => f.put("noclip", ""), /The address was sent to your terminal's clipboard: paste it/, "terminal"],
+    ["with no clipboard at all", {}, f => { f.put("noclip", ""); f.behave.uncopied = true; }, /Nothing opened\? Show the address and open it yourself\. a Show address Esc Cancel/, "terminal"],
+    ["in VS Code", { interactive: false, surface: "vscode" }, () => {}, /The address is in your clipboard: paste it/, "vscode"],
+  ]) await t.test(what, async t => {
+    const f = await fixture(t, options);
+    prepare(f);
+    assert.match(await signIn_(f), says);
+    assert.deepEqual([f.asked, f.copied()], [[[asked, signIn]], ""]);
+    if (asked === "vscode") {
+      const press = async key => { f.nodes().find(n => n.key === key).onPress(); await sleep(20); };
+      await press("copy"); assert.match(f.shown(), /Copied again/);
+      await press("show"); assert.match(f.shown(), /Open the address below/);
+    }
+    await f.close();
+  });
 });
 
 test("a switch waits for hep to end after its one SIGTERM, also when the panel is opened again", async t => {

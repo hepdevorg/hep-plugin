@@ -18,7 +18,9 @@ const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", beta = "99999999-1111-2222-
 const width = s => Array.from(s.replace(/\x1b\[[\d;]*m|\p{Mark}/gu, "").replace(/界|\p{Emoji_Presentation}/gu, "xx")).length;
 // Plain words unless a test asks for the emoji: they have to be complete without them.
 Object.assign(process.env, { LC_ALL: "C", TERM: "xterm-256color" });
-delete process.env.NO_COLOR;
+// Never this computer's clipboard or terminal: a test names the programs it wants.
+for (const name of ["NO_COLOR", "DISPLAY", "WAYLAND_DISPLAY", "WSL_DISTRO_NAME", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]) delete process.env[name];
+Object.defineProperty(process.stdout, "isTTY", { value: false, writable: true });
 const session = { input: 182_000, cached: 142_000, output: 9400, cost: .42, hidden: false, models: [{ name: "claude-opus-5-5", ours: false, input: 182_000, cached: 142_000, output: 9400, cost: .42 }] };
 const overview = (more = {}) => ({
   schema: "hep.overview/v1", env: "qa", checked_at: "2026-12-22T20:00:00Z", workspace: { id: acme, name: "Acme" },
@@ -71,7 +73,7 @@ exit 0
     async custom(factory, { signal }) {
       const { promise, resolve, reject } = Promise.withResolvers();
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      component = factory({ requestRender() {}, size: () => size }, { fg: (_, s) => s, bg: (_, s) => s, bold: s => s }, {}, resolve);
+      component = factory({ requestRender() {}, size: () => size, ...more.terminal }, { fg: (_, s) => s, bg: (_, s) => s, bold: s => s }, {}, resolve);
       try { return await promise; } finally { component.dispose(); component = undefined; }
     },
   };
@@ -114,7 +116,7 @@ test("an older hep shows the panel without the overview and still checks the wor
   const f = fixture(t, { answer: null });
   const done = f.open();
   await f.until(/Workspace +Signed in/);
-  assert.match(f.shown(), /Spend +Update hep to see your spending/);
+  await f.until(/Spend +Update hep to see your spending/);
   assert.doesNotMatch(f.shown(), /Approvals|\$|Checking/);
   await f.focus("Workspace");
   f.press("enter");
@@ -338,7 +340,7 @@ test("one approval of several opens the chosen page and only that", async t => {
   f.press("esc"); await done;
 });
 
-for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.0.0.2 22", 0]]) test(`hep signs in from the panel ${where}: ${pages} pages, and always the address and the code`, async t => {
+for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.0.0.2 22", 0]]) test(`hep signs in from the panel ${where}: ${pages} pages, and always the code and a way without that browser`, async t => {
   const before = process.env.SSH_CONNECTION;
   process.env.SSH_CONNECTION = ssh;
   t.after(() => { if (before === undefined) delete process.env.SSH_CONNECTION; else process.env.SSH_CONNECTION = before; });
@@ -347,7 +349,8 @@ for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.
   await f.until(/Workspace +Signed out/);
   f.press("enter"); await f.until(/Sign hep in to hepos\?/);
   assert.doesNotMatch(f.log(), /login/);
-  f.yes(); await f.until(/Confirm the code ABCD-EFGH[^]*https:\/\/id\.qa\.hep\.dev\/device/);
+  f.yes(); await f.until(/Confirm the code ABCD-EFGH[^]*Nothing opened\? Show the address and open it yourself\./);
+  assert.doesNotMatch(f.shown(), /https:/);
   f.put("approve", ""); await f.until(/hep is signed in/);
   assert.deepEqual([f.pages(), f.opened], [pages, []]);
   f.press("esc"); await done;
@@ -620,18 +623,116 @@ test("the Gateway's device code stays beside its address", async t => {
     signInGateway: (_, signal, opened) => { opened("https://id.qa.hep.dev/device?user_code=WXYZ-1234", "Enter code WXYZ-1234 at https://id.qa.hep.dev/device to sign in to hepos QA"); return new Promise(() => {}); } } });
   const done = f.open();
   await f.focus("Gateway"); f.press("enter"); await f.until(/Sign in to the Gateway\?/); f.yes();
-  await f.until(/Confirm the code WXYZ-1234 in your browser[^]*https:\/\/id\.qa\.hep\.dev\/device/);
+  await f.until(/Confirm the code WXYZ-1234 in your browser[^]*Nothing opened\?[^]*a Show address/);
   f.press("esc"); await f.until(/canceled/); f.press("esc"); await done;
 });
 
-test("where no browser opens, the address is shown instead of a claim", async t => {
+test("where no browser opens, the panel offers the address instead of a claim", async t => {
   const f = fixture(t, { actions: { openPage: async () => false } });
   const done = f.open();
   await f.until(/› ◆ Approvals/); f.press("enter"); await f.until(/Second/); f.press("enter");
-  await f.until(/No browser could be opened from here[^]*https:\/\/approvals\.qa\.hep\.dev\/a/);
+  await f.until(/No browser could be opened from here[^]*Show the address and open it yourself[^]*a Show address/);
   f.press("esc"); await f.until(/At a glance/);
   assert.doesNotMatch(f.shown(), /Open(ed|ing)/);
   f.press("esc"); await done;
+});
+
+// A sign-in whose address is ready, with the clipboard programs of the test.
+async function signingIn(t, { env = {}, programs = {}, url = "https://hepm.example/authorize?state=private&x=" + "y".repeat(200), ...more } = {}) {
+  let finish;
+  const f = fixture(t, { live: { ...connected, mcp: { state: "signed_out" } }, ...more,
+    actions: { signInMcp: (_, signal, opened) => { opened(url); return new Promise(resolve => { finish = resolve; }); }, ...more.actions } });
+  for (const [name, script] of Object.entries(programs)) f.bin(name, `#!/bin/sh\necho "${name} $*" >> $d/clip\n${script}\n`);
+  for (const [name, value] of Object.entries(env)) { process.env[name] = value; t.after(() => { delete process.env[name]; }); }
+  const done = f.open();
+  await f.focus("hepm");
+  f.press("enter"); await f.until(/Sign in to hepm\?/);
+  assert.equal(f.has("clip"), false, "nothing is copied before a yes");
+  f.yes(); await f.until(/Finish the sign-in in your browser/);
+  return { ...f, url, done, finish: () => finish({ state: "connected", tools: 3 }), clip: () => f.has("clip") ? readFileSync(join(f.ctx.cwd, "..", "clip"), "utf8") : "" };
+}
+
+test("the address of a sign-in is in the clipboard, not on the screen", async t => {
+  const f = await signingIn(t, { env: { DISPLAY: ":77" }, programs: { xclip: "cat > $d/copy; sleep 3 & exit 0" } });
+  assert.match(text(await f.until(/Nothing opened\?/)).replace(/\s+/g, " "), /Nothing opened\? The address is in your clipboard: paste it in a browser\./);
+  assert.match(f.shown(), /a Show address   c Copy again   Esc Cancel/);
+  assert.doesNotMatch(f.shown(), /https:|private/);
+  const copied = () => readFileSync(join(f.ctx.cwd, "..", "copy"), "utf8");
+  assert.equal(copied(), f.url);
+  assert.equal(f.clip(), "xclip -selection clipboard\n", "the address is no argument");
+  f.put("copy", "something else"); f.press("c");
+  await f.until(/Copied again\. Paste it in a browser\./);
+  assert.equal(copied(), f.url);
+  f.finish(); await f.until(/3 tools ready/);
+  f.press("r"); await sleep(100);
+  assert.equal(f.clip().split("\n").length, 3, "a refresh copies nothing");
+  assert.deepEqual([f.notices, f.status, f.prompt], [[], [], ""]);
+  f.press("esc"); await f.done;
+});
+
+test("each computer has its own clipboard program, and a broken one is no copy", async t => {
+  const ok = "cat > $d/copy";
+  for (const [env, programs, used] of [
+    [{ WSL_DISTRO_NAME: "Ubuntu", DISPLAY: ":0" }, { "clip.exe": ok, xclip: ok }, "clip.exe "],
+    [{ WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" }, { "wl-copy": ok, xclip: ok }, "wl-copy "],
+    [{ DISPLAY: ":0" }, { xclip: "exit 1", xsel: ok }, "xclip -selection clipboard\nxsel --clipboard --input"],
+  ]) await t.test(used, async t => {
+    const f = await signingIn(t, { env, programs });
+    await f.until(/in your clipboard/);
+    assert.equal(f.clip().trim(), used.trim());
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  });
+  await t.test("none that works", async t => {
+    const f = await signingIn(t, { env: { DISPLAY: ":0" }, programs: { xclip: "exit 1" } });
+    assert.match(await f.until(/Nothing opened\? Show the address and open it yourself\./), /a Show address   Esc Cancel/);
+    assert.doesNotMatch(f.shown(), /clipboard|Copy/);
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  });
+});
+
+test("over SSH the terminal is asked to copy, and the panel does not claim that it did", async t => {
+  const wrote = [], { stdout } = process, write = stdout.write;
+  t.after(() => { stdout.write = write; stdout.isTTY = false; });
+  stdout.isTTY = true;
+  stdout.write = (s, ...rest) => { if (!String(s).startsWith("\x1b]52")) return write.call(stdout, s, ...rest); wrote.push(s); return true; };
+  const f = await signingIn(t, { env: { SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22", DISPLAY: ":10" }, programs: { xclip: "cat > $d/copy" } });
+  assert.match((await f.until(/Nothing opened\?/)).replace(/\s+/g, " "), /The address was sent to your terminal's clipboard: paste it in a browser\./);
+  assert.deepEqual(wrote, [`\x1b]52;c;${Buffer.from(f.url).toString("base64")}\x07`]);
+  assert.equal(f.clip(), "", "not the clipboard of the computer over there");
+  f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  // omp keeps its terminal for itself. Only its own function reaches it.
+  for (const [takes, says] of [[true, /was sent to your terminal's clipboard/], [false, /Show the address and open it yourself/]]) {
+    const texts = [];
+    const f = await signingIn(t, { env: { SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" }, actions: { terminalCopy: async text => { texts.push(text); return takes; } } });
+    assert.match((await f.until(/Nothing opened\?/)).replace(/\s+/g, " "), says);
+    assert.deepEqual([texts, wrote.length], [[f.url], 1]);
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  }
+});
+
+test("a shows the address on a screen of its own, in one piece, and gives the panel back", async t => {
+  for (const host of ["omp", "Pi"]) await t.test(host, async t => {
+    let wrote = "", held = 0;
+    const { stdin, stdout } = process, write = stdout.write;
+    t.after(() => { stdout.write = write; });
+    stdout.write = (s, ...rest) => { if (!held) return write.call(stdout, s, ...rest); wrote += s; return true; };
+    const terminal = host === "omp" ? { async suspend(work) { held++; try { return await work(); } finally { held--; } } } : { stop() { held++; }, start() { held--; } };
+    const f = await signingIn(t, { terminal });
+    await f.until(/Nothing opened\?/);
+    f.press("a");
+    const alone = `\x1b[?1049h\x1b[2J\x1b[HFinish the sign-in in your browser\r\n\r\nOpen the address below.\r\n\r\n${f.url}\r\n\r\nEnter Back`;
+    assert.equal(wrote, alone);
+    stdin.emit("data", Buffer.from("\r"));
+    await sleep(5);
+    assert.deepEqual([wrote, held, stdin.listenerCount("data")], [`${alone}\x1b[?1049l`, 0, 0]);
+    assert.match(f.shown(), /Finish the sign-in/);
+    // A sign-in that finishes brings the panel back by itself.
+    f.press("a"); assert.equal(held, 1);
+    f.finish(); await sleep(20);
+    assert.deepEqual([held, stdin.listenerCount("data")], [0, 0]);
+    await f.until(/3 tools ready/);
+    f.press("esc"); await f.done;
+  });
 });
 
 // The question for a checkout whose guidance is out of date.

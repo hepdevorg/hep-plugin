@@ -93,8 +93,12 @@ spending, Brain setup, approvals and workspaces holds here too. In Claude Code:
 - **hepm:** *Sign in* asks, opens your browser and brings the tools into the running session. Newer versions
   of Claude Code then ask whether that sign-in was you; choose Yes. If you press Esc and finish in the
   browser later, that question still comes and the row then changes by itself. After a No, only Claude
-  Code's own `/mcp` can sign in for the rest of that session. Over SSH or without a display the panel shows
-  the address. A plugin cannot list MCP servers or reconnect one, so *Manage* opens Claude Code's `/mcp`.
+  Code's own `/mcp` can sign in for the rest of that session. A plugin cannot list MCP servers or reconnect
+  one, so *Manage* opens Claude Code's `/mcp`.
+- **No browser:** while a sign-in waits, its address is already in your clipboard, so you can paste it in
+  any browser. `c` copies it again and `a` shows it below the panel, where a mouse selection over its lines is
+  the whole address. In a small window it moves into the panel, or the panel asks for a larger window. What
+  omp's section says about the clipboard holds here too.
 - **Gateway:** *Set up* lists the files, asks, and runs `hep install gateway`. The running session uses it
   without a restart. You choose the model in Claude Code's own `/model`, which the panel opens.
 - **Workspace:** Claude Code's Gateway uses hep's sign-in, so it follows a switch within ten minutes, unless it
@@ -146,7 +150,12 @@ they never reconnect an MCP server, and the other rows stay usable meanwhile.
 - **It does the step itself where omp lets it.** It asks first when a step opens your browser to sign in,
   writes files, spends a model turn, shares something, reconnects hepm or changes a setting other terminals
   use. Every question starts on Cancel. On an omp without the needed API it puts the command in the prompt
-  instead, never over a draft. Over SSH or without a display it opens no browser and shows the address.
+  instead, never over a draft. Over SSH or without a display it opens no browser.
+- **No browser:** after you agree to a sign-in, or when a page you chose cannot open, the panel puts the
+  address in your clipboard and says so. It uses this computer's own program (`pbcopy`, `wl-copy`, `xclip`,
+  `xsel`, or `clip.exe` under WSL). Over SSH or without one it asks your terminal to copy; a terminal does not
+  confirm that, so the panel says "sent". `c` copies again. `a` shows the address alone on the screen, so
+  that you can select it in one piece. Opening or refreshing the panel never touches the clipboard.
 - **hepm:** signing in uses omp's own OAuth and brings the tools into the running session. The panel does
   this only for the server name and address the plugin ships. *Reconnect* and *Try again* restart the
   connection for every omp session that shares it. omp may ask your model once for a one-line

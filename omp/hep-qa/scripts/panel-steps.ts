@@ -3,8 +3,9 @@
 import { setupBrain, type Checkout } from "./brain-setup.ts";
 import { deferred, type HepTools } from "./hep-tools.ts";
 import { apps, describe, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
-import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, verified, type Target } from "./panel-state.ts";
-import type { Model, Page } from "./panel-layout.ts";
+import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, text, verified, type Target } from "./panel-state.ts";
+import type { Address, Model, Page } from "./panel-layout.ts";
+import type { Copied } from "./clipboard.ts";
 import type { Report } from "./report.ts";
 import type { SessionUsage } from "./session-usage.ts";
 
@@ -38,7 +39,9 @@ export interface Control {
   // Starts on Cancel, so that a second Enter never agrees to anything.
   ask(title: string, lines: string[], yes: string, short?: Page["short"]): Promise<boolean>;
   // Runs work behind a page that says so. Esc aborts the signal and resolves undefined at once.
-  run<T>(title: string, work: (signal: AbortSignal, say: (head: string, lines?: string[]) => void) => Promise<T>): Promise<T | undefined>;
+  run<T>(title: string, work: (signal: AbortSignal, say: (head: string, lines?: string[], address?: Address) => void) => Promise<T>): Promise<T | undefined>;
+  // Opens a page the person chose, or helps them to do it by hand.
+  open(url: string): Promise<void>;
   // Closes the panel while the harness's own dialog has the screen.
   outside<T>(work: () => Promise<T>): Promise<T>;
 }
@@ -66,6 +69,8 @@ export interface Actions<C> {
   useModel?(ctx: C, id: string): Promise<boolean>;
   // False when no browser opened here.
   openPage?(url: string): Promise<boolean>;
+  // Asks the terminal to copy, where the harness keeps the terminal for itself. False when it cannot.
+  terminalCopy?(text: string): Promise<boolean>;
   session?(ctx: C): SessionUsage | undefined;
   // Runs one of the harness's own commands. Without it the command waits in the prompt for the person.
   command?(ctx: C, command: string): Promise<void>;
@@ -89,6 +94,8 @@ export interface Tools<C> {
   diagnose: HepTools["diagnose"];
   checkout: Checkout;
   delay(ms: number): Promise<unknown>;
+  // Replaces what the person has in the clipboard: only for a step they agreed to. Undefined when nothing took it.
+  copy(text: string): Promise<Copied | undefined>;
   // Draws the panel until it closes. Absent where nothing can be drawn: then the facts are told as text.
   // A switch that an earlier panel started and that hep has not finished.
   unfinished?(): Promise<{ exited: Promise<void> } | undefined>;
@@ -97,7 +104,7 @@ export interface Tools<C> {
 export const releases = "https://github.com/hepdevorg/hep-cli/releases/latest";
 
 export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: string, target: Target, actions: Actions<C>,
-  { hep, diagnose, checkout, delay, unfinished, show }: Tools<C>, { project, beforeReload, lesson, extra }: Extras<C>) {
+  { hep, diagnose, checkout, delay, copy, unfinished, show }: Tools<C>, { project, beforeReload, lesson, extra }: Extras<C>) {
   const env = target.environment, app = apps[target.harness];
   const { askHep, runHep, startHep } = hep;
   let active: AbortController | undefined;
@@ -175,7 +182,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
           model.page = page;
           model.render();
           try {
-            const running = work(both, (head, lines) => { Object.assign(page, { head, lines }); model.render(); });
+            const running = work(both, (head, lines, address) => { Object.assign(page, { head, lines, address }); model.render(); });
             // Canceled work can still fail later. Nobody is waiting for it then.
             running.catch(none);
             return await Promise.race([running, canceled.promise, closed.promise]);
@@ -184,6 +191,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
             model.render();
           }
         },
+        open: url => openPage(url),
         async outside(work) {
           const back = deferred<void>();
           hidden = back.promise;
@@ -206,13 +214,31 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         update({ notice: "Opening your browser…" });
         if (await actions.openPage?.(url)) return update({ notice: "Opened in your browser" });
         update({ notice: undefined });
-        await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", lines: [url] });
+        await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", address: byHand(url) });
       };
-      // The browser step of every sign-in: what to do, the code to confirm, and always the address.
-      const waiting = (say: (head: string, lines?: string[]) => void) => (url: string, instructions = "", note = "This panel continues by itself.") => {
-        const code = /\bcode ([A-Z0-9-]{1,32})\b/.exec(instructions)?.[1];
-        say(code ? `Confirm the code ${code} in your browser` : "Finish the sign-in in your browser",
-          [...(!code && /\bcode\b/i.test(instructions) ? [instructions, ""] : []), note, "", "No browser? Open this address:", url]);
+      // For where no browser opened, or not the right one: the address is in the clipboard before anybody asks.
+      const byHand = (url: string, lead = ""): Address => {
+        const put = async (again: boolean) => {
+          const how = await copy(address.url).catch(() => undefined);
+          address.copied ||= how !== undefined;
+          address.words = how === "copied" ? again ? "Copied again. Paste it in a browser." : `${lead}The address is in your clipboard: paste it in a browser.`
+            : how ? again ? "Sent again to your terminal's clipboard. Paste it in a browser." : `${lead}The address was sent to your terminal's clipboard: paste it in a browser.`
+            : again ? "It could not be copied. Show the address and open it yourself." : `${lead}Show the address and open it yourself.`;
+          if (!signal.aborted) model.render();
+        };
+        const address: Address = { url: text(url), words: "", copied: false, copy: () => void put(true) };
+        void put(false);
+        return address;
+      };
+      // The browser step of every sign-in: what to do, the code to confirm, and a way without that browser.
+      const waiting = (say: (head: string, lines?: string[], address?: Address) => void) => {
+        let address: Address | undefined;
+        return (url: string, instructions = "", note = "This panel continues by itself.") => {
+          if (address?.url !== text(url)) address = byHand(url, "Nothing opened? ");
+          const code = /\bcode ([A-Z0-9-]{1,32})\b/.exec(instructions)?.[1];
+          say(code ? `Confirm the code ${code} in your browser` : "Finish the sign-in in your browser",
+            [...(!code && /\bcode\b/i.test(instructions) ? [instructions, ""] : []), note], address);
+        };
       };
 
       // Each reading replaces what an older one said, and only while it is the newest.
@@ -304,11 +330,12 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         const done = await control.run("Sign hep in to hepos", async (step, say) => {
           say("Starting the sign-in…");
           let heard = "";
+          const wait = waiting(say);
           // hep opens the page itself, where a browser can reach the person. The panel must not open it again.
           return startHep(["login", "--env", env], cwd, step, 15 * 60_000, undefined, { heard: chunk => {
             heard = (heard + chunk).slice(-4096);
             const [, url, how] = /(https:\/\/\S+)\s+and (confirm the code [A-Z0-9-]+)/i.exec(heard) ?? [];
-            if (url) waiting(say)(url, how);
+            if (url) wait(url, how);
           } }).result;
         });
         if (!done) return update({ notice: "Sign-in canceled" });
@@ -359,7 +386,8 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         if (choice !== "yes") return;
         const mcp = await control.run("Sign in to hepm", async (step, say) => {
           say("Asking hepm how to sign in…");
-          return actions.signInMcp!(ctx, step, (url, note) => waiting(say)(url, undefined, note));
+          const wait = waiting(say);
+          return actions.signInMcp!(ctx, step, (url, note) => wait(url, undefined, note));
         });
         if (!mcp) {
           later();
