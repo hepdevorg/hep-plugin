@@ -476,7 +476,8 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         }
         update({ live: { ...state.live, mcp }, notice: mcp.state === "connected" ? "hepm is connected" : mcp.state === "signed_out" ? mcp.why : undefined });
       };
-      let lists = true;
+      // In OpenCode only a newer hep can list them again, and the first try tells. Until then nothing offers it.
+      let lists = target.harness !== "opencode";
       const refreshModels = async (quietly = false) => {
         if (!actions.refreshModels) return;
         const ask = async (step: AbortSignal) => await actions.refreshModels!(ctx, step) !== false;
