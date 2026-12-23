@@ -698,8 +698,16 @@ Refresh with `openclaw models list --all --provider hep --refresh --agent main`,
 `openclaw models auth logout <name> --agent main`. The CLI login is `hep:hep-login`. If you paste a key while
 that login is there, OpenClaw stores the key under the same name, and it replaces the login. OpenClaw
 does not check a pasted key: a wrong one fails at the first message. Replace `main` with the intended agent.
-Agents without a credential of their own use the main agent's, and a key pasted for another agent can
-replace the main agent's. So do not rely on `--agent` to keep two hepos workspaces apart.
+
+**With keys for two workspaces, `--agent` alone does not keep them apart.** OpenClaw gives every pasted key the
+same name, so the second replaces the first, and an agent can also use the main agent's key. Give each agent's key
+a name of its own and tell that agent to use only it, here for an agent `two`:
+
+```sh
+openclaw models auth paste-api-key --provider hep --agent two --profile-id hep:two
+openclaw models auth order set --provider hep --agent two hep:two
+```
+
 For tools, inspect `openclaw mcp list` first. Only add an absent server:
 
 ```sh

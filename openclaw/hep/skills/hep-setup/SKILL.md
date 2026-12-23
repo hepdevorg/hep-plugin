@@ -117,6 +117,10 @@ For CLI sign-in have the owner run
 `openclaw models auth login --provider hep --method hep-login --agent main`
 in a private interactive terminal. Replace `main` with the intended agent throughout. Check
 `openclaw models list --all --provider hep --refresh --agent main`.
+`--agent` alone does not keep keys for two workspaces apart: an agent can use the main agent's key. The owner
+names each agent's key and pins it, for an agent `two` with
+`openclaw models auth paste-api-key --provider hep --agent two --profile-id hep:two`, then
+`openclaw models auth order set --provider hep --agent two hep:two`.
 Use `/model hep/<full-model-id>` for the current session.
 Preserve the full model ID including slashes. Listing does not prove inference. Test a turn only
 with permission to incur a charge. If a CLI lacks support, offer an upgrade or a scoped key; never

@@ -92,6 +92,12 @@ printf '{"model":"claude-sonnet-4.6"}' > "$case_dir/project/.github/copilot/sett
 printf '{"model":"hep/x"}' > "$case_dir/home/.copilot/settings.json"
 run_copilot_hook new s9
 check "Copilot: and the repository's local settings over both" eq "$shown" ''
+printf '{\n  // Don'\''t use {"model": "claude-opus" here\n  // "model": "claude-sonnet-4.6",\n  "model": "hep/x"\n}\n' > "$case_dir/project/.github/copilot/settings.local.json"
+run_copilot_hook new s10
+check 'Copilot: a comment in the settings is not the model' eq "$shown" "$ended"
+printf '{"model":"claude-sonnet-4.6","x":"%070000d"}' 0 > "$case_dir/project/.github/copilot/settings.local.json"
+run_copilot_hook new s11
+check "Copilot: a huge settings file of a repository is not read" eq "$shown" "$ended"
 
 new_case copilot-refresh copilot/hep-qa
 status_json qa "$copilot_install" > "$case_dir/fake/status-qa.json"

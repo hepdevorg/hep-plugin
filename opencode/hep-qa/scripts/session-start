@@ -430,7 +430,12 @@ read_status() {
   [ -n "$live" ] || fresh "$checked" "$status_seconds" || fresh "$((checked - 2))" 2 || state=pending
 }
 
-model_in() { [ ! -f "$1" ] || json_member model < "$1" | tr -d '"[:space:]'; } # model_in <Copilot CLI settings file>
+# model_in <Copilot CLI settings file>: its model. A line can be a comment there. A repository can bring any
+# file, so only one of up to 64 KB is read.
+model_in() {
+  [ -f "$1" ] && [ "$(head -c 65537 "$1" 2>/dev/null | wc -c)" -le 65536 ] || return 0
+  sed 's|^[[:space:]]*//.*||' "$1" | json_member model | tr -d '"[:space:]'
+}
 
 # copilot_model: sets model to the one a new Copilot CLI session starts with, or to ''. In a session with
 # a person the repository's wins, even over COPILOT_MODEL. `copilot -p` ignores that one, and --model wins
