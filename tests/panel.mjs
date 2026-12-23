@@ -1198,8 +1198,8 @@ test("space and a rule keep the sections apart at any size, and only healthy con
     // Each title begins where the shape of the headline does, after a signpost of its own.
     const tall = layout(cells, inks(plain)).pane({ hub: state, focus: "hepm" }, cols, 40).map(({ line }) => line.map(([s]) => s).join(""));
     for (const start of ["▲ 3 things need you ┈", "📊 At a glance ┈", "🔌 Connections ┈"]) assert.equal(tall.filter(l => l.startsWith(start)).length, 1, start);
-    // From tall to short: the healthy connections fold while every section still has its space. Then the blank rows go,
-    // then the rule over the keys, then the titles. Nothing comes back.
+    // From tall to short: the healthy connections fold while every section still has its space. Then the blank row under
+    // the first line goes, the rule over the keys, the space over each section, and the titles. Nothing comes back.
     let last = at(60);
     for (let rows = 59; rows >= 12; rows--) {
       const now = at(rows), where = `${harness} ${cols}x${rows}`;
@@ -1209,7 +1209,7 @@ test("space and a rule keep the sections apart at any size, and only healthy con
         assert.equal(now.listed, last.listed, `${where}: nothing else ends the list`);
         assert.ok(now.blanks <= last.blanks && now.rules <= last.rules, where);
       }
-      if (now.rules < last.rules) assert.equal(last.blanks, 0, `${where}: blank rows go before the rule`);
+      if (now.rules < last.rules) assert.equal(now.blanks, 3, `${where}: the rule over the keys goes before the space between sections`);
       if (last.head && !now.head) assert.deepEqual([last.blanks, last.rules], [0, 0], `${where}: the titles go last`);
       last = now;
     }
