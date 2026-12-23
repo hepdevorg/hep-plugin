@@ -108,6 +108,17 @@ class Gateway(ProviderProfile):
         # Resolve on demand. Never copy either kind of secret into auth.json.
         return []
 
+    def prepare_pool_entry(self, entry, api_key):
+        # Hermes asks the pool before resolve_api_key_secret, and a profile without rows of
+        # its own gets the default profile's. A key added there is therefore never sent.
+        return ""
+
+    def missing_credentials_hint(self):
+        # Hermes adds this to its own message, which knows only the key.
+        if _env(AUTH) == "login":
+            return "This profile uses hep's sign-in, which is missing or has ended: run `hep login --env prod`. It needs no key."
+        return "A key from `hermes auth add` is not used for hepos Gateway. `hermes hep gateway` shows what is set."
+
     def refresh_runtime_credentials(self, *, reason):
         if _env(AUTH) == "login" and self._trusted_config():
             token = _login_token()

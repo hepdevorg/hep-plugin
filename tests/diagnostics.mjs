@@ -127,17 +127,17 @@ test("checks a newer hep adds are ignored, and never loosen the known ones", asy
   }
 });
 
-test("a reason a newer hep adds to a known check leaves only that check, and what rests on it, without an answer", async (t) => {
+test("a reason a newer hep adds to a known check leaves only that check unread, and what rests on it without an answer", async (t) => {
   const f = fixture(t);
   f.install();
-  const { id, ...known } = session, brain = { state: "skipped", reason: "turned_off", source: "checkout" };
+  const { id, ...known } = session, unread = { state: "unknown", reason: "unread", source: "cli" }, brain = { state: "skipped", reason: "turned_off", source: "checkout" };
   f.report(omp, [session, { id: "brain.config", ...brain }, { id: "brain.render", ...brain, reason: "future" }]);
-  assert.deepEqual(await diagnose(omp, f.cwd, signal), { status: "ok", checks: new Map([[id, known], ["brain.config", brain]]) });
+  assert.deepEqual(await diagnose(omp, f.cwd, signal), { status: "ok", checks: new Map([[id, known], ["brain.config", brain], ["brain.render", unread]]) });
   const place = { id: "cli.workspace", state: "ok", reason: "future", source: "accounts", workspace_id: workspace };
   const product = { id: "cli.product.brain", state: "ok", reason: "enabled", source: "accounts" };
   const comparison = { id: "gateway.comparison", state: "ok", reason: "match", source: "comparison" };
   f.report(omp, [session, place, product, comparison]);
-  assert.deepEqual(await diagnose(omp, f.cwd, signal, true), { status: "ok", checks: new Map([[id, known]]) });
+  assert.deepEqual(await diagnose(omp, f.cwd, signal, true), { status: "ok", checks: new Map([[id, known], ["cli.workspace", unread]]) });
   f.report(omp, [session, place, { ...place, reason: "authenticated" }]);
   assert.equal((await diagnose(omp, f.cwd, signal, true)).status, "incompatible", "two rows for one check");
 });

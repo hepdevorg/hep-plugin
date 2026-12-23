@@ -612,7 +612,9 @@ For models use **one** credential, a key or [hep's sign-in](#private-provider-ac
   remove it with `hermes config unset HEPOS_GATEWAY_API_KEY`: **with both, Hermes sends the key**, and uses the
   sign-in only when the key is refused. `hermes hep gateway` tells you when both are set.
 
-Hermes stores these per profile; for another one, use `hermes -p <name> config set …`. **After a change run
+Hermes stores the key and this setting per profile; for another one, use `hermes -p <name> config set …`. The
+sign-in itself is not per profile: it belongs to your user on this computer, so **every profile that uses it has the
+same account and workspace**. For another workspace, give the profile a key of its own. **After a change run
 `hermes gateway stop`.** Hermes keeps running in the background and can go on sending a key you removed. For the same
 reason, `export` instead of `hermes config set` often does nothing.
 
@@ -620,12 +622,16 @@ reason, `export` instead of `hermes config set` often does nothing.
 model for this session, and `--global` makes it the default. With hep's sign-in the list that `/model` alone opens
 does not show hepos, even while you use one of its models.
 
-When hep's sign-in has ended, Hermes does not say so. You see "No usable credentials found for provider 'hep'.
-Set HEPOS_GATEWAY_API_KEY", or "Hermes isn't configured yet" when hepos is not your default. Run
-`hep login --env prod` again; you do not need a key.
+When hep's sign-in has ended, you see "No usable credentials found for provider 'hep'" with the command that helps,
+or "Hermes isn't configured yet" when hepos is not your default. Run `hep login --env prod` again. You need no key,
+although Hermes also asks for one.
 
-Use the provider's own endpoint. Don't combine it with `--base-url`, a custom alias or a
-credential pool. Hermes can probe a user-supplied endpoint before provider request hooks run.
+**A key that you add with `hermes auth add hep` is not used**, although Hermes suggests that command: Hermes would send
+it for every profile without one of its own. `hermes hep gateway` tells you when there is one, and
+`hermes auth remove hep 1` removes it, in the profile where you added it.
+
+Use the provider's own endpoint. Don't combine it with `--base-url` or a custom alias. Hermes can probe a
+user-supplied endpoint before provider request hooks run.
 For tools, inspect `hermes mcp list` first. Only if absent, in a private terminal run
 `hermes mcp add hepm https://gw.mcp.hep.dev/ --auth oauth` and complete consent. Hermes then asks which tools to
 enable. **If nothing happens after your answer, press Enter again**; if you quit there, hepm is not added.
@@ -643,12 +649,14 @@ hermes gateway stop
 If `hermes profile use` saved another profile, set `HERMES_HOME` to its directory first; hep refuses otherwise.
 
 To remove everything, first choose a default model that is not hepos with `hermes model`, or Hermes will not start
-a chat. Then run, in each profile you installed it in:
+a chat. Then run the following. For each other profile you installed it in, run it again with `hermes -p <name>`
+instead of `hermes`, and with `HERMES_HOME` set to that profile's directory for `hep uninstall registry`:
 
 ```sh
 hermes mcp remove hepm
 hermes config unset HEPOS_HERMES_AUTH
 hermes config unset HEPOS_GATEWAY_API_KEY
+hermes auth remove hep 1
 hermes gateway stop
 hep uninstall registry --harness hermes --env prod
 hermes plugins remove hep
@@ -942,9 +950,9 @@ At a fresh start the plugin checks the current setup with a short time limit. It
 there is something to know: hep missing or signed out, no hepos models, a failed check, a repository
 without Brain, a newer release. **It says each once, not at every session**, and again only after the
 state has changed in between. In omp and Pi, where it is one short line for you, it comes at each start
-until it is fixed; a newer release once a day, Brain once. One notice comes at every start everywhere: when
-your models use hep's sign-in and it has ended, nothing answers until you run `hep login`. Hermes and OpenClaw
-have no notices, not even this one.
+until it is fixed; a newer release once a day, Brain once. One notice comes at every fresh start, and in
+Copilot CLI also when you resume a session: when your models use hep's sign-in and it has ended, nothing answers
+until you run `hep login`. Hermes and OpenClaw have no notices, not even this one.
 
 When `hep status` takes longer than the start may wait, it finishes in the background and the next start
 within an hour uses the answer. What the plugin keeps of it are a few words such as "configured" and a hash,
@@ -952,7 +960,8 @@ not who you are. omp and Pi use only a fresh answer. An offer is not a decision:
 remember a decline suppresses future Brain offers across profiles for that repository.
 
 You read these notices yourself in omp and Pi. In Claude Code and Codex you read those about an ended
-sign-in and a newer release, and in Copilot CLI the one about an ended sign-in. Everything else goes to the agent, which is asked to pass it on in a sentence.
+sign-in and a newer release, and in Copilot CLI the one about an ended sign-in, unless your default model there is not a hepos one or
+hep did not answer in time. A plugin does not see `--model`, so with it the notice can come although your model works. Everything else goes to the agent, which is asked to pass it on in a sentence.
 Unattended runs hear nothing in Claude Code (`claude -p`), Codex (`codex exec`) and Cursor's background
 agents, and the next session with you still does. Where Claude Code is not sure that nobody is there, as in a
 background session, you still read what it shows you itself, and only the agent hears nothing. The other tools do not tell a plugin that a run is

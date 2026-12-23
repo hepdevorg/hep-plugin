@@ -60,6 +60,20 @@ check 'Copilot: the person sees that the sign-in has ended, as the agent needs i
   contains "$shown" 'use hep'"'"'s sign-in, which has ended. To sign in again, run `hep login --env prod` in a terminal.'
 check 'Copilot: and the agent is not asked to pass it on' eq "$context" ''
 check 'Copilot: no Model refresh while signed out' eq "$(calls 'models-only')" 0
+ended=$shown
+run_copilot_hook resume s2
+check 'Copilot: a resumed session has the same ended sign-in' eq "$shown:$context" "$ended:"
+mkdir "$case_dir/home/.copilot"
+printf '{\n  "footer": {"model": "hep/x"},\n  "model": "claude-sonnet-4.6"\n}\n' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook new s3
+check 'Copilot: a default model of GitHub answers, so nothing goes into the output of copilot -p' eq "$shown:$context" ':'
+printf '{\n  "model": "hep-messages/claude-opus-5.5"\n}\n' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook new s4
+check 'Copilot: with a hepos default model it does' eq "$shown" "$ended"
+: > "$case_dir/fake/slow"
+run_copilot_hook new s5
+check 'Copilot: nor after an old check, as the person can have signed in since' eq "$shown:$context" ':'
+wait_for_status "$case_dir/data"
 
 new_case copilot-refresh copilot/hep-qa
 status_json qa "$copilot_install" > "$case_dir/fake/status-qa.json"

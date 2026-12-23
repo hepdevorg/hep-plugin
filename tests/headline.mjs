@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { describe, gatewayStates, mcpStates, patience, readOverview, sectionStates } from "../src/scripts/hub.ts";
-import { facts } from "../src/scripts/report.ts";
+import { facts, readReport } from "../src/scripts/report.ts";
 
 const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", beta = "99999999-1111-2222-3333-bbbbbbbbbbbb", hour = 3_600_000, now = 100 * hour;
 const ok = (reason, more) => ({ state: "ok", reason, ...more }), bad = (reason, more) => ({ state: "failed", reason, ...more });
@@ -164,6 +164,33 @@ test("every state and reason hep can give has a decision, and the row follows it
       assert.equal(headline === "Nothing needs you", health === "fine", `${told}, ${headline}`);
     }
   }
+});
+test("a check that hep answers in words of a newer version is not checked, and never fine", () => {
+  const read = { "gateway.workspace": "another workspace is no fault", "brain.access": "the person's choice" };
+  for (const [id, { row, setup }] of Object.entries(decisions)) for (const harness of Object.keys(targets)) {
+    if (row === undefined || read[id]) continue;
+    const state = healthy(harness);
+    setup?.(state);
+    check(id, { state: "unknown", reason: "unread", source: "cli" })(state);
+    const { headline, items } = describe(state);
+    assert.deepEqual([items.find(i => i.id === row).health, headline], ["unchecked", `Not checked: ${labels[row]}`], `${id} in ${harness}`);
+  }
+  // As hep reports it, beside what else the row could rest on: live, that hepos is not set up, and spending.
+  const report = (harness, ...rows) => readReport({ code: 0, stdout: JSON.stringify({ schema_version: 1, observed_at: "2026-01-01T00:00:00Z", harness, environment: "prod", profile: targets[harness].profile, checks: rows }) }, targets[harness], false, 0);
+  const rest = harness => [...healthy(harness).report.checks].filter(([id]) => !["gateway.session", "gateway.catalog"].includes(id)).map(([id, fact]) => ({ id, source: facts[id].find(([, reason]) => reason === fact.reason)[2], ...fact }));
+  const session = { id: "gateway.session", state: "ok", reason: "uses_cli_session", source: "credential_store" };
+  for (const [harness, setup, ...rows] of [["omp", unset, { id: "gateway.config", state: "skipped", reason: "future", source: "settings" }], ["pi", unset, { id: "gateway.config", state: "skipped", reason: "future", source: "settings" }],
+    ["claude-code", () => {}, session, { id: "gateway.catalog", state: "failed", reason: "future", source: "gateway" }]]) {
+    const state = healthy(harness);
+    setup(state);
+    state.report = report(harness, ...rest(harness), ...rows);
+    const { headline, items } = describe(state), row = items.find(i => i.id === "gateway");
+    assert.deepEqual([state.report.status, headline, row.value, row.brief], ["ok", "Not checked: Gateway", "Not checked", undefined], harness);
+  }
+  // Refused, but whether it is a key or hep's sign-in is unread: no advice to sign in.
+  const refused = healthy("claude-code");
+  check("gateway.catalog", bad("credential_refused"))(refused); check("gateway.session", { state: "unknown", reason: "unread" })(refused);
+  assert.equal(describe(refused).headline, "Not checked: Gateway");
 });
 test("the table above has every row, and every state that a harness or a section can have", () => {
   const rows = Object.keys(targets).flatMap(harness => describe(healthy(harness)).items.map(item => item.id)), changed = table.map(([row, , change]) => { const state = healthy("omp"); change(state); return { row, state }; });

@@ -118,6 +118,8 @@ stub('providers', register_provider=lambda p: registered.update({p.name: p}), ge
 stub('providers.base', ProviderProfile=ProviderProfile)
 stub('hermes_cli')
 stub('hermes_cli.config', load_config_readonly=dict, get_env_value_prefer_dotenv=profile.get)
+pool = []
+stub('hermes_cli.auth', read_credential_pool=lambda provider: pool if provider == 'hep-qa-infra' else [])
 
 root = Path(sys.argv[1]) / 'hep-qa'
 runpy.run_path(str(root / 'provider/__init__.py'))
@@ -143,6 +145,16 @@ assert 'key present' in status({}, False)
 
 profile[AUTH] = 'login'
 assert 'Hermes sends the key first' in status({}, False), 'both are set: say which one Hermes uses'
+
+# Hermes asks its credential pool first, and gives a profile without one the default profile's.
+assert 'credential pool' not in status({}, False)
+pool.append({'access_token': 'default-pool-key'})
+assert gateway.prepare_pool_entry(pool[0], 'default-pool-key') == '', 'a pool key is never sent'
+told = status({}, False)
+assert 'It is not used' in told and 'hermes auth remove hep-qa-infra' in told and 'default-pool-key' not in told
+assert 'hep login --env qa' in gateway.missing_credentials_hint()
+del profile[AUTH]
+assert 'hep login' not in gateway.missing_credentials_hint()
 (Path.home() / 'calls').write_text('')
 PY
 
@@ -249,6 +261,58 @@ assert qa.resolve_api_key_secret()[0] == ''
 assert get_provider_profile('hep').resolve_api_key_secret()[0] == 'prod-key'
 if (root / 'auth.json').exists():
     assert 'login-token' not in (root / 'auth.json').read_text()
+PY
+
+  check 'Hermes: a key in the credential pool of one profile reaches no session, helpers included' run_python "$HERMES_PYTHON" <<'PY'
+import json, os
+from pathlib import Path
+from agent import secret_scope
+from agent.auxiliary_client import _get_cached_client, shutdown_cached_clients
+from hermes_cli.auth import AuthError, read_credential_pool
+from hermes_cli.runtime_provider import resolve_runtime_provider
+from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+
+root = Path(os.environ['HERMES_HOME'])
+work = root / 'profiles/work'
+work.mkdir(parents=True)
+config = 'plugins:\n  enabled: [hep, hep-qa]\n'
+for home in (root, work):
+    (home / 'config.yaml').write_text(config)
+(work / 'plugins').symlink_to(root / 'plugins')
+(Path.home() / 'token').write_text('sign-in')
+qa_login = {'HEPOS_QA_HERMES_AUTH': 'login'}
+providers = {'hep': 'HEPOS_GATEWAY_API_KEY', 'hep-qa-infra': 'HEPOS_QA_GATEWAY_API_KEY'}
+
+def pool(home, key):
+    row = dict(id='a1', label='api-key-1', auth_type='api_key', priority=0, source='manual', access_token=key)
+    (home / 'auth.json').write_text(json.dumps({'version': 1, 'providers': {}, 'credential_pool': {p: [row] for p in providers}}))
+
+def sent(home, secrets, provider):
+    # The keys of the main model and of a helper, in one process that serves every profile.
+    home_token, scope = set_hermes_home_override(str(home)), secret_scope.set_secret_scope(secrets)
+    try:
+        assert read_credential_pool(provider) or home == root, 'Hermes offers the pool key'
+        try:
+            main = resolve_runtime_provider(requested=provider, target_model='hep/virtual/test')['api_key']
+        except AuthError:
+            main = None
+        helper, _ = _get_cached_client(provider, 'hep/virtual/test')
+        return main, helper and helper.api_key
+    finally:
+        shutdown_cached_clients()
+        secret_scope.reset_secret_scope(scope)
+        reset_hermes_home_override(home_token)
+
+secret_scope.set_multiplex_active(True)
+for owner, other in ((root, work), (work, root)):
+    for home in (root, work):
+        (home / 'auth.json').unlink(missing_ok=True)
+    pool(owner, 'pool-key-000001')
+    for home in (owner, other):
+        for provider, name in providers.items():
+            assert sent(home, {name: 'own-key-0000001'}, provider) == ('own-key-0000001',) * 2, (home, provider)
+            assert sent(home, {}, provider) == (None, None), (home, provider)
+    assert sent(other, qa_login, 'hep-qa-infra') == ('sign-in', 'sign-in')
 PY
 
   check 'Hermes refuses foreign inference routes before resolving login or sending messages' run_python "$HERMES_PYTHON" <<'PY'

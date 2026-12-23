@@ -35,7 +35,8 @@ choose hepos Gateway: it asks for {KEY} without showing it. For the sign-in run
   hep login --env prod
   hermes config set {AUTH} login
 and, if a key is set, hermes config unset {KEY}: Hermes sends a key first. These commands
-write the current profile's settings (hermes -p <name> for another). After a change run
+write the current profile's settings (hermes -p <name> for another). The sign-in belongs to the
+computer's user: profiles that use it share one account and workspace. After a change run
 hermes gateway stop: Hermes keeps running in the background with the old values, and for the
 same reason exporting these variables often does nothing.
   hermes {PLUGIN} gateway models
@@ -223,6 +224,7 @@ def _hepm(config):
 
 
 def _gateway(config, models):
+    from hermes_cli.auth import read_credential_pool
     from providers import get_provider_profile
 
     profile = get_provider_profile(PROVIDER)
@@ -240,6 +242,10 @@ def _gateway(config, models):
     auth = BOTH if login and key else "login requested" if login else (
         "key present" if key else f"set {KEY} or see hermes {PLUGIN} setup")
     status = f"Gateway {PROVIDER}: registered; {selection}; {auth}."
+    if read_credential_pool(PROVIDER):
+        # This profile's rows or, when it has none, the default profile's.
+        status += (f"\nHermes's credential pool has a key for {PROVIDER} (hermes auth add). It is not used, for this or any "
+                   f"other profile. To remove it: hermes auth remove {PROVIDER} 1, in the profile where it was added.")
     if not models:
         return status
     token, _ = profile.resolve_api_key_secret()

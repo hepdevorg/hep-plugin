@@ -23,8 +23,8 @@ own_hepm=${3:-} # OpenCode's plugin found another server under hepm's name
 profile=''
 env=$(head -n 1 "$plugin_root/env" 2>/dev/null)
 case $env in
-  prod) plugin=hep other_env=qa other_plugin=hep-qa ;;
-  qa) plugin=hep-qa other_env=prod other_plugin=hep ;;
+  prod) plugin=hep other_env=qa other_plugin=hep-qa product=hepos server=hepm provider=hep ;;
+  qa) plugin=hep-qa other_env=prod other_plugin=hep product='hepos QA' server=hepm-qa provider=hep-qa-infra ;;
   *) exit 0 ;;
 esac
 case $harness in
@@ -167,7 +167,7 @@ say() {
 
 # tell <the person's line> [<the agent's line>]: without an agent's line the person's goes to the
 # person where the harness shows it, else to the agent. What Copilot CLI shows also goes to the
-# output of `copilot -p`, so it gets only an ended sign-in, without which there is no answer anyway.
+# output of `copilot -p`, so it gets only an ended sign-in, and only when sign_in_ended expects no answer.
 tell() {
   [ "$quiet" != all ] || return 0
   case $harness:${2:+agent}:$ended in
@@ -376,6 +376,18 @@ judge_status() {
   echo "$state $signed_in $sign_in $refresh $audience"
 }
 
+# find_hep: sets hep to the command, or to '', and starts asking it.
+find_hep() {
+  hep=$(command -v hep 2>/dev/null)
+  [ -n "$hep" ] || { [ -x "$HOME/.local/bin/hep" ] && hep=$HOME/.local/bin/hep; }
+  [ -n "$hep" ] || return
+  # What an answer about hep holds for: this binary, by its metadata and not just its path, and the
+  # configuration it reads. An in-flight check must not survive a replacement at that path.
+  build=$(ls -idLn "$hep" 2>/dev/null)
+  status_scope=$(config_key "$build")
+  check_status "$env"
+}
+
 abandoned() { [ -n "$(find "$1" -prune -mmin +1 2>/dev/null)" ]; } # abandoned <lock>
 
 # check_status <env>: asks hep in the background, never twice at a time for the same installation.
@@ -416,6 +428,29 @@ read_status() {
   read -r checked state signed_in sign_in refresh audience 2>/dev/null < "$answer" || { state=pending; return; }
   # An answer from the future is none: the clock was set back. One can have come since this start began.
   [ -n "$live" ] || fresh "$checked" "$status_seconds" || fresh "$((checked - 2))" 2 || state=pending
+}
+
+# sign_in_ended: tells the person that the models here do not answer because hep's sign-in, which they
+# use, has ended. It comes at every start until it is fixed.
+sign_in_ended() {
+  [ "$state:$signed_in:$sign_in" = configured:no:hep ] || return
+  ended=1
+  login="run \`hep login --env $env\` in a terminal"
+  if [ "$harness" = copilot ]; then
+    # This line can end up in the output of `copilot -p`, so not when that may well be an answer: after
+    # an old check, or when Copilot CLI's default is not one of these models.
+    [ -n "$live" ] || return
+    model=${COPILOT_MODEL:-$(json_member model 2>/dev/null < "${COPILOT_HOME:-$HOME/.copilot}/settings.json" | tr -d '"[:space:]')}
+    case $model in '' | "$provider"/* | "$provider"-messages/*) ;; *) return ;; esac
+  fi
+  if [ -z "$live" ]; then
+    # The person can have signed in since.
+    tell "hep's sign-in, which $product models in $harness_name use, had ended when last checked, $(((now - checked) / 60 + 1)) min ago. If you have not signed in since, $login."
+  elif [ "$there" = configured ]; then
+    tell "hep's sign-in for $env has ended. If $harness_name uses the models of $env and not of $other_env, they do not work until you $login."
+  else
+    tell "$product models in $harness_name do not work: they use hep's sign-in, which has ended. To sign in again, $login."
+  fi
 }
 
 newest_release() { # the newest X.Y.Z tagged <plugin>--vX.Y.Z in `git ls-remote` output on stdin
@@ -601,10 +636,22 @@ case $harness in
       for key in source reason; do
         case $harness:$(json_string "$key" < "$run/input") in
           *: | *:startup | *:new) ;;
-          *:clear | *:compact | copilot:resume)
-            # The context lost the Brain line; setup is no news. Copilot CLI keeps no hook's context in a session.
+          *:clear | *:compact)
+            # The context lost the Brain line; setup is no news.
             find_repo
             use_brain
+            emit
+            exit 0
+            ;;
+          copilot:resume)
+            # Copilot CLI keeps no hook's context in a session, and its models may not answer now.
+            find_hep
+            find_repo
+            use_brain
+            if [ -n "$hep" ]; then
+              read_status "$env"
+              sign_in_ended
+            fi
             emit
             exit 0
             ;;
@@ -641,18 +688,9 @@ case $harness in
     ;;
 esac
 
-hep=$(command -v hep 2>/dev/null)
-[ -n "$hep" ] || { [ -x "$HOME/.local/bin/hep" ] && hep=$HOME/.local/bin/hep; }
-if [ -n "$hep" ]; then
-  # What an answer about hep holds for: this binary, by its metadata and not just its path, and the
-  # configuration it reads. An in-flight check must not survive a replacement at that path.
-  build=$(ls -idLn "$hep" 2>/dev/null)
-  status_scope=$(config_key "$build")
-  check_status "$env"
-fi
+find_hep
 find_repo
 use_brain
-if [ "$env" = qa ]; then product='hepos QA' server=hepm-qa; else product=hepos server=hepm; fi
 connect_hepm
 if [ -n "$install_entry" ]; then uses="$product models and Brain in repositories"; else uses='Brain in repositories'; fi
 if [ -z "$hep" ]; then
@@ -690,19 +728,7 @@ case $state in
     fi
     ;;
   configured)
-    if [ "$signed_in" = no ] && [ "$sign_in" = hep ]; then
-      ended=1
-      # No model answers until this is fixed, so it comes at every start.
-      login="run \`hep login --env $env\` in a terminal"
-      if [ -z "$live" ]; then
-        # The person can have signed in since.
-        tell "hep's sign-in, which $product models in $harness_name use, had ended when last checked, $(((now - checked) / 60 + 1)) min ago. If you have not signed in since, $login."
-      elif [ "$there" = configured ]; then
-        tell "hep's sign-in for $env has ended. If $harness_name uses the models of $env and not of $other_env, they do not work until you $login."
-      else
-        tell "$product models in $harness_name do not work: they use hep's sign-in, which has ended. To sign in again, $login."
-      fi
-    fi
+    sign_in_ended
     if [ "$there" = configured ]; then
       once setup conflict '' "Claude Code is set up for the models of both prod and QA ($plugin@hepos and $other_plugin@hepos), but uses only one of them. $(skill doctor) finds out which, before any setting changes."
     elif [ -z "$ended" ]; then

@@ -114,11 +114,13 @@ For a key the owner runs `hermes model` and chooses hepos Gateway (QA), which as
 CLI sign-in the owner runs
 `hermes config set HEPOS_QA_HERMES_AUTH login`
 and, if a key is set, `hermes config unset HEPOS_QA_GATEWAY_API_KEY`: with both, Hermes sends the key. These commands store
-the value for one profile (`hermes -p <name>` for another). After a change the owner runs `hermes gateway stop`,
+the value for one profile (`hermes -p <name>` for another). The sign-in itself belongs to the computer's user: all
+profiles that use it share one account and workspace, so a profile for another workspace needs its own key. After a change the owner runs `hermes gateway stop`,
 because Hermes keeps running in the background with the old values and can go on sending a removed key. For the
 same reason exporting the variables often does nothing. Check the provider is
 installed in the same Hermes profile.
-Do not use custom aliases, credential pools or base URL overrides with this provider.
+Do not use custom aliases or base URL overrides with this provider. A key added with `hermes auth add hep-qa-infra`
+is not used, although Hermes suggests that command; `hermes hep-qa gateway` says when there is one.
 List with `hermes hep-qa gateway models` and use
 `/model <full-model-id> --provider hep-qa-infra --session` for this session only, or `--global` as the default. With
 CLI sign-in the list of `/model` alone does not show hepos.
