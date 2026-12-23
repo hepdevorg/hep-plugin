@@ -275,11 +275,12 @@ export function slug(id: string, known: readonly string[]): string | undefined {
 const unread = (report: Report | undefined, id: string) => report?.checks.get(id)?.reason === "unread";
 
 // What hep found when it tried the credential of a Gateway whose harness does not tell. Undefined while nobody did.
-export function gatewayProof({ keyed, report, overview, live: { gateway } }: State): Pick<Gateway, "state" | "why" | "key"> | undefined {
-  const key = keyed || undefined;
+export function gatewayProof({ keyed, report, overview, live: { gateway }, target }: State): Pick<Gateway, "state" | "why" | "key"> | undefined {
+  // Only hep knows whether Claude Code still has the settings that an answer over the credential is about.
+  const key = keyed || undefined, unsure = target.harness === "claude-code" && unread(report, "gateway.config");
   switch (report?.checks.get("gateway.catalog")?.reason) {
   case "unread": return;
-  case "models_listed": return { state: "ready", key };
+  case "models_listed": return unsure ? undefined : { state: "ready", key };
   case "empty": return { state: "failed", key, why: "your workspace lists no models" };
   case "missing_key": case "invalid_key": return { state: "refused", key: true };
   // Whether that is a key or hep's sign-in is what gateway.session says.
@@ -292,7 +293,7 @@ export function gatewayProof({ keyed, report, overview, live: { gateway } }: Sta
   // Spending comes from the Gateway with hep's own sign-in, so it proves nothing about a key. With changed settings
   // hep does not say which of the two it is, and only the harness can.
   const session = report?.checks.get("gateway.session")?.reason, own = session === "uses_cli_session" || (session === "configuration_unconfirmed" && gateway.login);
-  if (own && overview?.spending?.state === "ok") return { state: "ready" };
+  if (own && !unsure && overview?.spending?.state === "ok") return { state: "ready" };
 }
 
 // Without any model the harness cannot work, so the next step to a hepos one is not just an offer. Claude Code always
@@ -313,7 +314,8 @@ function gatewayRow(state: State, stuck: boolean): Item {
   const app = apps[harness];
   const login = harness === "claude-code" ? "/login" : `/login ${provider}`, picker = harness === "omp" ? "/switch" : "/model";
   const config = report?.checks.get("gateway.config");
-  const lost = g.state === "unchecked" ? unread(report, "gateway.catalog") || unread(report, "gateway.session") : g.state === "missing" && unread(report, "gateway.config");
+  const lost = g.state === "unchecked" ? unread(report, "gateway.catalog") || unread(report, "gateway.session") || (harness === "claude-code" && unread(report, "gateway.config"))
+    : g.state === "missing" && unread(report, "gateway.config");
   const base = { id: "gateway", label: "Gateway", group: "connections" as const, brief: lost || !g.model || g.ours ? undefined : [`${g.model} · not hepos`] };
   const value = lost && !stuck ? "Not checked" : !g.model ? harness === "claude-code" ? "Model not known" : "No model chosen" : g.ours ? `${g.model} · hepos` : `${g.model} · ${g.provider}, not hepos`;
   const saved = g.count ? `${plural(g.count, "hepos model")} saved earlier.` : stuck ? "" : "No hepos models yet.";

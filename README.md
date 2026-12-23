@@ -960,8 +960,9 @@ not who you are. omp and Pi use only a fresh answer. An offer is not a decision:
 remember a decline suppresses future Brain offers across profiles for that repository.
 
 You read these notices yourself in omp and Pi. In Claude Code and Codex you read those about an ended
-sign-in and a newer release, and in Copilot CLI the one about an ended sign-in, unless your default model there is not a hepos one or
-hep did not answer in time. A plugin does not see `--model`, so with it the notice can come although your model works. Everything else goes to the agent, which is asked to pass it on in a sentence.
+sign-in and a newer release, and in Copilot CLI the one about an ended sign-in, unless `model` in the repository's or your own
+settings there names a model that is not a hepos one. A plugin sees neither `--model` nor that `copilot -p` ignores the repository's
+`model`, so then the notice can come although your model works, or be missing although it does not. Everything else goes to the agent, which is asked to pass it on in a sentence.
 Unattended runs hear nothing in Claude Code (`claude -p`), Codex (`codex exec`) and Cursor's background
 agents, and the next session with you still does. Where Claude Code is not sure that nobody is there, as in a
 background session, you still read what it shows you itself, and only the agent hears nothing. The other tools do not tell a plugin that a run is

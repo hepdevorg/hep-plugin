@@ -172,6 +172,8 @@ class Gateway(ProviderProfile):
         return models
 
 
+# No default_aux_model: with one, Hermes's search for a helper model (_resolve_api_key_provider)
+# sends a pool key without asking prepare_pool_entry.
 register_provider(Gateway(
     name="hep-qa-infra",
     display_name="hepos Gateway (qa)",

@@ -180,13 +180,17 @@ test("a check that hep answers in words of a newer version is not checked, and n
   const rest = harness => [...healthy(harness).report.checks].filter(([id]) => !["gateway.session", "gateway.catalog"].includes(id)).map(([id, fact]) => ({ id, source: facts[id].find(([, reason]) => reason === fact.reason)[2], ...fact }));
   const session = { id: "gateway.session", state: "ok", reason: "uses_cli_session", source: "credential_store" };
   for (const [harness, setup, ...rows] of [["omp", unset, { id: "gateway.config", state: "skipped", reason: "future", source: "settings" }], ["pi", unset, { id: "gateway.config", state: "skipped", reason: "future", source: "settings" }],
-    ["claude-code", () => {}, session, { id: "gateway.catalog", state: "failed", reason: "future", source: "gateway" }]]) {
+    ["claude-code", () => {}, session, { id: "gateway.catalog", state: "failed", reason: "future", source: "gateway" }], ["claude-code", () => {}, session, { id: "gateway.config", state: "skipped", reason: "future", source: "settings" }]]) {
     const state = healthy(harness);
     setup(state);
     state.report = report(harness, ...rest(harness), ...rows);
     const { headline, items } = describe(state), row = items.find(i => i.id === "gateway");
     assert.deepEqual([state.report.status, headline, row.value, row.brief], ["ok", "Not checked: Gateway", "Not checked", undefined], harness);
   }
+  // Claude Code does not say itself whether its settings are intact, so listed models are no all-clear either.
+  const listed = healthy("claude-code");
+  check("gateway.catalog", ok("models_listed"))(listed); check("gateway.config", { state: "unknown", reason: "unread" })(listed);
+  assert.equal(describe(listed).headline, "Not checked: Gateway");
   // Refused, but whether it is a key or hep's sign-in is unread: no advice to sign in.
   const refused = healthy("claude-code");
   check("gateway.catalog", bad("credential_refused"))(refused); check("gateway.session", { state: "unknown", reason: "unread" })(refused);

@@ -72,8 +72,26 @@ run_copilot_hook new s4
 check 'Copilot: with a hepos default model it does' eq "$shown" "$ended"
 : > "$case_dir/fake/slow"
 run_copilot_hook new s5
-check 'Copilot: nor after an old check, as the person can have signed in since' eq "$shown:$context" ':'
+check 'Copilot: after an old check a hepos default model still gets the line, as hep may always be slow' \
+  contains "$shown" 'had ended when last checked, 1 min ago. If you have not signed in since, run `hep login --env prod`'
 wait_for_status "$case_dir/data"
+echo '{}' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook new s6
+check 'Copilot: without a known model an old check says nothing' eq "$shown:$context" ':'
+wait_for_status "$case_dir/data"
+rm "$case_dir/fake/slow"
+printf '{"model":"claude-sonnet-4.6"}' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook resume s7
+check 'Copilot: a resumed session keeps a model the hook does not learn, so the default does not count' eq "$shown" "$ended"
+git init -q "$case_dir/project"
+mkdir -p "$case_dir/project/.github/copilot"
+printf '{"model":"hep/x"}' > "$case_dir/project/.github/copilot/settings.json"
+run_copilot_hook new s8
+check "Copilot: the repository's model wins over the person's" eq "$shown" "$ended"
+printf '{"model":"claude-sonnet-4.6"}' > "$case_dir/project/.github/copilot/settings.local.json"
+printf '{"model":"hep/x"}' > "$case_dir/home/.copilot/settings.json"
+run_copilot_hook new s9
+check "Copilot: and the repository's local settings over both" eq "$shown" ''
 
 new_case copilot-refresh copilot/hep-qa
 status_json qa "$copilot_install" > "$case_dir/fake/status-qa.json"

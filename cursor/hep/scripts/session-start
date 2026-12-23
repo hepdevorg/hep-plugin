@@ -430,18 +430,36 @@ read_status() {
   [ -n "$live" ] || fresh "$checked" "$status_seconds" || fresh "$((checked - 2))" 2 || state=pending
 }
 
-# sign_in_ended: tells the person that the models here do not answer because hep's sign-in, which they
-# use, has ended. It comes at every start until it is fixed.
+model_in() { [ ! -f "$1" ] || json_member model < "$1" | tr -d '"[:space:]'; } # model_in <Copilot CLI settings file>
+
+# copilot_model: sets model to the one a new Copilot CLI session starts with, or to ''. In a session with
+# a person the repository's wins, even over COPILOT_MODEL. `copilot -p` ignores that one, and --model wins
+# over all, but a hook learns of neither.
+copilot_model() {
+  model=''
+  if [ -n "$repo" ]; then
+    model=$(model_in "$repo/.github/copilot/settings.local.json")
+    [ -n "$model" ] || model=$(model_in "$repo/.github/copilot/settings.json")
+  fi
+  [ -n "$model" ] || model=${COPILOT_MODEL:-$(model_in "${COPILOT_HOME:-$HOME/.copilot}/settings.json")}
+}
+
+# sign_in_ended [resumed]: tells the person that the models here do not answer because hep's sign-in,
+# which they use, has ended. It comes at every start until it is fixed.
 sign_in_ended() {
   [ "$state:$signed_in:$sign_in" = configured:no:hep ] || return
   ended=1
   login="run \`hep login --env $env\` in a terminal"
-  if [ "$harness" = copilot ]; then
-    # This line can end up in the output of `copilot -p`, so not when that may well be an answer: after
-    # an old check, or when Copilot CLI's default is not one of these models.
-    [ -n "$live" ] || return
-    model=${COPILOT_MODEL:-$(json_member model 2>/dev/null < "${COPILOT_HOME:-$HOME/.copilot}/settings.json" | tr -d '"[:space:]')}
-    case $model in '' | "$provider"/* | "$provider"-messages/*) ;; *) return ;; esac
+  if [ "$harness" = copilot ] && [ -z "$1" ]; then
+    # This line can end up in the output of `copilot -p`, so not when another model answers there, and
+    # after an old check only when it is known to be one of these. A resumed session keeps a model of
+    # its own, which the hook does not learn.
+    copilot_model
+    case $model in
+      "$provider"/* | "$provider"-messages/*) ;;
+      '') [ -n "$live" ] || return ;;
+      *) return ;;
+    esac
   fi
   if [ -z "$live" ]; then
     # The person can have signed in since.
@@ -650,7 +668,7 @@ case $harness in
             use_brain
             if [ -n "$hep" ]; then
               read_status "$env"
-              sign_in_ended
+              sign_in_ended resumed
             fi
             emit
             exit 0

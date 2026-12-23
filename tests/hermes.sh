@@ -150,6 +150,7 @@ assert 'Hermes sends the key first' in status({}, False), 'both are set: say whi
 assert 'credential pool' not in status({}, False)
 pool.append({'access_token': 'default-pool-key'})
 assert gateway.prepare_pool_entry(pool[0], 'default-pool-key') == '', 'a pool key is never sent'
+assert not getattr(gateway, 'default_aux_model', ''), 'with one, Hermes sends pool keys to helpers without prepare_pool_entry'
 told = status({}, False)
 assert 'It is not used' in told and 'hermes auth remove hep-qa-infra' in told and 'default-pool-key' not in told
 assert 'hep login --env qa' in gateway.missing_credentials_hint()
