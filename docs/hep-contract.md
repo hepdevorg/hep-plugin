@@ -23,8 +23,12 @@ Accept `schema_version: 1`, matching `environment`, `harness`, `profile` (omp), 
 `observed_at` and `checks[]`. Each check has `id`, `state`, `reason`, `source` and optionally
 `age_seconds`, `workspace_id` and `action`. An action is a local identifier, never a shell command.
 Treat an unknown schema, missing evidence, bad shape or mismatched scope as inconclusive.
-Within v1 hep may add checks: ignore an `id` you do not know and use the rest. A new `state`,
-`reason` or `source` for an existing `id` needs a plugin that knows it first.
+Within v1 hep may add checks, and reasons to a check: ignore an `id` you do not know, treat a check with a
+`reason` you do not know as one without an answer, with what rests on it, and use the rest. Only a known
+reason with a `state`, `source` or value it cannot come with voids the report. `openclaw hep doctor`, and the
+panels of a plugin up to 0.8.0, still drop the whole report for a new reason.
+`brain.config` says `skipped`/`turned_off` where `.brain.yaml` has `enabled: false`, in a hep that has it; older
+ones say `skipped`/`not_configured` there too.
 Do not print raw subprocess output, credentials, private paths or sign-in links.
 
 - `cli.session` can indicate a credential is present, not that it works. `--probe` requests
@@ -123,7 +127,7 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep install brain --harness claude-code --env <env> [--dry-run] [--yes]` | `setup` (Claude Code), after hepm is connected and only on an explicit yes; Claude Code panel, after a question, when `brain.access` is `approval_required` or `configuration_changed` | needs a hep newer than v0.1.11, which exits 2. Adds exactly `mcp__plugin_<plugin>_hepm__` + `brain_recall`, `brain_search`, `brain_related` and `brain_get` to `permissions.allow` in the user's Claude Code settings. Never part of a plain `hep install` |
 | `hep uninstall brain --harness claude-code --env <env>` | named by `setup` | same version. Removes only the rules hep added |
 | `hep install gateway` or `hep install registry` with `--dry-run` instead of `--yes` | `setup` | preview before confirmation, with explicit `--omp-profile <profile>` for omp, including Registry picks |
-| `hep todo --env <env>` with `prime`, `ready`, `list`, `claim`, `heartbeat`, `done`, `release`, `show`, `create`, `update`, `link`, `comment`, `ask`, `wait`, `search` | `hepos-todo` | hepdevorg/hep-cli#158, #159 and #160 for `prime`, `list`, `--plan`, `--body`, `--status` on `create`, and the handoff and text file flags |
+| `hep todo --env <env>` with `prime`, `ready`, `list`, `claim`, `heartbeat`, `done`, `release`, `show`, `create`, `update`, `link`, `comment`, `ask`, `wait`, `search` | `hepos-todo` | hepdevorg/hep-cli#158, #159 and #160 for `prime`, `list`, `--plan`, `--body`, `--status` on `create`, and the handoff and text file flags; hepdevorg/hep-cli#175 for `--board`, `--kind board` and `board` in new items |
 | `hep brain init --project <slug> --env <env>` | `brain-init` | exists |
 | `hep brain sync --dry-run --env <env>` | `brain-init` | previews changes without writing |
 | `hep brain sync --env <env>` | `brain-init` | exists |
@@ -228,7 +232,10 @@ with exit 0 when offline. The hook also runs it at most once a day.
 - **Codex's own Gateway sign-in**: Codex 0.166 and later keep their Gateway sign-in themselves, and
   `hep status` cannot see it or check `/v1/models` with it, so the doctor reports both checks as not
   run and asks the user.
-- **Cursor CLI**: it has no setting for another model provider, so no hepos models. It reads user
+- **Cursor CLI**: it adds a marketplace only from a repository whose commit IDs have 40 characters, and this
+  one's have 64, so people copy `cursor/hep` to `~/.cursor/plugins/local/hep`. A mirror with 40-character IDs
+  would make the marketplace work. Its successor, Grok Build, is not supported.
+  It has no setting for another model provider, so no hepos models. It reads user
   agents only in the editor, so no Registry agents. It runs a prompt hook only when the user's or
   project's own `hooks.json` declares one, so no automatic task recall.
 - **Hermes Agent and OpenClaw**: no automatic task recall or session notices. Hermes 1.0.8 and OpenClaw

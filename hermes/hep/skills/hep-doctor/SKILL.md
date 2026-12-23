@@ -54,7 +54,9 @@ Look for the OAuth server `hepm` (https://gw.mcp.hep.dev/) in `hermes mcp list`.
 overrides or disabled entries for review. Never add a duplicate. A CLI stdio bridge or a grant
 with only `mcp` can be connected but lack product tools. Check the intended profile and agent,
 discovery, permissions and actual tool visibility separately. Don't equate a connection with access.
-With permission, `hermes mcp test hepm` checks discovery. Look for tools in a fresh session.
+With permission, `hermes mcp test hepm` checks discovery. Look for tools in a fresh session. When the sign-in
+has ended the tools are gone without a message, and `hermes hep doctor` still says that OAuth is configured.
+After `hermes mcp login hepm` the owner also runs `hermes gateway stop` and starts a new session.
 If OAuth is required, the owner runs `hermes mcp login hepm` privately. If the server is
 absent, use `hep:hep-setup`. Do not sign in, change policy or restart a service during diagnosis.
 
@@ -83,7 +85,10 @@ switch, reconnect, profile or root change; re-read in the new scope before proce
 
 ## 4. Check requested features
 
-Use `hermes hep gateway models` only for a requested live read.
+Use `hermes hep gateway models` only for a requested live read. `hermes hep gateway` says which
+credential is set, and when both are: Hermes then sends the key, not hep's sign-in. "No usable credentials found
+for provider 'hep'" and "Hermes isn't configured yet" also mean that hep's sign-in has ended:
+the owner runs `hep login --env prod`.
 Check whether the native `hep` provider is loaded, which auth source it uses, whether discovery completed,
 which full model ID is selected and whether a turn succeeded. A CLI install receipt is not expected.
 After a CLI workspace switch, reconnect CLI-backed services and refresh the catalog. A scoped key
@@ -103,7 +108,7 @@ shadowed; don't claim they loaded. For opt-in use the `hep:hep-brain-init` skill
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
-Compare 0.8.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
+Compare 0.9.1 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
 If behind: `hermes plugins update hep && hermes plugins update hep-gateway` (the commands and the model provider are two plugins), then restart Hermes.
 
 ## Report

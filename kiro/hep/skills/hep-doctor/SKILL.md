@@ -98,7 +98,7 @@ shadowed; don't claim they loaded. For opt-in use the `/hep-brain-init` skill.
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
-Compare 0.8.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
+Compare 0.9.1 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
 If behind: for a power installed from a clone (always so in Kiro CLI) `git pull` in the clone, then `kiro-cli powers install <clone>/kiro/hep` in a terminal, which replaces the installed copy, then start a new session; for one that Kiro IDE imported, Check for updates on it in the Powers panel, then Install updates.
 
 ## Report

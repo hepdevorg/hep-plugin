@@ -37,9 +37,9 @@ them share an integration branch and block one final task that integrates and ve
 
 ## 3. Check it with the person
 
-Show a numbered list: each task's title, repository, what blocks it, and what it makes work end to end. Ask
-whether the size feels right, whether each edge is a real one, and what to merge or split. Iterate until they
-approve the breakdown.
+Show a numbered list: each task's title, repository, board, what blocks it, and what it makes work end to end.
+Ask which board each task goes on, whether the size feels right, whether each edge is a real one, and what to
+merge or split. Iterate until they approve the breakdown.
 
 ## 4. Publish, then ask for approval
 
@@ -54,5 +54,5 @@ Write each task for somebody who never saw this conversation:
 
 Leave out file paths and code, as in the spec.
 
-Done when the full read of each task shows its edges, labels and criteria, and the person has the gate's link and
-its answer or will answer later. After `approve`, the `/skill:hep-qa-todo-implement` skill takes the tasks.
+Done when the full read of each task shows its board, edges, labels and criteria, and the person has the gate's
+link and its answer or will answer later. After `approve`, the `/skill:hep-qa-todo-implement` skill takes the tasks.

@@ -1,7 +1,7 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "hep",
-  "version": "0.8.0",
+  "version": "0.9.1",
   "description": "hepos in Antigravity: hepm's tools including Brain and built-in skills that teach the agent hepos, set up through the hep command.",
   "author": {
     "name": "hepdevorg",

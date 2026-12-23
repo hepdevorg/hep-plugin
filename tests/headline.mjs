@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { describe, gatewayStates, mcpStates, patience, readOverview, sectionStates } from "../src/scripts/hub.ts";
-import { facts } from "../src/scripts/report.ts";
+import { facts, readReport } from "../src/scripts/report.ts";
 
 const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", beta = "99999999-1111-2222-3333-bbbbbbbbbbbb", hour = 3_600_000, now = 100 * hour;
 const ok = (reason, more) => ({ state: "ok", reason, ...more }), bad = (reason, more) => ({ state: "failed", reason, ...more });
@@ -140,7 +140,7 @@ const decisions = {
   "gateway.comparison": "gateway.workspace says which one",
   "hepm.stdio": native, "hepm.registration": native, "hepm.session": native, "hepm.workspace": native, "hepm.discovery": native, "hepm.read": native,
   "registry.installs": { row: "registry", fine: ["ok empty", "ok installed"], needs: ["pending install_incomplete"], unchecked: ["unavailable manifest_unreadable"] }, "registry.loaded": native,
-  "brain.config": { row: "brain", fine: ["unavailable no_accessible_checkout", "skipped not_configured", "ok configured"], needs: ["failed invalid_configuration"], unchecked: ["unavailable checkout_unreadable"] },
+  "brain.config": { row: "brain", fine: ["unavailable no_accessible_checkout", "skipped not_configured", "skipped turned_off", "ok configured"], needs: ["failed invalid_configuration"], unchecked: ["unavailable checkout_unreadable"] },
   "brain.render": { row: "brain", fine: ["skipped no_managed_block", "ok managed_block_present"], needs: ["failed invalid_managed_block"], unchecked: ["skipped configuration_unconfirmed", "unavailable output_unreadable"] },
   // Whether a read asks first is the person's choice. The details tell it.
   "brain.access": { row: "brain", fine: ["unavailable manifest_unreadable", "pending install_incomplete", "unavailable different_config_root", "unavailable settings_unreadable", "skipped restricted_by_rule", "failed configuration_changed", "skipped approval_required", "ok preapproved"] },
@@ -165,6 +165,37 @@ test("every state and reason hep can give has a decision, and the row follows it
     }
   }
 });
+test("a check that hep answers in words of a newer version is not checked, and never fine", () => {
+  const read = { "gateway.workspace": "another workspace is no fault", "brain.access": "the person's choice" };
+  for (const [id, { row, setup }] of Object.entries(decisions)) for (const harness of Object.keys(targets)) {
+    if (row === undefined || read[id]) continue;
+    const state = healthy(harness);
+    setup?.(state);
+    check(id, { state: "unknown", reason: "unread", source: "cli" })(state);
+    const { headline, items } = describe(state);
+    assert.deepEqual([items.find(i => i.id === row).health, headline], ["unchecked", `Not checked: ${labels[row]}`], `${id} in ${harness}`);
+  }
+  // As hep reports it, beside what else the row could rest on: live, that hepos is not set up, and spending.
+  const report = (harness, ...rows) => readReport({ code: 0, stdout: JSON.stringify({ schema_version: 1, observed_at: "2026-01-01T00:00:00Z", harness, environment: "prod", profile: targets[harness].profile, checks: rows }) }, targets[harness], false, 0);
+  const rest = harness => [...healthy(harness).report.checks].filter(([id]) => !["gateway.session", "gateway.catalog"].includes(id)).map(([id, fact]) => ({ id, source: facts[id].find(([, reason]) => reason === fact.reason)[2], ...fact }));
+  const session = { id: "gateway.session", state: "ok", reason: "uses_cli_session", source: "credential_store" };
+  for (const [harness, setup, ...rows] of [["omp", unset, { id: "gateway.config", state: "skipped", reason: "future", source: "settings" }], ["pi", unset, { id: "gateway.config", state: "skipped", reason: "future", source: "settings" }],
+    ["claude-code", () => {}, session, { id: "gateway.catalog", state: "failed", reason: "future", source: "gateway" }], ["claude-code", () => {}, session, { id: "gateway.config", state: "skipped", reason: "future", source: "settings" }]]) {
+    const state = healthy(harness);
+    setup(state);
+    state.report = report(harness, ...rest(harness), ...rows);
+    const { headline, items } = describe(state), row = items.find(i => i.id === "gateway");
+    assert.deepEqual([state.report.status, headline, row.value, row.brief], ["ok", "Not checked: Gateway", "Not checked", undefined], harness);
+  }
+  // Claude Code does not say itself whether its settings are intact, so listed models are no all-clear either.
+  const listed = healthy("claude-code");
+  check("gateway.catalog", ok("models_listed"))(listed); check("gateway.config", { state: "unknown", reason: "unread" })(listed);
+  assert.equal(describe(listed).headline, "Not checked: Gateway");
+  // Refused, but whether it is a key or hep's sign-in is unread: no advice to sign in.
+  const refused = healthy("claude-code");
+  check("gateway.catalog", bad("credential_refused"))(refused); check("gateway.session", { state: "unknown", reason: "unread" })(refused);
+  assert.equal(describe(refused).headline, "Not checked: Gateway");
+});
 test("the table above has every row, and every state that a harness or a section can have", () => {
   const rows = Object.keys(targets).flatMap(harness => describe(healthy(harness)).items.map(item => item.id)), changed = table.map(([row, , change]) => { const state = healthy("omp"); change(state); return { row, state }; });
   assert.deepEqual([...new Set([...rows, "todo"])].filter(id => !table.some(([row]) => row === id)), []);
@@ -181,6 +212,10 @@ test("a Brain that the repository turned off asks for nothing, also before hep a
     const { value, detail, health, action, facts } = items.find(item => item.id === "brain");
     assert.deepEqual([value, health, action, facts], ["Off in this repository", "fine", undefined, undefined], harness);
     assert.equal(detail, ".brain.yaml turns Brain off here; remove enabled: false from it to turn it on again.");
+    const told = healthy(harness);
+    check("brain.config", { state: "skipped", reason: "turned_off" })(told);
+    const row = describe(told).items.find(item => item.id === "brain");
+    assert.deepEqual([row.value, row.detail, row.health, row.action], [value, detail, health, action], "also when hep is the one to say so");
   }
 });
 test("without a model the row says so and leads to a hepos one", () => {

@@ -44,6 +44,8 @@ Restart the harness afterwards. `hep uninstall gateway --harness <id>` restores 
 | omp, Pi | `<provider>/<model>` in the model picker, listed live; sign in with `/login <provider>` | Re-run the install if a new model is missing or fails on its API |
 | OpenCode | `<provider>/<model>`, listed live; sign in with `/connect` | Nothing |
 | Codex | `codex --profile <provider>`, or plain `codex` after an install with `--make-default` | Nothing: Codex reads the Gateway's catalog |
+| Hermes Agent | `/model <full-id> --provider <provider> --session`, or `--global` as the default; `hermes hep gateway models` lists them (QA: `hermes hep-qa …`) | Nothing: listed live |
+| Copilot CLI | `/model <provider>/<id>`, or `/config model <provider>/<id>` as the default; Claude models are under `<provider>-messages/<id>` | `hep install gateway --harness copilot --models-only`, then restart (the hepos plugin also does it every 6 hours) |
 
 Kiro, Cursor CLI and the Antigravity App and IDE keep their own models: hep has no Gateway install for
 them. Antigravity CLI can use the Gateway, but hep does not write that either: the person sets it up with a

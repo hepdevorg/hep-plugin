@@ -1,7 +1,6 @@
 """Hermes model-provider plugin. Discovery must not contact hep or Gateway."""
 
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -17,6 +16,14 @@ BASE = "https://gw.llm.hep.dev/v1"
 KEY = "HEPOS_GATEWAY_API_KEY"
 AUTH = KEY.removesuffix("GATEWAY_API_KEY") + "HERMES_AUTH"
 MODEL_ID = re.compile(r"[A-Za-z0-9._:/@+-]{1,128}")
+
+
+def _env(name):
+    # One Hermes process serves several profiles, and os.environ holds the values of the
+    # one it started with. Hermes's own reader answers for the profile of this session.
+    from hermes_cli.config import get_env_value_prefer_dotenv
+
+    return (get_env_value_prefer_dotenv(name) or "").strip()
 
 
 def _login_token():
@@ -91,16 +98,29 @@ class Gateway(ProviderProfile):
             return "", "endpoint-conflict"
         # Even an unavailable login is final: don't fall through to a key from
         # a different auth mode, a custom provider alias, or another client.
-        if os.environ.get(AUTH) == "login":
+        # Hermes itself still adopts a key it finds in env_vars at each turn, so the
+        # commands plugin tells the owner to keep only one of the two.
+        if _env(AUTH) == "login":
             return _login_token(), "hep-login"
-        return os.environ.get(KEY, "").strip(), KEY
+        return _env(KEY), KEY
 
     def seed_pool_credentials(self, *, suppressed_sources, explicitly_configured):
         # Resolve on demand. Never copy either kind of secret into auth.json.
         return []
 
+    def prepare_pool_entry(self, entry, api_key):
+        # Hermes asks the pool before resolve_api_key_secret, and a profile without rows of
+        # its own gets the default profile's. A key added there is therefore never sent.
+        return ""
+
+    def missing_credentials_hint(self):
+        # Hermes adds this to its own message, which knows only the key.
+        if _env(AUTH) == "login":
+            return "This profile uses hep's sign-in, which is missing or has ended: run `hep login --env prod`. It needs no key."
+        return "A key from `hermes auth add` is not used for hepos Gateway. `hermes hep gateway` shows what is set."
+
     def refresh_runtime_credentials(self, *, reason):
-        if os.environ.get(AUTH) == "login" and self._trusted_config():
+        if _env(AUTH) == "login" and self._trusted_config():
             token = _login_token()
             if token:
                 return token, BASE
@@ -152,10 +172,12 @@ class Gateway(ProviderProfile):
         return models
 
 
+# No default_aux_model: with one, Hermes's search for a helper model (_resolve_api_key_provider)
+# sends a pool key without asking prepare_pool_entry.
 register_provider(Gateway(
     name="hep",
     display_name="hepos Gateway (prod)",
-    description="Use hermes hep setup in a trusted terminal.",
+    description="hepos Gateway: your workspace's models",
     api_mode="chat_completions",
     auth_type="api_key",
     env_vars=(KEY,),

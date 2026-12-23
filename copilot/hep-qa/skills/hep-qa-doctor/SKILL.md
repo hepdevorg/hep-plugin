@@ -56,6 +56,8 @@ connection explicitly needs authentication, the user's action is: run `/mcp auth
 Use `/plugin` for `hep-qa@hepos` and `/mcp` for `hepm-qa`; `copilot mcp get hepm-qa --json` in a
 terminal reports its source, which is this plugin even when the user's own configuration has a server
 of that name. If missing: `copilot plugin marketplace add hepdevorg/hep-plugin`, then `copilot plugin install hep-qa@hepos`.
+Copilot CLI gives you no way to read an MCP resource, so skip `hepm://workspace/identity` below: which
+workspace hepm uses stays unknown here. The user sees it on the page where they sign in.
 
 ## 3. Prove the destination before suggesting a repair
 

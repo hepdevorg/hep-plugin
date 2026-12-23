@@ -1,5 +1,5 @@
 name: hep
-version: "0.8.0"
+version: "0.9.1"
 kind: standalone
 requires_hermes: ">=1.0.8"
 description: hepos prod commands, local diagnostics and skills for Hermes Agent
