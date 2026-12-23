@@ -1,5 +1,5 @@
 name: hep-qa
-version: "0.9.1"
+version: "0.10.0"
 kind: standalone
 requires_hermes: ">=1.0.8"
 description: hepos qa commands, local diagnostics and skills for Hermes Agent

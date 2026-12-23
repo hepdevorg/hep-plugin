@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "hep",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Set up hepos (prod) in GitHub Copilot CLI with Gateway models, hepm tools, Brain and Registry skills.",
   "author": {
     "name": "hepdevorg",
