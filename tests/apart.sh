@@ -50,6 +50,15 @@ check 'stopped while it makes its folder: hep does not start' [ ! -e "$work/said
 check 'stopped while it makes its folder: no folder stays' eq "$(folders)" 0
 rm "$bin/mktemp"
 
+# Nowhere to store hep's code or the mark. It must still end, and hep must still run.
+rm -f "$work/said"
+PATH=$bin:$PATH sh "$apart" --mark "$work/none/mark" hep 2> /dev/null & pid=$!
+sleep 0.4
+rm -rf "${TMPDIR:?}"/*
+wait "$pid"
+check 'its folder is gone: it ends and says that it does not know the code' eq "$?" 126
+check 'no place for the mark: hep runs' eq "$(tr '\n' ' ' < "$work/said")" 'up late '
+
 # Two at once.
 PATH=$bin:$PATH sh "$apart" --mark "$work/mark" hep & pid=$!
 sleep 0.4

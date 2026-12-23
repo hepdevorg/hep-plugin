@@ -19,7 +19,7 @@ const width = s => Array.from(s.replace(/\x1b\[[\d;]*m|\p{Mark}/gu, "").replace(
 // Plain words unless a test asks for the emoji: they have to be complete without them.
 Object.assign(process.env, { LC_ALL: "C", TERM: "xterm-256color" });
 // Never this computer's clipboard or terminal: a test names the programs it wants.
-for (const name of ["NO_COLOR", "DISPLAY", "WAYLAND_DISPLAY", "WSL_DISTRO_NAME", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]) delete process.env[name];
+for (const name of ["NO_COLOR", "DISPLAY", "WAYLAND_DISPLAY", "WSL_DISTRO_NAME", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY", "ZELLIJ"]) delete process.env[name];
 Object.defineProperty(process.stdout, "isTTY", { value: false, writable: true });
 const session = { input: 182_000, cached: 142_000, output: 9400, cost: .42, hidden: false, models: [{ name: "claude-opus-5-5", ours: false, input: 182_000, cached: 142_000, output: 9400, cost: .42 }] };
 const overview = (more = {}) => ({
@@ -709,6 +709,84 @@ test("each computer has its own clipboard program, and a broken one is no copy",
     assert.doesNotMatch(f.shown(), /clipboard|Copy/);
     f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
   });
+});
+
+test("Esc keeps the clipboard as it is, whatever address comes later", async t => {
+  const url = "https://id/authorize?private", signedOut = '{"id":"cli.session","state":"failed","reason":"signed_out","source":"credential_store"}';
+  process.env.DISPLAY = ":77";
+  t.after(() => { delete process.env.DISPLAY; });
+  for (const [row, question, more] of [
+    ["hepm", /Sign in to hepm\?/, { live: { ...connected, mcp: { state: "signed_out" } } }],
+    ["Gateway", /Sign in to the Gateway\?/, { live: { ...connected, gateway: { ...connected.gateway, state: "expired" } } }],
+    ["Workspace", /Sign hep in to hepos\?/, { answer: overview({ workspace: undefined }), checks: signedOut }],
+  ]) await t.test(row, async t => {
+    let late;
+    const wait = (_, signal, opened) => { late = () => opened(url); return new Promise(() => {}); };
+    const f = fixture(t, { ...more, actions: { can: () => ({ mcp: true, gatewayRefresh: false, gatewaySignIn: true, models: true }), signInMcp: wait, signInGateway: wait } });
+    f.bin("xclip", "#!/bin/sh\ncat > $d/copy\n");
+    // A hep that says its address only as it stops.
+    if (row === "Workspace") f.bin("hep", readFileSync(join(f.ctx.cwd, "..", "bin", "hep"), "utf8").replace('"login "*)', `"login "*) trap 'printf "open\\n  ${url}\\nand confirm the code ABCD-EFGH.\\n" >&2; echo > $d/said; exit 1' TERM; echo > $d/ready; sleep 5 & wait;;\n"never "*)`));
+    const done = f.open();
+    if (row === "Workspace") await f.until(/Workspace +Signed out/);
+    await f.focus(row); f.press("enter"); await f.until(question); f.yes();
+    await f.until(/Asking hepm|Starting the sign-in/);
+    for (let i = 0; row === "Workspace" && i < 200 && !f.has("ready"); i++) await sleep(10);
+    f.press("esc"); await f.until(/canceled/);
+    late?.();
+    for (let i = 0; row === "Workspace" && i < 200 && !f.has("said"); i++) await sleep(10);
+    assert.equal(f.has("said"), row === "Workspace");
+    await sleep(100);
+    assert.equal(f.has("copy"), false);
+    f.press("esc"); await done;
+  });
+});
+
+test("a clipboard program that hangs holds nothing up, and Esc stops the next one", async t => {
+  const f = await signingIn(t, { env: { DISPLAY: ":0" }, programs: { xclip: "trap '' TERM; sleep 9", xsel: "cat > $d/copy" } });
+  const started = Date.now();
+  await sleep(1500);
+  assert.doesNotMatch(f.shown(), /Nothing opened/);
+  for (let i = 0; i < 250 && !/Nothing opened/.test(f.shown()); i++) await sleep(10);
+  assert.match(f.shown(), /in your clipboard/);
+  assert.ok(Date.now() - started < 4000, "the limit, not the program's end");
+  f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  const again = await signingIn(t, { env: { DISPLAY: ":0" }, programs: { xclip: "sleep 0.5; exit 1", xsel: "cat > $d/copy" } });
+  await sleep(100);
+  again.press("esc"); await again.until(/canceled/);
+  await sleep(700);
+  assert.equal(again.clip(), "xclip -selection clipboard\n");
+  again.press("esc"); await again.done;
+});
+
+test("inside tmux only tmux knows where the person sits", async t => {
+  const { stdout } = process, write = stdout.write;
+  t.after(() => { stdout.write = write; stdout.isTTY = false; });
+  stdout.isTTY = true;
+  stdout.write = (s, ...rest) => String(s).startsWith("\x1b]52") || write.call(stdout, s, ...rest);
+  for (const [what, env, tmux, says] of [
+    ["started here, used over SSH", { TMUX: "x" }, "echo 'SSH_CONNECTION=10.0.0.1 1 10.0.0.2 22'", /was sent to your terminal's/],
+    ["started over SSH, used here", { TMUX: "x", SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" }, "echo -SSH_CONNECTION", /is in your clipboard/],
+    ["it does not say", { TMUX: "x" }, "echo 'unknown variable: SSH_CONNECTION' >&2; exit 1", /was sent to your terminal's/],
+    ["another program of that kind", { ZELLIJ: "0" }, "exit 1", /was sent to your terminal's/],
+  ]) await t.test(what, async t => {
+    const f = await signingIn(t, { env: { DISPLAY: ":0", ...env }, programs: { xclip: "cat > $d/copy", tmux } });
+    assert.match((await f.until(/Nothing opened\?/)).replace(/\s+/g, " "), says);
+    assert.equal(f.has("copy"), /is in/.test(says.source));
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  });
+});
+
+test("a screen that omp or Pi cannot hand over leaves the panel as it was", async t => {
+  let started = 0;
+  for (const terminal of [{ suspend: async () => { throw new Error("private"); } }, { stop() { throw new Error("private"); }, start() { started++; } }]) {
+    const f = await signingIn(t, { terminal });
+    await f.until(/Nothing opened\?/);
+    f.press("a");
+    await f.until(/The address cannot be shown here\. Press c to copy it\./);
+    assert.doesNotMatch(f.shown(), /private/);
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  }
+  assert.equal(started, 1);
 });
 
 test("over SSH the terminal is asked to copy, and the panel does not claim that it did", async t => {

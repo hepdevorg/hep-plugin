@@ -99,7 +99,7 @@ export interface Tools<C> {
   checkout: Checkout;
   delay(ms: number): Promise<unknown>;
   // Replaces what the person has in the clipboard: only for a step they agreed to. Undefined when nothing took it.
-  copy(text: string): Promise<Copied | undefined>;
+  copy(text: string, signal: AbortSignal): Promise<Copied | undefined>;
   // Draws the panel until it closes. Absent where nothing can be drawn: then the facts are told as text.
   // A switch that an earlier panel started and that hep has not finished.
   unfinished?(): Promise<{ exited: Promise<void> } | undefined>;
@@ -230,27 +230,30 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         update({ notice: "Opening your browser…" });
         if (await actions.openPage?.(url)) return update({ notice: "Opened in your browser" });
         update({ notice: undefined });
-        await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", address: byHand(url) });
+        await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", address: byHand(url, signal) });
       };
       // For where no browser opened, or not the right one: the address is in the clipboard before anybody asks.
-      const byHand = (url: string, lead = ""): Address => {
+      const byHand = (url: string, step: AbortSignal, lead = ""): Address => {
         const put = async (again: boolean) => {
-          const how = await copy(address.url).catch(() => undefined);
+          const how = await copy(address.url, step).catch(() => undefined);
+          if (step.aborted) return;
           address.copied ||= how !== undefined;
           address.words = how === "copied" ? again ? "Copied again. Paste it in a browser." : `${lead}The address is in your clipboard: paste it in a browser.`
             : how ? again ? "Sent again to your terminal's clipboard. Paste it in a browser." : `${lead}The address was sent to your terminal's clipboard: paste it in a browser.`
             : again ? "It could not be copied. Show the address and open it yourself." : `${lead}Show the address and open it yourself.`;
-          if (!signal.aborted) model.render();
+          model.render();
         };
         const address: Address = { url: text(url), words: "", copied: false, copy: () => void put(true) };
         void put(false);
         return address;
       };
       // The browser step of every sign-in: what to do, the code to confirm, and a way without that browser.
-      const waiting = (say: (head: string, lines?: string[], address?: Address) => void) => {
+      const waiting = (step: AbortSignal, say: (head: string, lines?: string[], address?: Address) => void) => {
         let address: Address | undefined;
         return (url: string, instructions = "", note = "This panel continues by itself.") => {
-          if (address?.url !== text(url)) address = byHand(url, "Nothing opened? ");
+          // Too late: the person went back, and the clipboard is theirs.
+          if (step.aborted) return;
+          if (address?.url !== text(url)) address = byHand(url, step, "Nothing opened? ");
           const code = /\bcode ([A-Z0-9-]{1,32})\b/.exec(instructions)?.[1];
           say(code ? `Confirm the code ${code} in your browser` : "Finish the sign-in in your browser",
             [...(!code && /\bcode\b/i.test(instructions) ? [instructions, ""] : []), note], address);
@@ -367,7 +370,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         const done = await control.run("Sign hep in to hepos", async (step, say) => {
           say("Starting the sign-in…");
           let heard = "";
-          const wait = waiting(say);
+          const wait = waiting(step, say);
           // hep opens the page itself, where a browser can reach the person. The panel must not open it again.
           return startHep(["login", "--env", env], cwd, step, 15 * 60_000, undefined, { heard: chunk => {
             heard = (heard + chunk).slice(-4096);
@@ -435,7 +438,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         if (choice !== "yes") return;
         const mcp = await control.run("Sign in to hepm", async (step, say) => {
           say("Asking hepm how to sign in…");
-          const wait = waiting(say);
+          const wait = waiting(step, say);
           return actions.signInMcp!(ctx, step, (url, note) => wait(url, undefined, note));
         });
         if (!mcp) {
@@ -460,7 +463,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         if (!await control.ask("Sign in to the Gateway?", [`Opens your browser. ${app} keeps the sign-in.`, "No request goes to a model."], "Sign in")) return;
         const failed = await control.run("Sign in to the Gateway", async (step, say) => {
           say("Starting the sign-in…");
-          return actions.signInGateway!(ctx, step, waiting(say)).then(() => "done", () => "failed");
+          return actions.signInGateway!(ctx, step, waiting(step, say)).then(() => "done", () => "failed");
         });
         update({ notice: !failed ? "Sign-in canceled" : failed === "done" ? "The Gateway is signed in" : "The sign-in did not finish" });
         await readLive();

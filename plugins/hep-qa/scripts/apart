@@ -19,7 +19,7 @@ if [ "${1:-}" = --inside ]; then
   start() {
     HEP_APART_DIR=$dir HEP_APART_MARK=$mark sh -c '
       echo $$ > "$HEP_APART_DIR/pid"
-      [ -z "$HEP_APART_MARK" ] || : > "$HEP_APART_MARK-$$"
+      [ -z "$HEP_APART_MARK" ] || true > "$HEP_APART_MARK-$$"
       [ ! -e "$HEP_APART_DIR/stop" ] || exit 143
       unset HEP_APART_DIR HEP_APART_MARK
       exec "$@"' sh "$@"
@@ -78,9 +78,12 @@ stay() {
   until [ -s "$dir/code" ]; do
     (read -r _ <&8) &
     end=$!
-    while wait "$end"; [ $? -gt 128 ] && kill -0 "$end" 2> /dev/null; do :; done
+    while wait "$end"; status=$?; [ $status -gt 128 ] && kill -0 "$end" 2> /dev/null; do :; done
+    [ ! -s "$dir/code" ] || break
+    # It is over, but its code could not be stored.
+    [ $status -gt 128 ] || { rm -rf "$dir"; exit 126; }
     # Without a code the wait was ended, not the command: everything below Claude Code is about to go.
-    [ -s "$dir/code" ] || stop
+    stop
   done
   until read -r code < "$dir/code"; do :; done 2> /dev/null
   rm -rf "$dir"

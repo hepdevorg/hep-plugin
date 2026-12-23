@@ -2,7 +2,7 @@
 // source, so $ is only ever passed to a function of its own, never stored.
 import type { EngineInterface, RenderSurface } from "claude-code";
 import type { Checkout } from "./brain-setup.ts";
-import { clipboardTools, type Copied } from "./clipboard.ts";
+import { asksTmux, clipboardTools, remote, type Copied } from "./clipboard.ts";
 import { deferred, type StartHep } from "./hep-tools.ts";
 import { readGateway, readMcp, type Gateways } from "./claude-live.ts";
 import type { Item, Live, Mcp } from "./hub.ts";
@@ -32,7 +32,8 @@ export async function unfinished($: EngineInterface): Promise<{ exited: Promise<
     for (const { name } of await $.fs.list(folder).catch(() => [])) {
       const pid = /^switching-(\d+)$/.exec(name)?.[1], stat = pid && await $.fs.stat(`${folder}/${name}`).catch(() => undefined);
       // The number can be another process's by now. No switch takes five minutes.
-      if (!stat || Date.now() - stat.mtimeMs > 5 * 60_000) continue;
+      if (!stat) continue;
+      if (Date.now() - stat.mtimeMs > 5 * 60_000) { await $.process.run(["rm", "-f", `${folder}/${name}`]).catch(() => {}); continue; }
       if (await $.process.run(["sh", "-c", 'kill -0 "$1"', "sh", pid]).then(({ exitCode }) => exitCode === 0, () => false)) return true;
     }
     return false;
@@ -130,16 +131,20 @@ async function browse($: EngineInterface, address: string): Promise<boolean> {
 }
 
 // surface is the app that draws the panel. Each but the terminal has its own clipboard, and answers for it.
-export async function copy($: EngineInterface, text: string, surface: RenderSurface): Promise<Copied | undefined> {
+export async function copy($: EngineInterface, text: string, signal: AbortSignal, surface: RenderSurface): Promise<Copied | undefined> {
   if (surface === "terminal") {
     const [client, tty, wayland, x, { platform }] = await Promise.all([$.env.get("SSH_CONNECTION"), $.env.get("SSH_TTY"), $.env.get("WAYLAND_DISPLAY"), $.env.get("DISPLAY"), $.session.info()]);
-    const tools = clipboardTools({ platform: platform === "macos" || platform === "windows" ? platform : "linux", ssh: Boolean(client || tty), wsl: platform === "wsl", wayland: Boolean(wayland), x11: Boolean(x) });
+    const [tmux, screen, zellij] = await Promise.all([$.env.get("TMUX"), $.env.get("STY"), $.env.get("ZELLIJ")]);
+    const says = tmux ? await $.process.run(asksTmux, { timeoutMs: 1000 }).then(({ stdout }) => stdout, () => undefined) : undefined;
+    const tools = clipboardTools({ platform: platform === "macos" || platform === "windows" ? platform : "linux", ssh: remote({ ssh: client || tty, tmux, other: screen || zellij }, says), wsl: platform === "wsl", wayland: Boolean(wayland), x11: Boolean(x) });
     for (const tool of tools) {
+      if (signal.aborted) return;
       // xclip and wl-copy stay behind to hand the text out. They must not hold the pipes that Claude Code reads.
       const argv = platform === "windows" ? tool : ["sh", "-c", 'exec "$@" > /dev/null 2>&1', "sh", ...tool];
       if (await $.process.run(argv, { stdin: text, timeoutMs: 3000 }).then(({ exitCode }) => exitCode === 0, () => false)) return "copied";
     }
   }
+  if (signal.aborted) return;
   const { isCopied } = await $.ui.copy({ text, surface });
   return !isCopied ? undefined : surface === "terminal" ? "sent" : "copied";
 }
@@ -175,9 +180,11 @@ async function command($: EngineInterface, line: string): Promise<void> {
 
 // heard gets each notice Claude Code writes into the conversation. refocus gives the keys back to the panel.
 export interface Session { heard?: (notice: string) => void; refocus(): Promise<unknown> }
-export function claudeActions<C>($: EngineInterface, target: Target & { plugin: string }, gateways: Gateways, session: Session): Actions<C> {
+export function claudeActions<C extends { placed: boolean }>($: EngineInterface, target: Target & { plugin: string }, gateways: Gateways, session: Session): Actions<C> {
   // Claude Code still waits for the browser, or for the answer to its own question. That goes on after Esc.
   let started = false;
+  // A server that has no tools yet still connects, until it was given its time.
+  let waited = false;
   // After a No it starts no other one for a plugin. This says so on the hepm row.
   let answered = false, own: string | undefined;
   // Ends when the tools are there, or when Claude Code says how the sign-in went and they are not. A No to its own
@@ -204,9 +211,9 @@ export function claudeActions<C>($: EngineInterface, target: Target & { plugin: 
   };
   return {
     can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: false, gatewayProbe: true, gatewaySignIn: true, models: false }),
-    async live(): Promise<Live> {
+    async live({ placed }): Promise<Live> {
       const [state, model, other, baseUrl, set] = await Promise.all([mcp($, target.plugin), $.session.model(), cloud($), $.env.get("ANTHROPIC_BASE_URL"), heposModels($)]);
-      return { mcp: state.state === "signed_out" ? { ...state, own } : state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
+      return { mcp: state.state === "signed_out" ? { ...state, own } : state.state === "unknown" && placed && !waited ? { state: "connecting" } : state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
     },
     async signInMcp(_, signal, opened) {
       // Claude Code's own tool for this. It answers with the address and finishes the sign-in when the browser comes back.
@@ -232,6 +239,9 @@ export function claudeActions<C>($: EngineInterface, target: Target & { plugin: 
         if (now.state !== "unknown") return now;
         await after($, 1000);
       }
+      if (signal.aborted) return;
+      waited = true;
+      return mcp($, target.plugin);
     },
     openPage: url => browse($, url),
     command: (_, line) => command($, line),

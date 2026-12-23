@@ -96,9 +96,9 @@ spending, Brain setup, approvals and workspaces holds here too. In Claude Code:
   Code's own `/mcp` can sign in for the rest of that session. A plugin cannot list MCP servers or reconnect
   one, so *Manage* opens Claude Code's `/mcp`.
 - **No browser:** while a sign-in waits, its address is already in your clipboard, so you can paste it in
-  any browser. `c` copies it again and `a` shows it below the panel, where a mouse selection over its lines is
-  the whole address. In a small window it moves into the panel, or the panel asks for a larger window. What
-  omp's section says about the clipboard holds here too.
+  any browser. `c` copies it again and `a` shows it: below the panel, or alone in the window where there is
+  no room below, and Esc brings the panel back. A mouse selection in Claude Code gives the whole address.
+  What omp's section says about the clipboard holds here too.
 - **Gateway:** *Set up* lists the files, asks, and runs `hep install gateway`. The running session uses it
   without a restart. You choose the model in Claude Code's own `/model`, which the panel opens.
   Claude Code does not say whether the Gateway answers, so the panel counts it as fine only after hep heard from
@@ -160,7 +160,7 @@ not set up is no alarm; its row says so.
 - **No browser:** after you agree to a sign-in, or when a page you chose cannot open, the panel puts the
   address in your clipboard and says so. It uses this computer's own program (`pbcopy`, `wl-copy`, `xclip`,
   `xsel`, or `clip.exe` under WSL). Over SSH or without one it asks your terminal to copy; a terminal does not
-  confirm that, so the panel says "sent". `c` copies again. `a` shows the address alone on the screen, so
+  confirm that, so the panel says "sent". Inside tmux, tmux knows whether you are there over SSH. `c` copies again. `a` shows the address alone on the screen, so
   that you can select it in one piece. Opening or refreshing the panel never touches the clipboard.
 - **hepm:** signing in uses omp's own OAuth and brings the tools into the running session. The panel does
   this only for the server name and address the plugin ships. *Reconnect* and *Try again* restart the
