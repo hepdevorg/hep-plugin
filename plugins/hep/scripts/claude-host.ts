@@ -177,14 +177,15 @@ async function heposSettings($: EngineInterface, environment: string): Promise<{
   const login = typeof helper === "string" && / gateway token /.test(helper) && helper.includes(` --env ${environment} `) && / --auth login\b/.test(helper) && !env.ANTHROPIC_AUTH_TOKEN && !env.ANTHROPIC_API_KEY;
   return { login, setUp: typeof base === "string" ? base : undefined, models: heposModels(settings) };
 }
-// Runs the session start's refresh of the models: false where hep may not write them. Otherwise it tells what changed.
+// Runs the session start's refresh of the models: false where hep may not write them or it cannot start here. Otherwise it tells what changed.
 // hep writes the settings, and /model follows them without a restart. Neither closing the panel nor a reload ends it.
-async function refreshModels($: EngineInterface, environment: string): Promise<{ added: number; gone: number } | false> {
+async function refreshModels($: EngineInterface, environment: string): Promise<{ added: number; gone: number } | "failed" | false> {
   const known = async () => (await heposSettings($, environment)).models;
   const [{ CLAUDE_PLUGIN_DATA, CLAUDE_PLUGIN_ROOT: root }, before, own, home] = await Promise.all([$.process.hookEnv(), known(), $.env.get("CLAUDE_CONFIG_DIR"), $.env.get("HOME")]);
   // With CLAUDECODE, as in a hook, hep knows that this environment can hold older settings.
   const argv = ["env", "CLAUDECODE=1", `CLAUDE_PLUGIN_DATA=${CLAUDE_PLUGIN_DATA}`, "sh", `${root}/scripts/session-start`, "claude-code", "models"];
-  if (await $.process.run(await apart($, ["--leave"], argv)).then(({ exitCode }) => exitCode === 3, () => false)) return false;
+  const code = await $.process.run(await apart($, ["--leave"], argv)).then(({ exitCode }) => exitCode, () => undefined);
+  if (code !== 0) return code === 4 && "failed";
   // Claude Code reads a changed file about a second later. Until then /model shows the old ones too.
   const now: string[] = await $.fs.read(`${own || `${home}/.claude`}/settings.json`).then(text => heposModels(JSON.parse(text))).catch(() => before);
   for (let i = 0; i < 20 && String(await known()) !== String(now); i++) await after($, 250);
@@ -238,7 +239,8 @@ export function claudeActions<C extends { placed: boolean }>($: EngineInterface,
     },
     async refreshModels() {
       const changed = await refreshModels($, target.environment);
-      if (!changed) return false;
+      news = undefined;
+      if (!changed || changed === "failed") return changed;
       const { added, gone } = changed, are = (n: number) => n === 1 ? "is" : "are";
       const models = (n: number, word: string) => `${n} ${word}hepos model${n === 1 ? "" : "s"} ${are(n)}`;
       news = added ? `${models(added, "new ")} in /model${gone ? `, ${gone} ${are(gone)} gone` : ""}` : gone ? `${models(gone, "")} gone from /model` : undefined;

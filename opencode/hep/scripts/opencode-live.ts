@@ -40,7 +40,7 @@ export interface OpenCode {
     session: { list(input: { limit: number; order: "desc" }): Promise<{ data: readonly Ended[] }> };
     message: { list(input: { sessionID: string; type: "assistant"; limit: number; order: "desc" }): Promise<{ data: readonly Message[] }> };
     event: { subscribe(options: Stop & { types: string[] }): AsyncIterable<unknown> };
-    rpc(plugin: { id: string; methods: { list: object }; events: object }): { list(input: object, options: Place & Stop): Promise<unknown> };
+    rpc?(plugin: { id: string; methods: { list: object }; events: object }): { list(input: object, options: Place & Stop): Promise<unknown> };
     experimental: { mcp: { connect(input: Place & { server: string }, options: Stop): Promise<unknown> } };
   };
   readonly data: {
@@ -214,6 +214,7 @@ export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provid
     },
     // hep's Gateway plugin in the server answers when it has a new list. An older one does not know the question.
     async refreshModels({ location: { directory } }, signal) {
+      if (!client.rpc) return false;
       const plugin = client.rpc({ id: `hepos.gateway.${provider}`, methods: { list: {} }, events: {} });
       const answer = await plugin.list({}, { location: { directory }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }).catch((error: { type?: unknown }) => error);
       const { type } = (answer ?? {}) as { type?: unknown };

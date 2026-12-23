@@ -65,8 +65,8 @@ export interface Actions<C> {
   signInMcp?(ctx: C, signal: AbortSignal, opened: (url: string, note?: string) => void): Promise<Mcp>;
   // A sign-in that goes on after Esc, or a server that still connects: what became of it, if anything.
   laterMcp?(ctx: C, signal: AbortSignal): Promise<Mcp | undefined>;
-  // False when nothing here can list them again.
-  refreshModels?(ctx: C, signal: AbortSignal): Promise<void | false>;
+  // False when nothing here can list them again. "failed" where the harness's rows do not show that by themselves.
+  refreshModels?(ctx: C, signal: AbortSignal): Promise<void | false | "failed">;
   // instructions is what the provider tells the person, with the code to confirm if there is one.
   signInGateway?(ctx: C, signal: AbortSignal, opened: (url: string, instructions?: string) => void): Promise<void>;
   // facts says in a few words what a model costs and takes.
@@ -478,14 +478,16 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       };
       // In OpenCode only a newer hep can list them again, and the first try tells. Until then nothing offers it.
       let lists = target.harness !== "opencode";
-      const refreshModels = async (quietly = false) => {
+      const refreshModels = async (quietly = false, opening = false) => {
         if (!actions.refreshModels) return;
-        const ask = async (step: AbortSignal) => await actions.refreshModels!(ctx, step) !== false;
+        const ask = async (step: AbortSignal) => await actions.refreshModels!(ctx, step) ?? "listed";
         const done = quietly ? await ask(signal) : await control.run("Gateway", (step, say) => { say("Refreshing the hepos model list…"); return ask(step); });
-        if (done !== undefined) lists = done;
+        if (done !== undefined) lists = done !== false;
+        // What an earlier list brought is no news any more.
+        if (done === false) update({ live: { ...state.live, gateway: { ...state.live.gateway, news: undefined } } });
         if (!done) return;
         await readLive();
-        const { news } = state.live.gateway;
+        const news = done === "listed" ? state.live.gateway.news : opening ? undefined : "Could not refresh the hepos models";
         if (news) update({ notice: news });
         await probeGateway();
       };
@@ -685,7 +687,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       void readExtra().catch(none);
       follow();
       later();
-      if (listable()) void refreshModels(true).catch(none);
+      if (listable()) void refreshModels(true, true).catch(none);
 
       while (!signal.aborted) {
         await draw(model, signal);

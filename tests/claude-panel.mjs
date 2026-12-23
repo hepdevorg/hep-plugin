@@ -58,7 +58,7 @@ case "$1 $2" in
 "brain init") echo "project: $4" > .brain.yaml;;
 "brain sync") [ "$3" = --help ] && exit 0; [ "$3" = --check ] && exit 0; echo x >> AGENTS.md;;
 "status "*) cat "$d/status-$4" 2>/dev/null;;
-"install gateway") case " $* " in *" --models-only "*) trap 'echo TERM >> $d/signals' TERM; echo "hook $CLAUDECODE" >> $d/refresh; [ -f $d/slow-models ] && { sleep 1; echo done >> $d/refresh; }; [ -f $d/models ] && cp $d/models $d/home/.claude/settings.json; echo current;; *" --dry-run "*) echo '{"harnesses":[{"files":["~/.claude/settings.json"]}]}';; *) echo '{}';; esac;;
+"install gateway") case " $* " in *" --models-only "*) trap 'echo TERM >> $d/signals' TERM; echo "hook $CLAUDECODE" >> $d/refresh; [ -f $d/slow-models ] && { sleep 1; echo done >> $d/refresh; }; [ -f $d/models ] && cp $d/models $d/home/.claude/settings.json; [ -f $d/refused ] && exit 4; echo current;; *" --dry-run "*) echo '{"harnesses":[{"files":["~/.claude/settings.json"]}]}';; *) echo '{}';; esac;;
 esac
 `, { mode: 0o700 });
   writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "claude $@" >> '${dir}/log'\n[ -f '${dir}/slow' ] && sleep 0.5; case "$2" in list) cat '${dir}/plugins';; esac\n`, { mode: 0o700 });
@@ -967,6 +967,46 @@ test("opening the panel and r let hep refresh the models, and the Gateway row te
   await f.until(/1 hepos model is gone from \/model\./);
   assert.deepEqual([f.logs, f.debug, f.ran, f.signals], [[], [], [], []]);
   await f.escape();
+});
+
+test("a refresh that failed is told only to the person who asked for it, and stays on offer", async t => {
+  const f = await refreshable(t), failed = /need you +Could not refresh the hepos models/;
+  f.put("refused", "");
+  await f.ready("workspace");
+  for (let i = 0; i < 300 && !existsSync(join(f.dir, "data/models.failed")); i++) await sleep(10);
+  await sleep(300);
+  assert.doesNotMatch(f.shown(), /Could not refresh/);
+  await f.key("r");
+  await f.until(failed);
+  await f.to("Gateway");
+  await f.key("right");
+  await f.until(/Refresh the model list/);
+  assert.doesNotMatch(f.shown(), failed);
+  for (let i = 0; i < 5 && !/› +(?:\[ )?Refresh the model list/.test(f.shown()); i++) await f.key("down");
+  await f.key("return");
+  await f.until(failed);
+  rmSync(join(f.dir, "refused"));
+  await f.key("r");
+  await f.rested();
+  assert.doesNotMatch(f.shown(), /Could not refresh/);
+  assert.equal(f.refreshes().length, 4);
+  await f.escape();
+});
+
+test("the note about new models goes when a later refresh brings none, is refused or is not allowed", async t => {
+  for (const later of [f => f.put("refused", ""), f => f.put("status-prod", installed("prod", {}))]) {
+    const f = await refreshable(t);
+    f.writes("gpt-5.6", "kimi-k3");
+    await f.ready("workspace");
+    await f.to("Gateway");
+    await f.until(/available\. 1 new hepos model is\s+in \/model\./);
+    later(f);
+    await f.key("r");
+    await f.rested();
+    assert.match(f.shown(), /3 hepos models\s+available\./);
+    assert.doesNotMatch(f.shown(), /\/model/);
+    await f.escape();
+  }
 });
 
 test("where hep may not write the models, nothing is refreshed, told or offered", async t => {

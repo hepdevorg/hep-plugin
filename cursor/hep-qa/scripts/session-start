@@ -11,7 +11,8 @@
 # and the Model refresh never delay input. SessionStart hooks
 # take JSON; the other harnesses get plain lines. Task recall is separate.
 # A subagent's Brain line comes from scripts/subagent. With "models", for Claude Code's panel, only the
-# Model refresh runs, now, and its end is the end of this. Exit code 3: hep may not write the models here.
+# Model refresh runs, now, and its end is the end of this. Exit code 3: hep may not write the models
+# here. 4: it did not refresh them.
 #
 # omp and Pi show the person every notice, at each start it holds. Claude Code and Codex show the
 # person an ended sign-in and a newer release, Copilot CLI only the first. Everything else only the
@@ -575,6 +576,9 @@ write_models() {
   take "$data/models" || return
   if result=$(bounded "$hep" install gateway --harness "$harness" --env "$env" --models-only) && [ -n "$result" ]; then
     stamp "$scope/models-refreshed"
+    rm -f "$data/models.failed"
+  else
+    : > "$data/models.failed" # for a panel that waits for this one
   fi
   rmdir "$data/models.lock"
 }
@@ -649,7 +653,8 @@ if [ "$harness:${2:-}" = claude-code:models ]; then
   read_setup
   { refreshable && open_scope; } || exit 3
   # Somebody else's refresh is as good, once it has ended.
-  write_models 2>/dev/null || await [ ! -e "$data/models.lock" ]
+  write_models 2>/dev/null || await [ ! -e "$data/models.lock" ] || exit 4
+  [ ! -e "$data/models.failed" ] || exit 4
   exit 0
 fi
 

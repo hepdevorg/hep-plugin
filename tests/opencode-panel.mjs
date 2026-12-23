@@ -81,10 +81,10 @@ esac`);
       file: { list: async ({ path }) => { if (far === "other files") throw new Error("Directory not found"); return { data: readdirSync(path).map(name => ({ path: `../tmp/${name}` })) }; } },
       config: { get: async () => { if (!app.config) throw new Error("no settings"); return app.config; } },
       // hep's Gateway plugin in the server. An older one has no such method, and one that is not there none at all.
-      rpc({ id, methods, events }) {
+      get rpc() { return app.unknown === "no rpc" ? undefined : ({ id, methods, events }) => {
         assert.deepEqual([id, Object.keys(methods), events], [`hepos.gateway.${provider}`, ["list"], {}]);
         return { async list(input, { location, signal }) { assert.deepEqual(input, {}); app.lists.push(location.directory); if (app.gone) throw new Error("fetch failed"); if (!app.relist) throw { type: app.unknown ?? "rpc.unavailable", message: "RPC is unavailable" }; await app.relist(signal); return {}; } };
-      },
+      }; },
       session: { list: async () => { if (app.silent === "sessions") throw new Error("no answer"); return { data: app.sessions }; } },
       message: { list: async ({ sessionID }) => { if (app.silent === "messages") throw new Error("no answer"); return { data: app.messages[sessionID] ?? [] }; } },
       // Ends when the server goes, as the app's own stream of events does.
@@ -311,14 +311,14 @@ test("opening the panel and r get a new list of models from the running server, 
   }
 });
 
-test("with an older hep opening the panel and r work as before, and nothing offers a new list", async t => {
-  for (const unknown of ["rpc.unavailable", "rpc.method_not_found"]) {
+test("with an older hep or OpenCode opening the panel and r work as before, and nothing offers a new list", async t => {
+  for (const unknown of ["rpc.unavailable", "rpc.method_not_found", "no rpc"]) {
     const f = await fixture(t, { server: { status: "connected" }, connections: [{}], listed: list({ reason: "reported_models_listed" }) });
     Object.assign(f.app, { unknown, models: [{ id: "gpt-5.6", name: "gpt-5.6", providerID: provider, status: "active" }], chosen: { providerID: provider, modelID: "gpt-5.6" } });
     await f.ready();
     await f.until(/● +Gateway +gpt-5\.6 · hepos/);
     await sleep(100);
-    assert.deepEqual([f.app.lists.length, f.log().filter(line => line.includes("doctor")).length], [1, 1], "no second reading for nothing");
+    assert.deepEqual([f.app.lists.length, f.log().filter(line => line.includes("doctor")).length], [unknown === "no rpc" ? 0 : 1, 1], "no second reading for nothing");
     await f.to("Gateway");
     await f.key("right");
     await f.until(/Requests to hepos models go through/);

@@ -132,6 +132,7 @@ mkdir "$FAKE_HEP/running" || echo both >> "$FAKE_HEP/overlap"
 sleep 0.5
 rmdir "$FAKE_HEP/running"
 [ -e "$FAKE_HEP/refused" ] && exit 4
+[ -e "$FAKE_HEP/timeout" ] && { echo 'Gateway timeout' >&2; exit 0; }
 echo 'Models are current.'
 EOF
   chmod +x "$case_dir/bin/hep"
@@ -152,11 +153,21 @@ wait_for_calls 3 'models-only'
 models_now
 check 'panel: two at once are one refresh, and both end after it' eq "$status:$(calls 'models-only'):$(ls -d "$case_dir/fake/running" 2>/dev/null)" '0:3:'
 wait "$first"
-: > "$case_dir/fake/refused"
+: > "$case_dir/fake/timeout"
 models_now
+check 'panel: without an answer of the Gateway it has failed, whatever exit code hep has' eq "$status:$(calls 'models-only')" 4:4
+rm "$case_dir/fake/timeout"
+: > "$case_dir/fake/refused"
+(models_now; exit "$status") &
+first=$!
+wait_for_calls 5 'models-only'
+models_now
+check 'panel: one that waited for a refusal has failed too' eq "$status:$(calls 'models-only')" 4:5
+wait "$first"
+check 'panel: a refusal of hep has failed' eq "$?" 4
 rm "$case_dir/fake/refused"
 models_now
-check 'panel: a refusal of hep does not keep the next one from running' eq "$status:$(calls 'models-only')" 0:5
+check 'panel: a refusal of hep does not keep the next one from running' eq "$status:$(calls 'models-only')" 0:6
 check 'panel: never two at a time' [ ! -e "$case_dir/fake/overlap" ]
 
 not_refreshed() { # not_refreshed <description>: hep may not write the models now
