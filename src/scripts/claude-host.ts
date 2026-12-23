@@ -19,20 +19,22 @@ async function apart($: EngineInterface, options: string[], command: string[]): 
   return platform === "windows" ? command : ["sh", `${root}/scripts/apart`, ...options, ...command];
 }
 
-// Where a switch of the workspace leaves its process ID until it ends.
-async function marker($: EngineInterface): Promise<string> {
-  return `${(await $.process.hookEnv()).CLAUDE_PLUGIN_DATA}/switching`;
+// A switch of the workspace leaves a file here until it ends: switching-<its process ID>. Sessions can overlap.
+async function data($: EngineInterface): Promise<string> {
+  return (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA!;
 }
 
 // A switch that an earlier panel started, before a reload or in another session, and that hep has not finished.
 export async function unfinished($: EngineInterface): Promise<{ exited: Promise<void> } | undefined> {
-  const file = await marker($);
+  const folder = await data($);
   const running = async () => {
-    const stat = await $.fs.stat(file).catch(() => undefined);
-    // The number can be another process's by now. No switch takes five minutes.
-    if (!stat || Date.now() - stat.mtimeMs > 5 * 60_000) return false;
-    const pid = (await $.fs.read(file).catch(() => "")).trim();
-    return /^\d+$/.test(pid) && await $.process.run(["sh", "-c", 'kill -0 "$1"', "sh", pid]).then(({ exitCode }) => exitCode === 0, () => false);
+    for (const { name } of await $.fs.list(folder).catch(() => [])) {
+      const pid = /^switching-(\d+)$/.exec(name)?.[1], stat = pid && await $.fs.stat(`${folder}/${name}`).catch(() => undefined);
+      // The number can be another process's by now. No switch takes five minutes.
+      if (!stat || Date.now() - stat.mtimeMs > 5 * 60_000) continue;
+      if (await $.process.run(["sh", "-c", 'kill -0 "$1"', "sh", pid]).then(({ exitCode }) => exitCode === 0, () => false)) return true;
+    }
+    return false;
   };
   if (!await running()) return;
   return { exited: (async () => { do await after($, 500); while (await running()); })() };
@@ -45,7 +47,7 @@ export function startHep($: EngineInterface, args: Parameters<StartHep>): Return
   const outcome = deferred<Result>(), ended = deferred<void>();
   const settle = (code: number, stdout = "") => outcome.resolve(signal.aborted ? { code: 130, stdout: "" } : { code, stdout });
   const run = async () => {
-    const mark = argv[0] === "workspaces" && argv[1] === "use" ? ["--mark", await marker($)] : [];
+    const mark = argv[0] === "workspaces" && argv[1] === "use" ? ["--mark", `${await data($)}/switching`] : [];
     const command = await apart($, mark, ["hep", ...argv]);
     if (signal.aborted) return settle(130);
     const child = await $.process.open({ argv: command, cwd }).catch((error: unknown) => String(error));
@@ -160,8 +162,8 @@ export interface Session { heard?: (notice: string) => void; refocus(): Promise<
 export function claudeActions<C>($: EngineInterface, target: Target & { plugin: string }, gateways: Gateways, session: Session): Actions<C> {
   // Claude Code still waits for the browser, or for the answer to its own question. That goes on after Esc.
   let started = false;
-  // After a No it refuses to start another one for a plugin.
-  let refused = false;
+  // After a No it starts no other one for a plugin. This says so on the hepm row.
+  let answered = false, own: string | undefined;
   // Ends when the tools are there, or when Claude Code says how the sign-in went and they are not. A No to its own
   // question ends a sign-in like that, and nothing else tells.
   const outcome = async (signal: AbortSignal): Promise<Mcp> => {
@@ -172,6 +174,7 @@ export function claudeActions<C>($: EngineInterface, target: Target & { plugin: 
       const now = await mcp($, target.plugin);
       if (now.state === "connected" || told > 3) {
         started = false;
+        answered = now.state !== "connected";
         session.heard = undefined;
         // Its question took the keys, and left them in the prompt.
         await session.refocus().catch(() => {});
@@ -187,7 +190,7 @@ export function claudeActions<C>($: EngineInterface, target: Target & { plugin: 
     can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: false, gatewaySignIn: true, models: false }),
     async live(): Promise<Live> {
       const [state, model, other, baseUrl, set] = await Promise.all([mcp($, target.plugin), $.session.model(), cloud($), $.env.get("ANTHROPIC_BASE_URL"), heposModels($)]);
-      return { mcp: state.state === "signed_out" ? { ...state, own: refused } : state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
+      return { mcp: state.state === "signed_out" ? { ...state, own } : state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
     },
     async signInMcp(_, signal, opened) {
       // Claude Code's own tool for this. It answers with the address and finishes the sign-in when the browser comes back.
@@ -196,8 +199,8 @@ export function claudeActions<C>($: EngineInterface, target: Target & { plugin: 
       // Canceled meanwhile: nothing opens any more.
       if (signal.aborted) return { state: "signed_out" };
       if (typeof url !== "string" || !/^https?:$/.test(URL.canParse(url) ? new URL(url).protocol : "")) {
-        refused = true;
-        return { state: "signed_out", own: true, why: "Sign in with /mcp this time" };
+        own = `${answered ? "You answered No, so " : ""}Claude Code now signs in to hepm only from /mcp.`;
+        return { state: "signed_out", own, why: "Sign in from /mcp" };
       }
       // It does not take the browser's word for it: somebody else's account could be on that page.
       opened(url, "Then Claude Code asks whether that was you. Choose Yes there.");

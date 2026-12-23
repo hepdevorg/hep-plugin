@@ -55,7 +55,7 @@ The panel stops hep with one SIGTERM and never SIGKILL. It does not read a works
 again while a `workspaces use` it stopped is still running. Claude Code ends what a plugin started, and all
 below it, with SIGTERM and then SIGKILL within a second, on a reload and when it quits. So there hep runs in a
 session of its own (`src/scripts/apart`), which passes on only the first signal. While `workspaces use` runs, the
-file `switching` in the plugin's data directory holds its process ID, for the panel after a reload.
+plugin's data directory has a file `switching-<its process ID>`, for the panel after a reload.
 
 ### GitHub Copilot CLI
 

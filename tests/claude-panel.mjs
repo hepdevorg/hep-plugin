@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import test, { afterEach } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readGateway, readMcp } from "../src/scripts/claude-live.ts";
@@ -555,16 +556,27 @@ test("hep gets one signal and finishes, after Esc and a reload too, and the new 
   assert.doesNotMatch(f.shown(), /Acme|Beta/);
   await f.until(/Workspace +Beta/);
   assert.equal(readFileSync(join(f.dir, "signals"), "utf8"), "TERM\nstored\n");
-  assert.equal(existsSync(join(f.dir, "data", "switching")), false);
+  const marks = () => readdirSync(join(f.dir, "data")).filter(name => name.startsWith("switching"));
+  assert.deepEqual(marks(), []);
   await f.escape();
   // A file that was left behind says nothing about a process that is gone, or that got its number.
-  f.put("data/switching", "999999999\n");
+  f.put("data/switching-999999999", "");
   await f.run();
   await f.until(/Workspace +Beta/);
   await f.escape();
-  f.put("data/switching", `${process.pid}\n`);
-  utimesSync(join(f.dir, "data", "switching"), new Date(0), new Date(0));
+  const live = `data/switching-${process.pid}`;
+  f.put(live, "");
+  utimesSync(join(f.dir, live), new Date(0), new Date(0));
   await f.run();
+  await f.until(/Workspace +Beta/);
+  await f.escape();
+  // Another session's switch that still runs counts, and one that ends takes only its own file along.
+  f.put(live, "");
+  await promisify(execFile)("sh", [fileURLToPath(new URL("../src/scripts/apart", import.meta.url)), "--mark", join(f.dir, "data", "switching"), "true"]);
+  assert.ok(marks().includes(`switching-${process.pid}`));
+  await f.run();
+  await f.until(/Finishing the switch/);
+  rmSync(join(f.dir, live));
   await f.until(/Workspace +Beta/);
   await f.escape();
 });
@@ -639,7 +651,7 @@ test("a No to Claude Code's own question ends the wait", async t => {
   await f.key("return");
   await f.until(/Sign in to hepm\?/);
   await f.key("up", "return");
-  assert.match(text(await f.until(/hepm +Signed out +⏎ Open \/mcp/)), /Sign in with \/mcp this time .*only from its own \/mcp now/);
+  assert.match(text(await f.until(/hepm +Signed out +⏎ Open \/mcp/)), /Sign in from \/mcp .*You answered No, so Claude Code now signs in to hepm only from \/mcp\./);
   assert.equal(f.opened.length, 1);
   await f.key("r");
   await sleep(200);
