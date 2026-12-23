@@ -211,21 +211,36 @@ Pi (1.5.2 or later) installs the repository itself as a Pi package; its root `pa
 pi install git:github.com/hepdevorg/hep-plugin
 ```
 
-The install follows `main`: `pi update --extensions` moves it to the latest commit, which
-is what you run when the plugin tells you a release is out. Use `/mcp` in Pi (the standalone
-`pi mcp` command does not load extensions) and `/mcp login hepm` if needed. Use `/skill:hep-setup`
-for the Gateway, Registry skills or Brain. After an extension change use `/reload` when idle,
-then `/login` for the `hep` provider and `/model` for selection. As in omp, hep's Gateway
-extension lists the models live, so there is no Model refresh.
+The install follows `main`. When the plugin says that a new version is out, run
+`pi update --extensions` in a terminal and restart Pi.
 
-Run `/hep` (`/hep-qa` on QA) for the same panel as omp. Pi gives extensions no way to test an MCP server
-or to sign in, so those two rows put `/mcp` or `/login` in the prompt; the Lesson row is omp's only. To
-reload Pi, press → on the Gateway row. After confirmation, an idle session reloads
-its extensions, refreshes the configured Gateway provider and waits up to five seconds for
-the catalog and hepm tools before showing the new session. If hepm takes longer, the row
-updates when discovery finishes. Check `/mcp` in the running session for disabled servers,
-file overrides, and authentication. Registry installs
-skills only, through hep's terminal picker.
+Run `/hep` (`/hep-qa` on QA) for the same panel as omp, without the Lesson row. Opening it makes no
+model request. It asks Pi to list your hepos models, which shows whether the Gateway sign-in works.
+Whatever it could not check, it names instead of saying that nothing needs you. From there you can:
+
+- **hepm:** sign in or connect again. After your yes the panel runs Pi's own `/mcp login hepm` or
+  `/mcp reconnect hepm`, and only while Pi is idle. Pi does not tell extensions when a connection drops
+  later, so the row says when hepm last connected.
+- **Gateway:** set up hepos models, reload Pi and choose a model for this session. Pi gives extensions no
+  Gateway sign-in: the panel puts `/login hep` (`/login hep-qa-infra` on QA) in the prompt, and you press
+  Enter. To use a hepos model in new sessions too, run `/model` and press Ctrl+S on it.
+- **Approvals, Decisions, Brain and Spend:** open their pages in your browser. Where none opens, the
+  address goes to your clipboard and `a` shows it.
+
+A reload waits up to five seconds for the models and hepm. If hepm takes longer, its row updates when
+it connects. In a terminal, `pi mcp` does not see hepm, because it loads no extensions. hepm in your own
+`mcp.json` takes precedence over the plugin's. Registry installs skills only, through hep's terminal
+picker. `/skill:hep-setup` does the same setup in the chat, with your model.
+
+To remove everything, first sign out inside Pi with `/mcp logout hepm` and `/logout` (choose hepos
+Gateway). Then quit Pi and run in a terminal:
+
+```sh
+hep uninstall gateway --harness pi --env prod
+pi remove git:github.com/hepdevorg/hep-plugin
+```
+
+`pi remove` alone leaves the Gateway extension and both sign-ins, so hepos models keep working.
 
 ### OpenCode
 

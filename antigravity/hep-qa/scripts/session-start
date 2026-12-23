@@ -346,11 +346,13 @@ updates() {
     fresh "$checked" "$day_seconds"; then
     recent "$scope/update-sent" "$day_seconds" && return
     if release "$latest_plugin" && newer "$latest_plugin" "$version"; then
-      say "A newer $plugin@hepos release, $latest_plugin, is available; this session runs $version. Suggest that the user run $update_command."
+      say_or "Version $latest_plugin of the hepos plugin is out; this session runs $version. To update, run $update_command." \
+        "A newer $plugin@hepos release, $latest_plugin, is available; this session runs $version. Suggest that the user run $update_command."
       stamp "$scope/update-sent"
     fi
     if release "$latest_cli"; then
-      say "A newer hep release, $latest_cli, is available. See https://github.com/hepdevorg/hep-cli#install for upgrade instructions."
+      say_or "hep $latest_cli is out. How to update it: https://github.com/hepdevorg/hep-cli#install" \
+        "A newer hep release, $latest_cli, is available. See https://github.com/hepdevorg/hep-cli#install for upgrade instructions."
       stamp "$scope/update-sent"
     fi
   elif ! recent "$scope/update-attempt" "$day_seconds"; then

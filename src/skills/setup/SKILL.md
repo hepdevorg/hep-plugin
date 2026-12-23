@@ -271,7 +271,7 @@ Restart omp only for a changed extension (`omp --profile <profile>` for a named 
 only refreshes context. In that profile, use `/login {{provider}}` for login mode, `/switch` for models.
 {{/if}}
 {{#if pi}}
-Reload a changed extension with `/reload` when Pi is idle. Use `/login` and select `{{provider}}` for
+Reload a changed extension with `/reload` when Pi is idle. Use `/login {{provider}}` for
 login mode, then `/model`. Keep `{{plugin}}` separate from `{{other_plugin}}` (same Git package identity).
 {{/if}}
 {{#if opencode}}

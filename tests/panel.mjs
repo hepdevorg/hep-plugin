@@ -42,7 +42,7 @@ function fixture(t, { live = connected, actions = {}, target = omp, answer = ove
   const put = (name, text) => writeFileSync(join(cwd, name), text);
   put("current", acme);
   if (answer) put("overview", JSON.stringify(answer));
-  put("checks", checks || `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"}`);
+  put("checks", checks || `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"installed","source":"manifest"}`);
   writeFileSync(join(bin, "hep"), `#!/bin/sh
 d='${cwd}'; echo "$@" >> $d/log; current=$(cat $d/current)
 case "$1 $2" in
@@ -124,7 +124,8 @@ test("an older hep shows the panel without the overview and still checks the wor
   f.press("esc"); await done;
 });
 
-const hub = (more = {}, state = {}) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: { status: "ok", checks: new Map() }, overview: readOverview(JSON.stringify(overview(more)), "qa", 0), ...state });
+const checked = { status: "ok", checks: new Map([["brain.config", { state: "ok", reason: "configured" }], ["registry.installs", { state: "ok", reason: "empty" }]]) };
+const hub = (more = {}, state = {}) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: checked, overview: readOverview(JSON.stringify(overview(more)), "qa", 0), ...state });
 const spending = (used, more) => ({ spending: { state: "ok", today_usd: "1.23", month_usd: "45.6", budgets: [{ name: "Shared", kind: "shared", period: "week", used_percent: 100 }, { name: "Yours", kind: "own", period: "month", used_percent: used, limit_usd: "100", resets_at: "2027-01-01T00:00:00Z" }], ...more } });
 
 test("spending is always the first row, and focus starts on what needs the person", async t => {
@@ -184,6 +185,25 @@ test("this session is counted by model from the harness's records and kept apart
   assert.equal(spend.value, "Month: charged by hepos $45.60");
   assert.equal(sessionUsage({ getEntries: () => [] }, "hep"), undefined);
   assert.equal(sessionUsage(undefined, "hep"), undefined);
+});
+
+test("what nobody checked is named, in the headline and when the connections are folded, and never counts as fine", async t => {
+  const calm = { approvals: { state: "ok", waiting: 0 } }, says = (more, state) => { const { headline, tone } = hub({ ...calm, ...more }, state); return [headline, tone]; };
+  assert.deepEqual(says(), ["Nothing needs you", "ok"]);
+  assert.deepEqual(says({}, { live: { ...connected, mcp: { state: "unknown" } } }), ["Not checked: hepm", "off"]);
+  assert.deepEqual(says({}, { live: { mcp: { state: "unknown" }, gateway: { ...connected.gateway, state: "unchecked" } } }), ["Not checked: Gateway, hepm", "off"]);
+  assert.deepEqual(says({}, { live: { ...connected, mcp: { state: "connecting" } } }), ["Checking…", "busy"]);
+  assert.deepEqual(says({ approvals: { state: "unavailable" } }), ["Not checked: Approvals", "off"]);
+  assert.deepEqual(says({ spending: { state: "unavailable" } }), ["Not checked: Spend", "off"]);
+  assert.deepEqual(says({}, { report: { status: "ok", checks: new Map() } }), ["Not checked: Brain, Registry", "off"]);
+  // Turned off by the person, or not there yet: nothing to check.
+  assert.deepEqual(says({ todo: { state: "unsupported" } }, { live: { ...connected, mcp: { state: "off" } } }), ["Nothing needs you", "ok"]);
+  const f = fixture(t, { live: { ...connected, mcp: { state: "unknown" } } }), done = f.open();
+  await f.until(/Workspace +Acme/);
+  f.size(48, 14);
+  assert.match(f.shown(), /· hepm: not checked/);
+  assert.doesNotMatch(f.shown(), /hepm[^·\n]*: nothing to do/);
+  f.press("esc"); await done;
 });
 
 test("a section that was not read says so and never shows a number", () => {
@@ -321,11 +341,11 @@ test("choosing a hepos model switches this session after a pick, not before", as
   const f = fixture(t, { actions: { models: () => [{ id: "opus", name: "Claude Opus" }, { id: "gpt", name: "GPT" }], useModel: async (_, id) => { used.push(id); return true; } } });
   const done = f.open();
   await f.focus("Gateway"); f.press("enter");
-  await f.until(/› +Keep this session's model/);
+  await f.until(/› +Keep claude-opus-5-5/);
   f.press("g", "p", "t"); await f.until(/› +GPT/);
   assert.doesNotMatch(f.shown(), /Claude Opus|Keep/);
   assert.deepEqual(used, []);
-  f.press("enter"); await f.until(/now uses that model/);
+  f.press("enter"); await f.until(/now uses GPT/);
   assert.deepEqual(used, ["gpt"]);
   f.press("esc"); await done;
 });
@@ -428,6 +448,7 @@ test("Brain setup suggests the repository's project, names the files, asks once 
   assert.match(f.shown(), /CLAUDE\.local\.md: guidance only for you/);
   f.yes();
   await f.until(/Brain is set up with repo/);
+  assert.match(f.shown().replace(/\n +/g, " "), /ask for it with \/skill:hep-qa-brain-init/);
   assert.match(f.shown(), /Review and commit:\n *\.brain\.yaml\n *\.gitignore\n *AGENTS\.md\n\n? *\n? *Only on this computer, Git ignores it:\n *CLAUDE\.local\.md/);
   assert.match(f.log(), /brain api GET \/v1\/workspace --json --env qa\nbrain init --project repo --env qa\nbrain api GET \/v1\/workspace --json --env qa\nbrain sync --env qa/);
   f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
@@ -1089,7 +1110,7 @@ test("Pi reloads only after a yes, from the Gateway's page", async t => {
   await f.focus("Gateway"); f.press("right");
   await f.until(/Reload Pi/);
   f.press("down"); await f.until(/› +Reload Pi/); f.press("enter");
-  await f.until(/Reload Pi extensions\?/);
+  await f.until(/Reload Pi\?/);
   assert.equal(reloads, 0);
   f.yes(); await done;
   assert.equal(reloads, 1);

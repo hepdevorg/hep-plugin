@@ -430,7 +430,7 @@ for (const agent of [undefined, { kind: "sub" }]) {
   assert.equal(base, "base");
   assert.deepEqual(rest, []);
   assert.match(line, /^# hepos Brain \((?:prod|qa)\)\nThis repository .*MUST recall them first.*needs no request/);
-  assert.ok(line.includes("`brain_recall`, project `shop`") && !line.includes("hep brain recall"), "no command without hep");
+  assert.ok(line.includes(omp ? "`brain_recall`, project `shop`" : `await tools.mcp__${plugin.replace("hep", "hepm").replace("-", "_")}__brain_recall({ query: "<keywords>", project: "shop" })`) && !line.includes("hep brain recall"), "no command without hep");
   assert.ok(line.includes(`${plugin}-brain skill`) && !line.includes("private-canary") && !line.includes(cwd));
 }
 fs.writeFileSync(`${bin}/hep`, "");

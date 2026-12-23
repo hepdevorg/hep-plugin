@@ -162,8 +162,11 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
   const hints = (active: Item | undefined, width: number) =>
     footer([["↑↓", "Move"], ["⏎", active?.action ?? "Details"], ...(active?.action && active.id !== "spend" ? [["→", "Details"] as [string, string]] : []), ["r", "Refresh"], ["Esc", "Close"]], width);
   const fold = (items: Item[], width: number): Line => {
-    const words = items.map(i => i.label);
-    return [["  "], mark("ok"), [" "], muted(fit(`${words.join(", ")}: nothing to do`, width - 4, cells))];
+    const names = (list: Item[], what: string) => list.length ? [`${list.map(i => i.label).join(", ")}: ${what}`] : [];
+    const busy = items.filter(i => i.tone === "busy"), unknown = items.filter(i => i.untested), fine = items.filter(i => i.tone !== "busy" && !i.untested);
+    // What nobody checked comes first: a narrow screen cuts the end.
+    const words = [...names(unknown, "not checked"), ...names(busy, "checking"), ...names(fine, "nothing to do")].join(" · ");
+    return [["  "], mark(unknown.length ? "off" : busy.length ? "busy" : "ok"), [" "], muted(fit(words, width - 4, cells))];
   };
 
   // scroll is the first fact to show; the answer holds the one shown and the last there is.

@@ -88,7 +88,7 @@ Selecting a different provider is valid. `sign_in.models.ok` can attest to a cat
 
 `sign_in` in status is the provider's last report; check live `hep` separately. For a
 confirmed sign-in problem in login mode, use the native provider login in this session:
-`/login`, select `hep`. Use `/model` for selection. Use `/reload` for changed extensions when idle.
+`/login hep`. Use `/model` for selection. Use `/reload` for changed extensions when idle.
 
 For Registry skills, inspect `registry.packages` for this harness and scope. `pending` is
 incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.

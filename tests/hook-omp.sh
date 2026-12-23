@@ -82,14 +82,14 @@ run_omp_hook
 check 'omp: detached release check' wait_for_update "$case_dir/data"
 run_omp_hook
 check 'omp Update notice: reads package.json and tells how omp upgrades the plugin' \
-  contains "$context" 'A newer hep@hepos release, 9.0.0, is available; this session runs 0.1.0. Suggest that the user run omp plugin marketplace update hepos && omp plugin upgrade hep@hepos, then restart omp.'
+  contains "$context" 'Version 9.0.0 of the hepos plugin is out; this session runs 0.1.0. To update, run omp plugin marketplace update hepos && omp plugin upgrade hep@hepos, then restart omp.'
 omp_status prod "$omp_work_install"
 run_omp_hook OMP_PROFILE=work PI_PROFILE=work
 check 'omp: no cached release from the other profile' eq "$context" ''
 check 'omp: detached release check in work' wait_for_update "$case_dir/data" 2
 run_omp_hook OMP_PROFILE=work PI_PROFILE=work
 check 'omp Update notice in a named profile: its own notice the same day, upgrading that profile'"'"'s plugin' \
-  contains "$context" 'Suggest that the user run omp --profile work plugin marketplace update hepos && omp --profile work plugin upgrade hep@hepos, then restart omp.'
+  contains "$context" 'To update, run omp --profile work plugin marketplace update hepos && omp --profile work plugin upgrade hep@hepos, then restart omp.'
 
 new_case omp-control omp/hep
 omp_status prod "$omp_install"

@@ -80,16 +80,17 @@ test("Pi reload waits for its own namespace and catalog, not other servers or a 
   ctx.modelRegistry = {
     getProvider: () => ({}), getProviderAuthStatus: () => ({ configured: true }), getAll: () => rows,
     async refresh({ providers }) {
+      setImmediate(() => { pending.shift(); ready.resolve(); });
       assert.deepEqual(providers, [provider]);
       rows.push(ctx.model);
-      setImmediate(() => { pending.shift(); ready.resolve(); });
+      return { aborted: false, errors: new Map() };
     },
   };
   const controller = new AbortController();
   const result = await piActions(host, provider, server, url, false).live(ctx, controller.signal);
   assert.equal(result.gateway.count, 1);
   assert.equal(result.gateway.ours, true);
-  assert.equal(result.mcp.state, "unknown");
+  assert.equal(result.mcp.state, "connected");
 });
 
 test("Pi reload can be canceled during a stalled namespace without reading the old session", async t => {
@@ -140,7 +141,7 @@ test("provider, credential, catalog and current model vary independently without
     getProviderAuthStatus: (id) => ({ configured: id === provider, label: "secret" }),
     getAll: () => [prod, qa],
   };
-  assert.deepEqual(await gateway(), { id: "other-model", slugs: ["qa-model"], model: "other-model", provider: "hep", ours: false, count: 1, gone: false, state: "ready" });
+  assert.deepEqual(await gateway(), { id: "other-model", slugs: ["qa-model"], model: "other-model", provider: "hep", ours: false, count: 1, gone: false, state: "unchecked", why: undefined }, "a stored sign-in that nobody tried is not a working one");
   ctx.model = { provider, id: "removed" };
   assert.equal((await gateway()).gone, true);
   ctx.model = qa;
