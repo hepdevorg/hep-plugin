@@ -60,8 +60,9 @@ hep install --harness claude-code
 you pick, registers the `hepos` marketplace with auto-update and installs `hep@hepos` (through
 `claude plugin`), then offers Brain for the repository you run it in.
 
-The plugin never writes Claude Code settings: `hep` does every write, when you run Setup and every 6 h
-when the session-start hook refreshes the models (`hep install gateway --models-only`). Third-party
+The plugin never writes Claude Code settings: `hep` does every write, when you run Setup, and when it
+refreshes the models (`hep install gateway --models-only`): every 6 h at a session start, and each time
+you open `/hep` or press `r` there. `/model` shows new ones without a restart. Third-party
 marketplaces don't update on their own; turn on auto-update for `hepos` in `/plugin`, or, when
 the plugin tells you a release is out, run this in a terminal and then `/reload-plugins` in Claude Code:
 

@@ -86,6 +86,8 @@ export interface Gateway {
   why?: string;
   wrong?: boolean;
   count: number;
+  // What the last refresh changed on the list, and where the person finds it.
+  news?: string;
   // unchecked: this session uses it or a sign-in is stored, and nobody tried whether it works.
   state: (typeof gatewayStates)[number];
   // The newest answer to a message that went to a hepos model, from a harness that keeps them. away is one of another
@@ -353,8 +355,9 @@ function refusal({ report, overview, live: { gateway: { last, ours, key } }, key
 // Without any model the harness cannot work, so the next step to a hepos one is not just an offer. Claude Code always
 // has a model: there none only means that it did not say which.
 function gatewayItem(state: State): Item {
-  const { model, elsewhere } = state.live.gateway, { harness } = state.target;
+  const { model, elsewhere, news } = state.live.gateway, { harness } = state.target;
   const stuck = !model && !elsewhere && harness !== "claude-code", item = gatewayRow(state, stuck);
+  if (news) item.detail += ` ${news}.`;
   if (!stuck || item.health === "checking") return item;
   return { ...item, health: "needs", tone: item.tone === "bad" ? "bad" : "warn", detail: `${apps[harness]} has no model to work with. ${item.detail.trimStart()}` };
 }

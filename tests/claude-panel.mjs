@@ -57,7 +57,8 @@ case "$1 $2" in
 "brain api") echo '{"id":"'$current'"}';;
 "brain init") echo "project: $4" > .brain.yaml;;
 "brain sync") [ "$3" = --help ] && exit 0; [ "$3" = --check ] && exit 0; echo x >> AGENTS.md;;
-"install gateway") case " $* " in *" --dry-run "*) echo '{"harnesses":[{"files":["~/.claude/settings.json"]}]}';; *) echo '{}';; esac;;
+"status "*) cat "$d/status-$4" 2>/dev/null;;
+"install gateway") case " $* " in *" --models-only "*) trap 'echo TERM >> $d/signals' TERM; echo "hook $CLAUDECODE" >> $d/refresh; [ -f $d/slow-models ] && { sleep 1; echo done >> $d/refresh; }; [ -f $d/models ] && cp $d/models $d/home/.claude/settings.json; echo current;; *" --dry-run "*) echo '{"harnesses":[{"files":["~/.claude/settings.json"]}]}';; *) echo '{}';; esac;;
 esac
 `, { mode: 0o700 });
   writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "claude $@" >> '${dir}/log'\n[ -f '${dir}/slow' ] && sleep 0.5; case "$2" in list) cat '${dir}/plugins';; esac\n`, { mode: 0o700 });
@@ -76,7 +77,7 @@ esac
   const api = {
     session: { version: async () => ({ version }), model: async () => "claude-opus-5-5", cwd: async () => root, info: async () => ({ platform: "linux" }), usage: async () => ({ cost: { usd: 1.129 } }) },
     env: { get: async name => env[name] },
-    settings: { read: async ({ source }) => { assert.equal(source, "user"); return settings; } },
+    settings: { read: async ({ source }) => { assert.equal(source, "user"); return behave.settings ?? settings; } },
     config: { list: async () => [{ key: "theme", value: "dark" }] },
     tool: {
       list: async () => [{ name: "Bash" }, ...listed.map(name => ({ name: prefix + name }))],
@@ -917,13 +918,83 @@ test("a Gateway in use counts as fine only after an answer: the spending with he
   for (let i = 0; i < 200 && !tries(); i++) await sleep(10);
   assert.equal(tries(), 1);
   assert.doesNotMatch(f.shown(), /Nothing needs you/);
+  await f.until(/^(?![^]*Refreshing)/);
   f.put("probe", `${row("credential_refused", "failed")},{"id":"gateway.catalog","state":"failed","reason":"credential_refused","source":"gateway"}`);
   await f.key("r");
   await f.until(/✕ +Gateway[^\n]*Try again/);
+  await f.until(/^(?![^]*Refreshing)/);
   f.put("probe", `${row("key_present")},{"id":"gateway.catalog","state":"ok","reason":"models_listed","source":"gateway"}`);
   await f.key("r");
   await f.until(/● +Gateway/);
   await f.escape();
+});
+
+// The person's settings as hep wrote them, and what hep says about both environments.
+const hepos = (...models) => ({ env: { ANTHROPIC_BASE_URL: gateways.qa, ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5.5" }, modelPicker: { options: models.map(model => ({ model })) } });
+const installed = (env, install = "") => JSON.stringify({ gateway: { env, session: { signed_in: true, subject: "s", workspace: "w" }, installs: install ? [{ harness: "claude-code", auth: "login", drift: [], found: true, ...install }] : [] } });
+async function refreshable(t, { qa = {}, prod } = {}) {
+  const f = await fixture(t, { env: { ANTHROPIC_BASE_URL: gateways.qa }, settings: hepos("gpt-5.6") });
+  mkdirSync(join(f.dir, "home/.claude"));
+  writeFileSync(join(f.dir, "home/.claude/settings.json"), JSON.stringify(hepos("gpt-5.6")));
+  f.put("status-qa", installed("qa", qa)); f.put("status-prod", installed("prod", prod));
+  // Claude Code sees what hep wrote a moment later.
+  f.writes = (...models) => { f.put("models", JSON.stringify(hepos(...models))); void (async () => { while (readFileSync(join(f.dir, "home/.claude/settings.json"), "utf8") !== JSON.stringify(hepos(...models))) await sleep(10); await sleep(300); f.behave.settings = hepos(...models); })(); };
+  f.refreshes = () => f.log().split("\n").filter(line => line.includes("--models-only"));
+  f.rested = async () => { for (let i = 0; i < 400 && /Refreshing/.test(f.shown()); i++) await sleep(10); };
+  return f;
+}
+
+test("opening the panel and r let hep refresh the models, and the Gateway row tells only what changed", async t => {
+  const f = await refreshable(t), command = "install gateway --harness claude-code --env qa --models-only";
+  f.put("slow-models", ""); f.writes("gpt-5.6", "kimi-k3", "glm-5.1");
+  await f.ready("workspace");
+  await f.to("Gateway");
+  await f.until(/2 hepos models\s+available\./);
+  assert.ok(!f.has("refresh") || !readFileSync(join(f.dir, "refresh"), "utf8").includes("done"), "no row waits for it");
+  assert.match(text(await f.until(/new hepos models are in \/model\./)), /need you 2 new hepos models are in \/model .*4 hepos models available\. 2 new hepos models are in \/model\./);
+  assert.deepEqual([f.refreshes(), readFileSync(join(f.dir, "refresh"), "utf8")], [[command], "hook 1\ndone\n"]);
+  await f.key("r");
+  await f.rested();
+  assert.deepEqual(f.refreshes(), [command, command]);
+  assert.match(f.shown(), /4 hepos models\s+available\./);
+  assert.doesNotMatch(f.shown(), /\/model/);
+  f.writes("kimi-k3", "qwen-4");
+  await f.key("r");
+  await f.until(/need you +1 new hepos model is in \/model, 2 are gone/);
+  await f.rested();
+  f.writes("kimi-k3");
+  await f.key("r");
+  await f.until(/1 hepos model is gone from \/model\./);
+  assert.deepEqual([f.logs, f.debug, f.ran, f.signals], [[], [], [], []]);
+  await f.escape();
+});
+
+test("where hep may not write the models, nothing is refreshed, told or offered", async t => {
+  for (const setup of [{ prod: {} }, { qa: { drift: ["settings.json"] } }, { qa: { auth: "key" } }]) {
+    const f = await refreshable(t, setup);
+    await f.ready("workspace");
+    await f.to("Gateway");
+    await f.key("r");
+    await f.rested();
+    assert.deepEqual(f.refreshes(), [], JSON.stringify(setup));
+    assert.doesNotMatch(f.shown(), /\/model|did not work/);
+    await f.key("right");
+    await f.until(/Requests to hepos models go through/);
+    assert.doesNotMatch(f.shown(), /Refresh the model list/);
+    await f.key("escape"); await f.escape();
+  }
+});
+
+test("neither closing the panel nor a reload stops hep while it writes the models", async t => {
+  const f = await refreshable(t);
+  f.put("slow-models", "");
+  await f.run();
+  for (let i = 0; i < 300 && !f.has("refresh"); i++) await sleep(10);
+  await f.escape();
+  await f.reload();
+  await sleep(1200);
+  assert.deepEqual([readFileSync(join(f.dir, "refresh"), "utf8"), f.has("signals"), f.signals], ["hook 1\ndone\n", false, []]);
+  assert.ok(!existsSync(join(f.dir, "data/models.lock")), "the next one can run");
 });
 
 test("with changed settings the spending proves the Gateway only when Claude Code's own settings name hep's sign-in", async t => {

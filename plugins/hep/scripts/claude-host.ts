@@ -164,15 +164,31 @@ async function mcp($: EngineInterface, plugin: string): Promise<Mcp> {
   return readMcp((await $.tool.list()).map(tool => tool.name), hepm(plugin));
 }
 // hep writes the models of the workspace into the person's settings: the three families, and a row for each other one.
-async function heposSettings($: EngineInterface, environment: string): Promise<{ setUp?: string; models: string[]; login: boolean }> {
-  const settings = await $.settings.read({ source: "user" }) as { env?: Record<string, unknown>; modelPicker?: { options?: unknown }; apiKeyHelper?: unknown };
-  const { env = {}, modelPicker, apiKeyHelper: helper } = settings;
+interface Settings { env?: Record<string, unknown>; modelPicker?: { options?: unknown }; apiKeyHelper?: unknown }
+function heposModels({ env = {}, modelPicker }: Settings): string[] {
   const listed = Array.isArray(modelPicker?.options) ? modelPicker.options.map((row: { model?: unknown } | null) => row?.model) : [];
   const mapped = ["OPUS", "SONNET", "HAIKU"].map(name => env[`ANTHROPIC_DEFAULT_${name}_MODEL`]);
+  return [...new Set([...mapped, ...listed].filter(model => typeof model === "string" && model !== ""))] as string[];
+}
+async function heposSettings($: EngineInterface, environment: string): Promise<{ setUp?: string; models: string[]; login: boolean }> {
+  const settings = await $.settings.read({ source: "user" }) as Settings, { env = {}, apiKeyHelper: helper } = settings;
   const base = env.ANTHROPIC_BASE_URL;
   // hep's command names the environment and where the token comes from. A token of the person's own goes before it.
   const login = typeof helper === "string" && / gateway token /.test(helper) && helper.includes(` --env ${environment} `) && / --auth login\b/.test(helper) && !env.ANTHROPIC_AUTH_TOKEN && !env.ANTHROPIC_API_KEY;
-  return { login, setUp: typeof base === "string" ? base : undefined, models: [...new Set([...mapped, ...listed].filter(model => typeof model === "string" && model !== ""))] as string[] };
+  return { login, setUp: typeof base === "string" ? base : undefined, models: heposModels(settings) };
+}
+// Runs the session start's refresh of the models: false where hep may not write them. Otherwise it tells what changed.
+// hep writes the settings, and /model follows them without a restart. Neither closing the panel nor a reload ends it.
+async function refreshModels($: EngineInterface, environment: string): Promise<{ added: number; gone: number } | false> {
+  const known = async () => (await heposSettings($, environment)).models;
+  const [{ CLAUDE_PLUGIN_DATA, CLAUDE_PLUGIN_ROOT: root }, before, own, home] = await Promise.all([$.process.hookEnv(), known(), $.env.get("CLAUDE_CONFIG_DIR"), $.env.get("HOME")]);
+  // With CLAUDECODE, as in a hook, hep knows that this environment can hold older settings.
+  const argv = ["env", "CLAUDECODE=1", `CLAUDE_PLUGIN_DATA=${CLAUDE_PLUGIN_DATA}`, "sh", `${root}/scripts/session-start`, "claude-code", "models"];
+  if (await $.process.run(await apart($, ["--leave"], argv)).then(({ exitCode }) => exitCode === 3, () => false)) return false;
+  // Claude Code reads a changed file about a second later. Until then /model shows the old ones too.
+  const now: string[] = await $.fs.read(`${own || `${home}/.claude`}/settings.json`).then(text => heposModels(JSON.parse(text))).catch(() => before);
+  for (let i = 0; i < 20 && String(await known()) !== String(now); i++) await after($, 250);
+  return { added: now.filter(model => !before.includes(model)).length, gone: before.filter(model => !now.includes(model)).length };
 }
 
 // Runs one of Claude Code's own commands, once the session is idle. A draft in the prompt stays.
@@ -190,6 +206,8 @@ export function claudeActions<C extends { placed: boolean }>($: EngineInterface,
   let waited = false;
   // After a No it starts no other one for a plugin. This says so on the hepm row.
   let answered = false, own: string | undefined;
+  // What the last refresh changed on the list of hepos models.
+  let news: string | undefined;
   // Ends when the tools are there, or when Claude Code says how the sign-in went and they are not. A No to its own
   // question ends a sign-in like that, and nothing else tells.
   const outcome = async (signal: AbortSignal): Promise<Mcp> => {
@@ -213,10 +231,17 @@ export function claudeActions<C extends { placed: boolean }>($: EngineInterface,
     return { state: "signed_out", why: signal.aborted ? undefined : "The sign-in did not finish" };
   };
   return {
-    can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: false, gatewayProbe: true, gatewaySignIn: true, models: false }),
+    can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: true, gatewayProbe: true, gatewaySignIn: true, models: false }),
     async live({ placed }): Promise<Live> {
       const [state, model, other, baseUrl, set] = await Promise.all([mcp($, target.plugin), $.session.model(), cloud($), $.env.get("ANTHROPIC_BASE_URL"), heposSettings($, target.environment)]);
-      return { mcp: state.state === "signed_out" ? { ...state, own } : state.state === "unknown" && placed && !waited ? { state: "connecting" } : state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
+      return { mcp: state.state === "signed_out" ? { ...state, own } : state.state === "unknown" && placed && !waited ? { state: "connecting" } : state, gateway: { ...readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways), news } };
+    },
+    async refreshModels() {
+      const changed = await refreshModels($, target.environment);
+      if (!changed) return false;
+      const { added, gone } = changed, are = (n: number) => n === 1 ? "is" : "are";
+      const models = (n: number, word: string) => `${n} ${word}hepos model${n === 1 ? "" : "s"} ${are(n)}`;
+      news = added ? `${models(added, "new ")} in /model${gone ? `, ${gone} ${are(gone)} gone` : ""}` : gone ? `${models(gone, "")} gone from /model` : undefined;
     },
     async signInMcp(_, signal, opened) {
       // Claude Code's own tool for this. It answers with the address and finishes the sign-in when the browser comes back.

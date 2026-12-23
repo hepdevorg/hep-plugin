@@ -65,7 +65,8 @@ export interface Actions<C> {
   signInMcp?(ctx: C, signal: AbortSignal, opened: (url: string, note?: string) => void): Promise<Mcp>;
   // A sign-in that goes on after Esc, or a server that still connects: what became of it, if anything.
   laterMcp?(ctx: C, signal: AbortSignal): Promise<Mcp | undefined>;
-  refreshModels?(ctx: C, signal: AbortSignal): Promise<void>;
+  // False when nothing here can list them again.
+  refreshModels?(ctx: C, signal: AbortSignal): Promise<void | false>;
   // instructions is what the provider tells the person, with the code to confirm if there is one.
   signInGateway?(ctx: C, signal: AbortSignal, opened: (url: string, instructions?: string) => void): Promise<void>;
   // facts says in a few words what a model costs and takes.
@@ -475,11 +476,16 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         }
         update({ live: { ...state.live, mcp }, notice: mcp.state === "connected" ? "hepm is connected" : mcp.state === "signed_out" ? mcp.why : undefined });
       };
+      let lists = true;
       const refreshModels = async (quietly = false) => {
         if (!actions.refreshModels) return;
-        if (quietly) await actions.refreshModels(ctx, signal);
-        else if (!await control.run("Gateway", async (step, say) => { say("Refreshing the hepos model list…"); await actions.refreshModels!(ctx, step); return true; })) return;
+        const ask = async (step: AbortSignal) => await actions.refreshModels!(ctx, step) !== false;
+        const done = quietly ? await ask(signal) : await control.run("Gateway", (step, say) => { say("Refreshing the hepos model list…"); return ask(step); });
+        if (done !== undefined) lists = done;
+        if (!done) return;
         await readLive();
+        const { news } = state.live.gateway;
+        if (news) update({ notice: news });
         await probeGateway();
       };
       // hep's provider renews an expired sign-in while it lists the models, so trying again can repair it.
@@ -576,7 +582,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         const checked = off ? [] : ids.flatMap(id => { const c = checks?.get(id); return c ? [`${id}: ${c.reason.replaceAll("_", " ")}`] : []; });
         const options = [
           ...(item.action && item.id !== "spend" ? [{ id: "act", label: item.action }] : []),
-          ...(item.id === "gateway" && state.can.gatewayRefresh && actions.refreshModels && item.action !== "Refresh" && state.live.gateway.state !== "missing" ? [{ id: "refresh", label: "Refresh the model list" }] : []),
+          ...(item.id === "gateway" && state.can.gatewayRefresh && lists && actions.refreshModels && item.action !== "Refresh" && state.live.gateway.state !== "missing" ? [{ id: "refresh", label: "Refresh the model list" }] : []),
           ...(item.id === "gateway" && target.harness === "pi" && item.action !== "Reload Pi" ? [{ id: "reload", label: "Reload Pi" }] : []),
           ...(item.id === "workspace" && item.action !== "Check" && state.report?.checks.has("cli.session") ? [{ id: "check", label: "Check again" }] : []),
           ...(own ? [{ id: "own", label: own.label }] : []),

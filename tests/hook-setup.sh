@@ -112,6 +112,75 @@ echo $(($(date +%s) - 21601)) > "$scope/models-refreshed"
 run_hook
 check 'Model refresh: again once 6 h passed' wait_for_calls 3 'models-only'
 
+# --- The panel's Model refresh -----------------------------------------------------
+
+models_now() { # models_now: as Claude Code's panel runs it; sets status
+  env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" CLAUDE_PLUGIN_DATA="$case_dir/data" \
+    sh "$case_dir/plugin/scripts/session-start" claude-code models < /dev/null > "$case_dir/out" 2>&1
+  status=$?
+}
+panel_case() { # panel_case <name>: set up in prod only, with a hep that takes 0.5 s for the models
+  new_case "$1"
+  set_up prod
+  not_set_up qa
+  mv "$case_dir/bin/hep" "$case_dir/bin/hep-base"
+  cat > "$case_dir/bin/hep" <<'EOF'
+#!/bin/sh
+[ "$1" = install ] || exec hep-base "$@"
+echo "$*" >> "$FAKE_HEP/calls"
+mkdir "$FAKE_HEP/running" || echo both >> "$FAKE_HEP/overlap"
+sleep 0.5
+rmdir "$FAKE_HEP/running"
+[ -e "$FAKE_HEP/refused" ] && exit 4
+echo 'Models are current.'
+EOF
+  chmod +x "$case_dir/bin/hep"
+}
+
+panel_case panel-refresh
+models_now
+check 'panel: hep refreshes the models, never with --force' eq "$status:$(grep install "$case_dir/fake/calls")" '0:install gateway --harness claude-code --env prod --models-only'
+check 'panel: says nothing, and ends when hep has' eq "$(cat "$case_dir/out"):$(ls -d "$case_dir/fake/running" 2>/dev/null)" ':'
+models_now
+check 'panel: again at once, whatever the last 6 h had' eq "$(calls 'models-only')" 2
+run_hook
+sleep 0.3
+check 'panel: the next session start needs no refresh of its own' eq "$(calls 'models-only')" 2
+models_now &
+first=$!
+wait_for_calls 3 'models-only'
+models_now
+check 'panel: two at once are one refresh, and both end after it' eq "$status:$(calls 'models-only'):$(ls -d "$case_dir/fake/running" 2>/dev/null)" '0:3:'
+wait "$first"
+: > "$case_dir/fake/refused"
+models_now
+rm "$case_dir/fake/refused"
+models_now
+check 'panel: a refusal of hep does not keep the next one from running' eq "$status:$(calls 'models-only')" 0:5
+check 'panel: never two at a time' [ ! -e "$case_dir/fake/overlap" ]
+
+not_refreshed() { # not_refreshed <description>: hep may not write the models now
+  models_now
+  check "panel: no refresh $1" eq "$status:$(calls 'models-only')" 3:0
+}
+panel_case panel-refused
+set_up qa
+not_refreshed 'while the other environment is set up too'
+not_set_up qa
+status_json prod "$(printf '%s' "$claude_code_install" | sed 's/"drift":\[\]/"drift":["settings.json"]/')" > "$case_dir/fake/status-prod.json"
+not_refreshed 'over settings changed by hand'
+status_json prod "$(printf '%s' "$claude_code_install" | sed 's/"auth":"login"/"auth":"key"/')" > "$case_dir/fake/status-prod.json"
+not_refreshed 'in key mode'
+sign_in_ended prod "$claude_code_install"
+not_refreshed 'after the sign-in ended'
+not_set_up prod
+not_refreshed 'without an install'
+set_up prod
+rm "$case_dir/fake/status-qa.json"
+not_refreshed 'while the other environment is unknown'
+rm "$case_dir/bin/hep"
+not_refreshed 'without hep'
+
 # --- Set up: hep's sign-in ended ----------------------------------------------------
 
 new_case signed-out
