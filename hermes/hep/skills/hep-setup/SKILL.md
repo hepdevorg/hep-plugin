@@ -89,8 +89,10 @@ Never request Admin. If absent and approved, have the owner run in a private ter
 hermes mcp add hepm https://gw.mcp.hep.dev/ --auth oauth
 ```
 
-Decline any offer to continue without authentication. For an existing matching OAuth entry
-use `hermes mcp login hepm` when needed. Verify with `hermes mcp test hepm`.
+Decline any offer to continue without authentication. Tell the owner beforehand: if nothing happens after
+the answer to the question about the tools, press Enter again. Who quits there has no `hepm`. For an existing
+matching OAuth entry use `hermes mcp login hepm` when needed, and then `hermes gateway stop`: the background
+process otherwise tries the server again only after minutes. Verify with `hermes mcp test hepm`.
 Choose the intended workspace on the consent screen, then start a fresh session.
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
@@ -108,12 +110,18 @@ the default model automatically. Have the owner inspect `hermes hep gateway`
 in a private terminal. Choose **one** credential source: a scoped `HEPOS_GATEWAY_API_KEY` supplied
 privately to the runtime, or explicit use of the CLI sign-in on a trusted single-owner machine.
 Never run a token helper, print secrets, or paste credentials into chat or project files.
-For CLI sign-in, have the owner set
-`HEPOS_HERMES_AUTH=login`
-in the Hermes process environment. Check the provider is installed in the same Hermes profile.
+For a key the owner runs `hermes model` and chooses hepos Gateway, which asks for it without showing it. For
+CLI sign-in the owner runs
+`hermes config set HEPOS_HERMES_AUTH login`
+and, if a key is set, `hermes config unset HEPOS_GATEWAY_API_KEY`: with both, Hermes sends the key. These commands store
+the value for one profile (`hermes -p <name>` for another). After a change the owner runs `hermes gateway stop`,
+because Hermes keeps running in the background with the old values and can go on sending a removed key. For the
+same reason exporting the variables often does nothing. Check the provider is
+installed in the same Hermes profile.
 Do not use custom aliases, credential pools or base URL overrides with this provider.
 List with `hermes hep gateway models` and use
-`/model <full-model-id> --provider hep --session` for this session only.
+`/model <full-model-id> --provider hep --session` for this session only, or `--global` as the default. With
+CLI sign-in the list of `/model` alone does not show hepos.
 Preserve the full model ID including slashes. Listing does not prove inference. Test a turn only
 with permission to incur a charge. If a CLI lacks support, offer an upgrade or a scoped key; never
 substitute another harness or environment.

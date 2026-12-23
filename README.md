@@ -597,23 +597,65 @@ hermes plugins update hep && hermes plugins update hep-gateway
 ```
 
 These installs **follow `main`, not hep's releases**: Hermes pins only 40-character commit IDs, and this
-repository's have 64. Remove them with `hermes plugins remove hep` and `hermes plugins remove hep-gateway`.
+repository's have 64. For the same reason `hermes plugins check-updates` says "unknown: provenance drift" about
+both and advises a reinstall. Ignore that; the update command above works.
 
 `hermes hep setup` and `hermes hep workspace` work without a model in the default in-process
-plugin mode. In chat, `/hep` provides guidance only. Ask Hermes to load `hep:hep-setup` or
-`hep:hep-doctor` with `skill_view`.
+plugin mode. In chat, `/hep` provides guidance only. Type `/hep:hep-setup` or `/hep:hep-doctor` in a chat to
+have Hermes go through it with you.
 
-For models use a scoped `HEPOS_GATEWAY_API_KEY` in your private runtime or
-[opt in to CLI login](#private-provider-access) with `export HEPOS_HERMES_AUTH=login`.
-Run `hermes hep gateway models`. In chat use `/model <full-id> --provider hep --session`.
+For models use **one** credential, a key or [hep's sign-in](#private-provider-access):
+
+- **A key:** run `hermes model` and choose **hepos Gateway**. It asks for the scoped `HEPOS_GATEWAY_API_KEY`
+  without showing it.
+- **hep's sign-in:** run `hep login --env prod` and `hermes config set HEPOS_HERMES_AUTH login`. If a key is set,
+  remove it with `hermes config unset HEPOS_GATEWAY_API_KEY`: **with both, Hermes sends the key**, and uses the
+  sign-in only when the key is refused. `hermes hep gateway` tells you when both are set.
+
+Hermes stores these per profile; for another one, use `hermes -p <name> config set …`. **After a change run
+`hermes gateway stop`.** Hermes keeps running in the background and can go on sending a key you removed. For the same
+reason, `export` instead of `hermes config set` often does nothing.
+
+`hermes hep gateway models` lists your models. In chat, `/model <full-id> --provider hep --session` changes the
+model for this session, and `--global` makes it the default. With hep's sign-in the list that `/model` alone opens
+does not show hepos, even while you use one of its models.
+
+When hep's sign-in has ended, Hermes does not say so. You see "No usable credentials found for provider 'hep'.
+Set HEPOS_GATEWAY_API_KEY", or "Hermes isn't configured yet" when hepos is not your default. Run
+`hep login --env prod` again; you do not need a key.
+
 Use the provider's own endpoint. Don't combine it with `--base-url`, a custom alias or a
 credential pool. Hermes can probe a user-supplied endpoint before provider request hooks run.
 For tools, inspect `hermes mcp list` first. Only if absent, in a private terminal run
-`hermes mcp add hepm https://gw.mcp.hep.dev/ --auth oauth` and complete consent.
-Don't continue without authentication. For an existing matching server use `hermes mcp login hepm`.
-Run `hermes mcp test hepm` and check the tools in a fresh session.
+`hermes mcp add hepm https://gw.mcp.hep.dev/ --auth oauth` and complete consent. Hermes then asks which tools to
+enable. **If nothing happens after your answer, press Enter again**; if you quit there, hepm is not added.
+Don't continue without authentication. Run `hermes mcp test hepm` and check the tools in a fresh session.
+
+When hepm's sign-in has ended, its tools are gone without a message. Sign in again and stop Hermes's background
+process, which otherwise tries hepm again only after minutes. Then start a new session:
+
+```sh
+hermes mcp login hepm
+hermes gateway stop
+```
+
 `hep install registry --harness hermes` installs approved skills into the profile's `skills` directory.
 If `hermes profile use` saved another profile, set `HERMES_HOME` to its directory first; hep refuses otherwise.
+
+To remove everything, first choose a default model that is not hepos with `hermes model`, or Hermes will not start
+a chat. Then run, in each profile you installed it in:
+
+```sh
+hermes mcp remove hepm
+hermes config unset HEPOS_HERMES_AUTH
+hermes config unset HEPOS_GATEWAY_API_KEY
+hermes gateway stop
+hep uninstall registry --harness hermes --env prod
+hermes plugins remove hep
+hermes plugins remove hep-gateway
+```
+
+Skip what you never set up.
 
 ### OpenClaw
 
@@ -660,7 +702,7 @@ agent.
 
 In Hermes and OpenClaw use **one** credential source. For CLI login, check that
 `hep gateway token --help` lists your harness, then run `hep login --env prod` privately
-and enable the option above. Do not invoke the token helper yourself. Keep `hep` on the
+and turn it on as described for [Hermes Agent](#hermes-agent) or [OpenClaw](#openclaw). Do not invoke the token helper yourself. Keep `hep` on the
 trusted machine's `PATH` or in `~/.local/bin`. Earlier CLIs can use the plugin's scoped key path without this helper.
 A CLI workspace switch affects login-backed requests, not native hepm OAuth or independent
 keys. Restart and verify destinations before combining services. Keep slashes inside model IDs.
@@ -901,7 +943,8 @@ there is something to know: hep missing or signed out, no hepos models, a failed
 without Brain, a newer release. **It says each once, not at every session**, and again only after the
 state has changed in between. In omp and Pi, where it is one short line for you, it comes at each start
 until it is fixed; a newer release once a day, Brain once. One notice comes at every start everywhere: when
-your models use hep's sign-in and it has ended, nothing answers until you run `hep login`.
+your models use hep's sign-in and it has ended, nothing answers until you run `hep login`. Hermes and OpenClaw
+have no notices, not even this one.
 
 When `hep status` takes longer than the start may wait, it finishes in the background and the next start
 within an hour uses the answer. What the plugin keeps of it are a few words such as "configured" and a hash,

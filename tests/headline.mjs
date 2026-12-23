@@ -140,7 +140,7 @@ const decisions = {
   "gateway.comparison": "gateway.workspace says which one",
   "hepm.stdio": native, "hepm.registration": native, "hepm.session": native, "hepm.workspace": native, "hepm.discovery": native, "hepm.read": native,
   "registry.installs": { row: "registry", fine: ["ok empty", "ok installed"], needs: ["pending install_incomplete"], unchecked: ["unavailable manifest_unreadable"] }, "registry.loaded": native,
-  "brain.config": { row: "brain", fine: ["unavailable no_accessible_checkout", "skipped not_configured", "ok configured"], needs: ["failed invalid_configuration"], unchecked: ["unavailable checkout_unreadable"] },
+  "brain.config": { row: "brain", fine: ["unavailable no_accessible_checkout", "skipped not_configured", "skipped turned_off", "ok configured"], needs: ["failed invalid_configuration"], unchecked: ["unavailable checkout_unreadable"] },
   "brain.render": { row: "brain", fine: ["skipped no_managed_block", "ok managed_block_present"], needs: ["failed invalid_managed_block"], unchecked: ["skipped configuration_unconfirmed", "unavailable output_unreadable"] },
   // Whether a read asks first is the person's choice. The details tell it.
   "brain.access": { row: "brain", fine: ["unavailable manifest_unreadable", "pending install_incomplete", "unavailable different_config_root", "unavailable settings_unreadable", "skipped restricted_by_rule", "failed configuration_changed", "skipped approval_required", "ok preapproved"] },
@@ -181,6 +181,10 @@ test("a Brain that the repository turned off asks for nothing, also before hep a
     const { value, detail, health, action, facts } = items.find(item => item.id === "brain");
     assert.deepEqual([value, health, action, facts], ["Off in this repository", "fine", undefined, undefined], harness);
     assert.equal(detail, ".brain.yaml turns Brain off here; remove enabled: false from it to turn it on again.");
+    const told = healthy(harness);
+    check("brain.config", { state: "skipped", reason: "turned_off" })(told);
+    const row = describe(told).items.find(item => item.id === "brain");
+    assert.deepEqual([row.value, row.detail, row.health, row.action], [value, detail, health, action], "also when hep is the one to say so");
   }
 });
 test("without a model the row says so and leads to a hepos one", () => {

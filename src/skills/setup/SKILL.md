@@ -149,8 +149,10 @@ Never request Admin. If absent and approved, have the owner run in a private ter
 hermes mcp add {{hepm}} {{hepm_url}} --auth oauth
 ```
 
-Decline any offer to continue without authentication. For an existing matching OAuth entry
-use `hermes mcp login {{hepm}}` when needed. Verify with `hermes mcp test {{hepm}}`.
+Decline any offer to continue without authentication. Tell the owner beforehand: if nothing happens after
+the answer to the question about the tools, press Enter again. Who quits there has no `{{hepm}}`. For an existing
+matching OAuth entry use `hermes mcp login {{hepm}}` when needed, and then `hermes gateway stop`: the background
+process otherwise tries the server again only after minutes. Verify with `hermes mcp test {{hepm}}`.
 {{else}}
 
 ```sh
@@ -286,16 +288,22 @@ in a private terminal. Choose **one** credential source: a scoped `{{gateway_key
 privately to the runtime, or explicit use of the CLI sign-in on a trusted single-owner machine.
 Never run a token helper, print secrets, or paste credentials into chat or project files.
 {{#if hermes}}
-For CLI sign-in, have the owner set
+For a key the owner runs `hermes model` and chooses {{gateway_name}}, which asks for it without showing it. For
+CLI sign-in the owner runs
 {{#if qa}}
-`HEPOS_QA_HERMES_AUTH=login`
+`hermes config set HEPOS_QA_HERMES_AUTH login`
 {{else}}
-`HEPOS_HERMES_AUTH=login`
+`hermes config set HEPOS_HERMES_AUTH login`
 {{/if}}
-in the Hermes process environment. Check the provider is installed in the same Hermes profile.
+and, if a key is set, `hermes config unset {{gateway_key}}`: with both, Hermes sends the key. These commands store
+the value for one profile (`hermes -p <name>` for another). After a change the owner runs `hermes gateway stop`,
+because Hermes keeps running in the background with the old values and can go on sending a removed key. For the
+same reason exporting the variables often does nothing. Check the provider is
+installed in the same Hermes profile.
 Do not use custom aliases, credential pools or base URL overrides with this provider.
 List with `hermes {{plugin}} gateway models` and use
-`/model <full-model-id> --provider {{provider}} --session` for this session only.
+`/model <full-model-id> --provider {{provider}} --session` for this session only, or `--global` as the default. With
+CLI sign-in the list of `/model` alone does not show hepos.
 {{else}}
 Use `openclaw {{plugin}} doctor` for model-free checks. Do not send private commands to
 `openclaw tui --local` or an agent as chat messages: a model may receive them.

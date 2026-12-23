@@ -68,7 +68,9 @@ overrides or disabled entries for review. Never add a duplicate. A CLI stdio bri
 with only `mcp` can be connected but lack product tools. Check the intended profile and agent,
 discovery, permissions and actual tool visibility separately. Don't equate a connection with access.
 {{#if hermes}}
-With permission, `hermes mcp test {{hepm}}` checks discovery. Look for tools in a fresh session.
+With permission, `hermes mcp test {{hepm}}` checks discovery. Look for tools in a fresh session. When the sign-in
+has ended the tools are gone without a message, and `hermes {{plugin}} doctor` still says that OAuth is configured.
+After `hermes mcp login {{hepm}}` the owner also runs `hermes gateway stop` and starts a new session.
 {{else}}
 Use `openclaw mcp doctor {{hepm}}` for local status and, with permission, `openclaw mcp probe {{hepm}}`
 while the OpenClaw Gateway is stopped. Check the running agent's allowed tools as well.
@@ -166,7 +168,10 @@ switch, reconnect, profile or root change; re-read in the new scope before proce
 
 {{#if plugin_provider}}
 {{#if hermes}}
-Use `hermes {{plugin}} gateway models` only for a requested live read.
+Use `hermes {{plugin}} gateway models` only for a requested live read. `hermes {{plugin}} gateway` says which
+credential is set, and when both are: Hermes then sends the key, not hep's sign-in. "No usable credentials found
+for provider '{{provider}}'" and "Hermes isn't configured yet" also mean that hep's sign-in has ended:
+the owner runs `hep login --env {{env}}`.
 {{else}}
 Use `openclaw models list --all --provider {{provider}} --refresh --agent main` only for a requested
 live read, replacing `main` with the intended agent.

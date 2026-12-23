@@ -402,7 +402,7 @@ function brainItem(state: State): Item {
   const stats = brain?.state === "ok" && brain.entries !== undefined
     ? [plural(brain.entries, "entry", "entries"), brain.changed ? `${brain.changed}${brain.more ? "+" : ""} active this week` : "", brain.attention ? `${brain.attention} disputed or on hold` : ""].filter(Boolean).join(" · ") : "";
   const brief = brain?.state === "ok" && brain.entries !== undefined ? [plural(brain.entries, "entry", "entries")] : undefined;
-  if (state.brainOff) return { ...base, ...brainOff, health: "fine", tone: "off" };
+  if (state.brainOff || config?.reason === "turned_off") return { ...base, ...brainOff, health: "fine", tone: "off" };
   const facts = ["Brain keeps your company's decisions and verified fixes. Your agent recalls them before it works.",
     ...(brain?.state === "ok" && brain.attention ? [`${plural(brain.attention, "entry is", "entries are")} disputed, suspended or held back until someone looks.`] : []),
     ...(target.harness === "claude-code" ? reads(report) : [])];

@@ -99,7 +99,7 @@ export const facts = {
   "registry.loaded": [native],
   "brain.config": [
     ["unavailable", "no_accessible_checkout", "checkout"], ["unavailable", "checkout_unreadable", "checkout"],
-    ["skipped", "not_configured", "checkout"], ["failed", "invalid_configuration", "checkout"], ["ok", "configured", "checkout"],
+    ["skipped", "not_configured", "checkout"], ["skipped", "turned_off", "checkout"], ["failed", "invalid_configuration", "checkout"], ["ok", "configured", "checkout"],
   ],
   "brain.render": [
     ["skipped", "configuration_unconfirmed", "checkout"], ["unavailable", "output_unreadable", "checkout"],
@@ -156,18 +156,26 @@ function parse(stdout: string, scope: Scope, probe: boolean, started: number): M
   // The CLI stamps the report before probing. Allow second-resolution clocks.
   if (probe && (observed < started - 1000 || observed > Date.now() + 1000)) return;
 
-  const checks = new Map<string, Check>();
+  const checks = new Map<string, Check>(), unread = new Set<string>();
   for (const row of report.checks) {
     const id = row?.id;
-    if (typeof id !== "string" || checks.has(id)) return;
+    if (typeof id !== "string" || checks.has(id) || unread.has(id)) return;
     // A newer hep adds checks within v1. They are no evidence here, and never void the ones known.
     // Nor is a check that does not apply to the harness.
     if (!Object.hasOwn(facts, id) || row.state === "not_applicable") continue;
+    // A newer hep also adds reasons to a known check. Then only that check has no answer, while a known
+    // reason beside anything it cannot come with voids the report.
+    if (typeof row.reason === "string" && !facts[id as keyof typeof facts].some(([, reason]) => reason === row.reason)) {
+      unread.add(id);
+      continue;
+    }
     const check = readCheck(id as keyof typeof facts, row, probe);
     if (!check) return;
     checks.set(id, check);
   }
-  if (!checks.size) return;
+  // What rests on a check without an answer has none either.
+  if (unread.has("cli.workspace")) for (const id of checks.keys()) if (id.startsWith("cli.product.")) checks.delete(id);
+  if (unread.has("cli.workspace") || unread.has("gateway.workspace")) checks.delete("gateway.comparison");
   const cli = checks.get("cli.workspace");
   for (const [id, check] of checks) {
     if (id.startsWith("cli.product.") && (cli?.state === "ok") !== (check.reason !== "workspace_unverified")) return;
@@ -179,7 +187,7 @@ function parse(stdout: string, scope: Scope, probe: boolean, started: number): M
       : cli.workspace_id === gateway.workspace_id ? "match" : "workspace_mismatch";
     if (comparison.reason !== expected) return;
   }
-  return checks;
+  return checks.size ? checks : undefined;
 }
 
 // The fixed command that asks for a report, and how long a panel waits for it.
