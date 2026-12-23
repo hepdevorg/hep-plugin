@@ -10,7 +10,9 @@ This plugin is built for hep's `prod` environment: pass `--env prod` to every `h
 ## 1. Check the repository
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
-If the top level already has `.brain.yaml`, offer `hep brain sync --env prod` to refresh its
+If the top level has a `.brain.yaml` with `enabled: false`, Brain is turned off in this repository for
+everyone: say so and stop. Only the person turns it on, by editing or deleting that file.
+If it has another `.brain.yaml`, offer `hep brain sync --env prod` to refresh its
 instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi, OpenCode and GitHub
 Copilot CLI; here recall yourself before relevant work, with the hepos Brain skill.
 
@@ -23,6 +25,15 @@ On **no**, stop. Only if the person asks to remember that choice for this reposi
 ```sh
 repo=$(git rev-parse --show-toplevel) && data="${CODEX_HOME:-$HOME/.codex}/plugins/data/hep-hepos" && mkdir -p "$data" &&
   { grep -Fqx -- "$repo" "$data/brain-declined" 2>/dev/null || printf '%s\n' "$repo" >> "$data/brain-declined"; }
+```
+
+To keep Brain out of the repository for everyone, and in a public repository as the advised answer, offer
+to write this `.brain.yaml` at its top level for the person to commit. hep and this plugin then leave Brain
+alone there:
+
+```yaml
+version: 1
+enabled: false
 ```
 
 ## 3. Choose the scopes

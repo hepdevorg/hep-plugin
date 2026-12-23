@@ -26,6 +26,8 @@ new_case commit
 git init -q "$case_dir/project"
 commit one
 check 'commit: nothing in a repository without .brain.yaml' eq "$(committed '' "\"session_id\":\"s1\",$command,\"duration_ms\":20")" ''
+echo 'enabled: false' > "$case_dir/project/.brain.yaml"
+check 'commit: nothing where Brain is turned off' eq "$(committed '' "\"session_id\":\"s1\",$command,\"duration_ms\":60000")" ''
 : > "$case_dir/project/.brain.yaml"
 check 'commit: nothing to a subagent, which cannot ask' \
   eq "$(committed '' "\"session_id\":\"s1\",\"agent_id\":\"a1\",$command,\"duration_ms\":20")" ''

@@ -99,7 +99,8 @@ For Registry skills and agents, inspect `registry.packages` for this harness and
 incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.
 For requested missing installs or a deliberate change of picks, use the `$hep-qa:setup` skill.
 
-Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
+Brain is optional. Check for `.brain.yaml` at the current git root. With `enabled: false` in it Brain is
+turned off there on purpose: report that and stop here. Otherwise, with permission, use
 `hep brain sync --check --env qa` there (exit 4: out of date). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `$hep-qa:brain-init` skill.
 

@@ -91,7 +91,8 @@ Kiro keeps its own models: a missing hepos Gateway is unsupported, not broken.
 hep installs no Registry skills for Kiro, but Kiro's CLI reads `~/.agents/skills`, where hep puts
 those it installs for omp, Codex, OpenCode, Pi, Copilot CLI or Cursor CLI. Registry agents do not reach it.
 
-Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
+Brain is optional. Check for `.brain.yaml` at the current git root. With `enabled: false` in it Brain is
+turned off there on purpose: report that and stop here. Otherwise, with permission, use
 `hep brain sync --check --env qa` there (exit 4: out of date). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `/hep-qa-brain-init` skill.
 

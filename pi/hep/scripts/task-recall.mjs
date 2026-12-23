@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
@@ -135,14 +136,26 @@ function sharedRead(key, reuse, start) {
   return result;
 }
 
-// What the person chose for this repository in this plugin's environment, or undefined.
+// Whether the checkout's .brain.yaml turns Brain off, by the same rule as scripts/brain-line.
+async function turnedOff(cwd) {
+  let root = cwd;
+  while (!existsSync(join(root, '.git')) && root !== dirname(root)) root = dirname(root);
+  const file = join(root, '.brain.yaml');
+  const found = await stat(file).catch(() => undefined);
+  return found?.isFile() && found.size <= 16 * 1024 &&
+    /^enabled:[ \t]*(?:false|False|FALSE)[ \t\r]*(?:[ \t]#.*)?$/m.test(await readFile(file, 'utf8'));
+}
+
+// What the person chose for this repository in this plugin's environment, or undefined. The
+// repository's own files can turn that off, never on.
 export async function optIn(cwd) {
   // Never allow a cloned project's files or included config to opt a user in.
   const { stdout } = await run('git', ['config', '--local', '--no-includes', '--get-regexp', '^hep\\.brainrecall(subagents)?$'],
     { cwd, timeout: 400, maxBuffer: 1024, killSignal: 'SIGKILL' });
   const config = new Map(stdout.split('\n').map(line => /^(\S*)(?: (.*))?$/.exec(line).slice(1)));
   const [key, env, project, company] = binding.exec(config.get('hep.brainrecall') ?? '') ?? [];
-  if (!key || (await readFile(new URL('../env', import.meta.url), 'utf8')).trim() !== env) return undefined;
+  if (!key || (await readFile(new URL('../env', import.meta.url), 'utf8')).trim() !== env ||
+      await turnedOff(cwd)) return undefined;
   // Unset, or a key without a value, means yes; an unclear value of an opt-out means no.
   const subagents = /^(?:true|yes|on|1)$/i.test(config.get('hep.brainrecallsubagents') ?? 'true');
   return { key, env, project, company, subagents };

@@ -37,7 +37,11 @@ dir=${value:-$PWD}
 while [ ! -e "$dir/.git" ]; do
   case $dir in */*) dir=${dir%/*} ;; *) exit 0 ;; esac
 done
-[ -e "$dir/.brain.yaml" ] || exit 0
+{ [ -e "$dir/.brain.yaml" ] && [ -r "${0%/*}/brain-line" ]; } || exit 0
+# shellcheck source=src/scripts/brain-line
+. "${0%/*}/brain-line"
+brain_config "$dir"
+[ -z "$brain_off" ] || exit 0
 
 # Only a commit this command made counts, not an older one. Claude Code runs this after a
 # success and says how long it took. Codex and Copilot CLI run it after a failed command too,

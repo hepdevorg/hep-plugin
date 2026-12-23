@@ -1,23 +1,36 @@
 #!/bin/sh
-# Sourced by session-start and subagent. brain_line <repository> <env> <harness> sets line to the
-# start of the Brain line: when agents recall, and both ways to do it in words a small model can copy.
+# Sourced by session-start, subagent and commit.
+
+# brain_config <repository> sets brain_off where .brain.yaml has `enabled: false`, and brain_project.
 # It runs at every session and subagent start: one process, to skip an outsized file.
-brain_line() {
-  # .brain.yaml is the repository's own text: take nothing from it but a valid project slug.
-  brain_project=''
+brain_config() {
+  # .brain.yaml is the repository's own text: take nothing else from it, and only a valid project slug.
+  brain_project='' brain_off='' brain_seen=''
   # Reading is slow in dash, byte by byte, so only a file of up to 16 KB is read.
   if [ -r "$1/.brain.yaml" ] && [ -n "$(find -L "$1/.brain.yaml" -type f -size -33 2> /dev/null)" ]; then
     while IFS= read -r row || [ -n "$row" ]; do
-      case $row in project:*) ;; *) continue ;; esac
-      row=${row#project:}
+      case $row in enabled:*) ;; project:*) [ -z "$brain_seen" ] || continue ;; *) continue ;; esac
+      key=${row%%:*}
+      row=${row#*:}
       row=${row%%[[:space:]]#*}
       row=${row#"${row%%[![:space:]]*}"}
       row=${row%"${row##*[![:space:]]}"}
+      if [ "$key" = enabled ]; then
+        case $row in false | False | FALSE) brain_off=1 ;; esac
+        continue
+      fi
+      brain_seen=1
       case $row in \"*\") row=${row#?} row=${row%?} ;; "'"*"'") row=${row#?} row=${row%?} ;; esac
       case $row in '' | -* | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) ;; *) [ "${#row}" -gt 63 ] || brain_project=$row ;; esac
-      break
     done < "$1/.brain.yaml"
   fi
+}
+
+# brain_line <repository> <env> <harness> sets line to the start of the Brain line: when agents recall,
+# and both ways to do it in words a small model can copy. Fails where Brain is off.
+brain_line() {
+  brain_config "$1"
+  [ -z "$brain_off" ] || return 1
   if command -v hep > /dev/null 2>&1; then brain_hep=hep; elif [ -x "$HOME/.local/bin/hep" ]; then brain_hep=\~/.local/bin/hep; else brain_hep=''; fi
 
   if [ "$2" = qa ]; then brain_plugin=hep-qa brain_server=hepm-qa; else brain_plugin=hep brain_server=hepm; fi

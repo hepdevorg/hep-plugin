@@ -106,7 +106,8 @@ read and refuses it in unattended runs, which `/hep:setup` can change. For `rest
 user's own rule decides; leave it. For `configuration_changed`, rules hep added are gone: ask before
 suggesting Setup. A report without this check comes from an older hep: unknown, not failed.
 
-Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
+Brain is optional. Check for `.brain.yaml` at the current git root. With `enabled: false` in it Brain is
+turned off there on purpose: report that and stop here. Otherwise, with permission, use
 `hep brain sync --check --env prod` there (exit 4: out of date). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `/hep:brain-init` skill.
 

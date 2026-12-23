@@ -868,10 +868,14 @@ recall from Brain before relevant work and that this needs no request. It names 
 `hep` is installed, the command to use without it: `hep brain recall --env prod --project <slug> '<keywords>'`
 (`--env qa` for `hep-qa`). In OpenCode it says how to reach the tool inside `execute`, in Codex to look again
 for a tool that is still connecting, and in Antigravity how you sign in to hepm when the tool is missing. The slug is the only thing it takes from `.brain.yaml`, and only when it is a valid
-one. It adds no Brain content and needs neither `hep` nor a Gateway install. The session start adds it, and again after `/clear` or compaction where the harness
+one, besides `enabled`. It adds no Brain content and needs neither `hep` nor a Gateway install. The session start adds it, and again after `/clear` or compaction where the harness
 reports them. In omp and Pi, whose notices go to you, the extension adds it to the system prompt instead, with
 nothing to see. Subagents get it in Claude Code, omp, Codex and Copilot CLI (not Copilot's built-in
 `general-purpose`, which runs no subagent hook).
+
+`enabled: false` in `.brain.yaml` turns Brain off in that repository for everyone: no offer, no Brain line, no
+automatic task recall and no note after a commit. `hep install` writes that file when you answer that Brain is
+never wanted there. It is not a block: an agent that is asked to can still use Brain's tools.
 
 After the first successful `git commit` of a session in such a repository, Claude Code, Codex and Copilot CLI
 add one note beside the command's result: if the commit holds a verified reusable fix, the agent can offer to

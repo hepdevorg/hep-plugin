@@ -24,10 +24,14 @@ Confirm the selected CLI workspace and the exact checkout before reading or chan
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
 {{#if claude-code,omp,pi,opencode,copilot}}
 For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
-If the top level already has `.brain.yaml`: for a task recall request go to step 5; for anything else
+If the top level has a `.brain.yaml` with `enabled: false`, Brain is turned off in this repository for
+everyone: say so and stop. Only the person turns it on, by editing or deleting that file.
+If it has another `.brain.yaml`: for a task recall request go to step 5; for anything else
 offer `hep brain sync --env {{env}}` to refresh its instructions and stop.
 {{else}}
-If the top level already has `.brain.yaml`, offer `hep brain sync --env {{env}}` to refresh its
+If the top level has a `.brain.yaml` with `enabled: false`, Brain is turned off in this repository for
+everyone: say so and stop. Only the person turns it on, by editing or deleting that file.
+If it has another `.brain.yaml`, offer `hep brain sync --env {{env}}` to refresh its
 instructions and stop. Automatic task recall runs only in Claude Code, omp, Pi, OpenCode and GitHub
 Copilot CLI; here recall yourself before relevant work, with the hepos Brain skill.
 {{/if}}
@@ -52,6 +56,15 @@ repo=$(git rev-parse --show-toplevel) && data="{{data}}" && mkdir -p "$data" &&
 ```
 
 {{/if}}
+To keep Brain out of the repository for everyone, and in a public repository as the advised answer, offer
+to write this `.brain.yaml` at its top level for the person to commit. hep and this plugin then leave Brain
+alone there:
+
+```yaml
+version: 1
+enabled: false
+```
+
 ## 3. Choose the scopes
 
 On **yes**, ask which Brain scopes the repository reads, as a multi-select:

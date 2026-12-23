@@ -11,7 +11,9 @@ This plugin is built for hep's `qa` environment: pass `--env qa` to every `hep` 
 
 Run `git rev-parse --show-toplevel`. Outside a git repository, tell the user Brain needs one and stop.
 For a request to disable task recall, run `git config --local --unset-all hep.brainRecall` and stop.
-If the top level already has `.brain.yaml`: for a task recall request go to step 5; for anything else
+If the top level has a `.brain.yaml` with `enabled: false`, Brain is turned off in this repository for
+everyone: say so and stop. Only the person turns it on, by editing or deleting that file.
+If it has another `.brain.yaml`: for a task recall request go to step 5; for anything else
 offer `hep brain sync --env qa` to refresh its instructions and stop.
 
 ## 2. Ask
@@ -22,6 +24,15 @@ On **no**, stop. Only if the person asks to remember that choice for this reposi
 
 ```sh
 "${CLAUDE_PLUGIN_ROOT}/scripts/brain-decline" "${CLAUDE_PLUGIN_DATA}"
+```
+
+To keep Brain out of the repository for everyone, and in a public repository as the advised answer, offer
+to write this `.brain.yaml` at its top level for the person to commit. hep and this plugin then leave Brain
+alone there:
+
+```yaml
+version: 1
+enabled: false
 ```
 
 ## 3. Choose the scopes
