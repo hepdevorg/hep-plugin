@@ -172,7 +172,8 @@ export function ompActions(host: Host, provider: string, server: string, url: st
       if (!found || !ours(found.config)) return { state: "other" };
       try {
         await oauth.reauthorizeMcpServer(server, found, { authStorage: auth, mcpManager: manager, cwd: ctx.cwd, signal, silent: true,
-          onAuth({ url }) { opened(url); void browse(url); } });
+          // The address can come after Esc. Then nobody wants the page any more.
+          onAuth({ url }) { opened(url); if (!signal.aborted) void browse(url); } });
       } catch {
         // Its message can quote the server. A refusal and a lost connection read the same to the person.
         return { state: "signed_out", why: signal.aborted ? undefined : "The sign-in did not finish" };
@@ -187,7 +188,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
     },
     async signInGateway(ctx, signal, opened) {
       await ctx.modelRegistry!.authStorage!.oauth!.login!(provider, {
-        signal, onAuth({ url, instructions }) { opened(url, instructions); void browse(url); },
+        signal, onAuth({ url, instructions }) { opened(url, instructions); if (!signal.aborted) void browse(url); },
         onPrompt: () => Promise.reject(new Error("The panel cannot answer this")),
       });
       await (ctx.modelRegistry?.refreshProvider?.(provider, "online") ?? actions.refreshModels!(ctx, signal)).catch(() => {});

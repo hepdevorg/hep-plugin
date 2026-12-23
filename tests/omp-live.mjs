@@ -112,6 +112,18 @@ test("the Gateway's own words, with the device code, reach the panel", async () 
   assert.deepEqual(said, [["https://id/device", "Enter code WXYZ-1234 at https://id/device"]]);
 });
 
+test("an address that comes after Esc opens no browser, for hepm and for the Gateway", async t => {
+  const { actions, ctx } = omp(t), login = async (_, { onAuth }) => onAuth({ url: "https://id/device" });
+  const gateway = { modelRegistry: { authStorage: { oauth: { login } }, refreshProvider: async () => {} } };
+  await actions.signInMcp(ctx, AbortSignal.abort(), () => {});
+  await actions.signInGateway(gateway, AbortSignal.abort(), () => {});
+  // The same steps with nobody canceling do open it, so by then the others would have.
+  await actions.signInGateway(gateway, signal, () => {});
+  while (!pages().length) await sleep(5);
+  await sleep(50);
+  assert.deepEqual(pages(), ["https://id/device"]);
+});
+
 test("a canceled or refused sign-in connects nothing and quotes nothing", async t => {
   const stop = new AbortController();
   const canceled = omp(t, { approve: async () => { stop.abort(); throw new Error("private"); } });

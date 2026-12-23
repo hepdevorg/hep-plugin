@@ -103,6 +103,7 @@ spending, Brain setup, approvals and workspaces holds here too. In Claude Code:
 - **No browser:** while a sign-in waits, its address is already in your clipboard, so you can paste it in
   any browser. `c` copies it again and `a` shows it: below the panel, or alone in the window where there is
   no room below, and Esc brings the panel back. A mouse selection in Claude Code gives the whole address.
+  With an unsent draft, Claude Code then leaves the keys in the prompt: Ctrl+X then Tab moves them back to the panel.
   What omp's section says about the clipboard holds here too.
 - **Gateway:** *Set up* lists the files, asks, and runs `hep install gateway`. The running session uses it
   without a restart. You choose the model in Claude Code's own `/model`, which the panel opens.

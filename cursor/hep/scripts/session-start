@@ -354,6 +354,8 @@ judge_status() {
     fi
     case $signed_in:$harness:$(printf '%s' "$session" | json_member error) in
       *: | *:null | *:'""') ;;
+      # omp and Pi do not need hep's sign-in for their models, so only hep's own words for an end count.
+      no:omp:*' ended or was revoked'* | no:pi:*' ended or was revoked'* | no:omp:*' ends at '* | no:pi:*' ends at '*) signed_in=ended ;;
       no:omp:* | no:pi:* | [!n]*) state=unknown ;; # no evidence of a usable session, or of a sign-out
     esac
     # The CLI selection partitions advisory state; it does not prove which
@@ -663,6 +665,7 @@ read_status "$env"
 
 doctor="hep doctor --harness $harness --env $env --probe"
 case $state in pending | unknown) ;; *) settled check ;; esac
+[ "$signed_in" != ended ] || tell "hep's sign-in has ended. To sign in again, run \`hep login --env $env\` in a terminal."
 case $state in
   pending) ;; # Still running, and no recent answer: nothing to act on.
   unknown)

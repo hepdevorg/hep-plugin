@@ -163,13 +163,15 @@ async function mcp($: EngineInterface, plugin: string): Promise<Mcp> {
   return readMcp((await $.tool.list()).map(tool => tool.name), hepm(plugin));
 }
 // hep writes the models of the workspace into the person's settings: the three families, and a row for each other one.
-async function heposModels($: EngineInterface): Promise<{ setUp?: string; models: string[] }> {
-  const settings = await $.settings.read({ source: "user" }) as { env?: Record<string, unknown>; modelPicker?: { options?: unknown } };
-  const { env = {}, modelPicker } = settings;
+async function heposSettings($: EngineInterface, environment: string): Promise<{ setUp?: string; models: string[]; login: boolean }> {
+  const settings = await $.settings.read({ source: "user" }) as { env?: Record<string, unknown>; modelPicker?: { options?: unknown }; apiKeyHelper?: unknown };
+  const { env = {}, modelPicker, apiKeyHelper: helper } = settings;
   const listed = Array.isArray(modelPicker?.options) ? modelPicker.options.map((row: { model?: unknown } | null) => row?.model) : [];
   const mapped = ["OPUS", "SONNET", "HAIKU"].map(name => env[`ANTHROPIC_DEFAULT_${name}_MODEL`]);
   const base = env.ANTHROPIC_BASE_URL;
-  return { setUp: typeof base === "string" ? base : undefined, models: [...new Set([...mapped, ...listed].filter(model => typeof model === "string" && model !== ""))] as string[] };
+  // hep's command names the environment and where the token comes from. A token of the person's own goes before it.
+  const login = typeof helper === "string" && / gateway token /.test(helper) && helper.includes(` --env ${environment} `) && / --auth login\b/.test(helper) && !env.ANTHROPIC_AUTH_TOKEN && !env.ANTHROPIC_API_KEY;
+  return { login, setUp: typeof base === "string" ? base : undefined, models: [...new Set([...mapped, ...listed].filter(model => typeof model === "string" && model !== ""))] as string[] };
 }
 
 // Runs one of Claude Code's own commands, once the session is idle. A draft in the prompt stays.
@@ -212,7 +214,7 @@ export function claudeActions<C extends { placed: boolean }>($: EngineInterface,
   return {
     can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: false, gatewayProbe: true, gatewaySignIn: true, models: false }),
     async live({ placed }): Promise<Live> {
-      const [state, model, other, baseUrl, set] = await Promise.all([mcp($, target.plugin), $.session.model(), cloud($), $.env.get("ANTHROPIC_BASE_URL"), heposModels($)]);
+      const [state, model, other, baseUrl, set] = await Promise.all([mcp($, target.plugin), $.session.model(), cloud($), $.env.get("ANTHROPIC_BASE_URL"), heposSettings($, target.environment)]);
       return { mcp: state.state === "signed_out" ? { ...state, own } : state.state === "unknown" && placed && !waited ? { state: "connecting" } : state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
     },
     async signInMcp(_, signal, opened) {

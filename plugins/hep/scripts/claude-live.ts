@@ -21,13 +21,15 @@ export interface Session {
   setUp?: string;
   // The hepos models hep listed in the settings.
   models: readonly string[];
+  // Its settings get the Gateway's token from hep's sign-in, and from no key.
+  login?: boolean;
 }
-export function readGateway({ model, cloud, baseUrl, setUp, models }: Session, env: "prod" | "qa", gateways: Gateways): Gateway {
+export function readGateway({ model, cloud, baseUrl, setUp, models, login }: Session, env: "prod" | "qa", gateways: Gateways): Gateway {
   const at = (url: string | undefined) => url && URL.canParse(url) ? (["prod", "qa"] as const).find(name => new URL(url).origin === gateways[name]) : undefined;
   const now = cloud ? undefined : at(baseUrl), other = env === "prod" ? "qa" : "prod";
   const facts = { id: model, model: model || undefined, slugs: models, count: models.length, ours: now === env };
   // In use, as the address says. Whether hepos answers there is for hep to find out.
-  if (now === env) return { ...facts, state: "unchecked" };
+  if (now === env) return { ...facts, login, state: "unchecked" };
   if (now === other) return { ...facts, provider: `hepos ${other.toUpperCase()}`, state: "off", wrong: true,
     why: `This session uses the ${other.toUpperCase()} Gateway. Claude Code has one Gateway for both.` };
   const provider = cloud ?? (baseUrl && !/^https:\/\/api\.anthropic\.com\/?$/.test(baseUrl) ? "another address" : "Anthropic");

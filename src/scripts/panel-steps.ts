@@ -265,16 +265,16 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       // Until then the rows keep what they said. Only a switch makes that wrong, and clears it itself.
       const readHep = async (probe = false) => {
         const turn = ++reading;
-        // Then "Checking…" ends, whatever still has no answer.
-        state.since = Date.now();
-        void delay(patience).then(() => { if (turn === reading) update(); }).catch(none);
         const newest = () => turn === reading && !signal.aborted;
         if (switching) {
-          update({ switching: true });
+          update({ switching: true, since: undefined });
           await switching;
           if (!newest()) return;
-          update({ switching: false });
+          state.switching = false;
         }
+        // From now "Checking…" ends by itself, whatever still has no answer. A switch takes the time it needs.
+        update({ since: Date.now() });
+        void delay(patience).then(() => { if (turn === reading) update(); }).catch(none);
         const overview = askOverview();
         void overview.then(value => {
           if (!newest()) return;
@@ -352,7 +352,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
           if (step.aborted) return;
           // From here on nothing known about workspaces holds.
           ++reading;
-          if (state.report) update({ report: forget(state.report), overview: undefined, workspaces: undefined });
+          if (state.report) update({ report: forget(state.report), overview: undefined, workspaces: undefined, since: undefined });
           const use = hepCommands.use(env, next.id);
           const { result, exited } = startHep(use.args, cwd, step, use.timeout);
           hold(exited);

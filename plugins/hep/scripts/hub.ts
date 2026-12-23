@@ -76,6 +76,8 @@ export interface Gateway {
   gone?: boolean;
   // hep set it up with a workspace key: there is no sign-in to offer.
   key?: boolean;
+  // The harness's own settings say that it uses hep's sign-in.
+  login?: boolean;
   // Why this session does not use hepos models that are set up. wrong is a mistake to look at, not a choice.
   why?: string;
   wrong?: boolean;
@@ -266,7 +268,7 @@ export function slug(id: string, known: readonly string[]): string | undefined {
 }
 
 // What hep found when it tried the credential of a Gateway whose harness does not tell. Undefined while nobody did.
-export function gatewayProof({ keyed, report, overview }: State): Pick<Gateway, "state" | "why" | "key"> | undefined {
+export function gatewayProof({ keyed, report, overview, live: { gateway } }: State): Pick<Gateway, "state" | "why" | "key"> | undefined {
   const key = keyed || undefined;
   switch (report?.checks.get("gateway.catalog")?.reason) {
   case "models_listed": return { state: "ready", key };
@@ -278,9 +280,10 @@ export function gatewayProof({ keyed, report, overview }: State): Pick<Gateway, 
   // A timeout says nothing about the Gateway: hep asks Accounts in the same three seconds.
   case "service_unreachable": return { state: "unreachable", key };
   }
-  // Spending comes from the Gateway, with the same sign-in.
-  // Without its own settings hep does not say which sign-in it is, but the Gateway answers.
-  if (["uses_cli_session", "configuration_unconfirmed"].includes(report?.checks.get("gateway.session")?.reason ?? "") && overview?.spending?.state === "ok") return { state: "ready" };
+  // Spending comes from the Gateway with hep's own sign-in, so it proves nothing about a key. With changed settings
+  // hep does not say which of the two it is, and only the harness can.
+  const session = report?.checks.get("gateway.session")?.reason, own = session === "uses_cli_session" || (session === "configuration_unconfirmed" && gateway.login);
+  if (own && overview?.spending?.state === "ok") return { state: "ready" };
 }
 
 function gatewayItem(state: State): Item {

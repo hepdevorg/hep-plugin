@@ -26,6 +26,7 @@ const labels = { spend: "Spend", approvals: "Approvals", todo: "Decisions", brai
 const mcp = value => s => { s.live.mcp = value; }, gateway = value => s => { Object.assign(s.live.gateway, value); }, check = (id, value) => s => { value ? s.report.checks.set(id, value) : s.report.checks.delete(id); };
 const section = (id, value) => s => { s.overview[id] = value; }, probe = value => s => { gateway({ state: "unchecked" })(s); s.overview.spending = { state: "unsupported" }; check("gateway.session", value)(s); check("gateway.catalog", value)(s); };
 const budgets = (...list) => section("spending", { state: "ok", today: 1, month: 2, budgets: list.map(b => ({ name: "x", least: false, ...b })) });
+const changedSettings = s => { gateway({ state: "unchecked" })(s); check("gateway.config", bad("configuration_changed"))(s); check("gateway.session", { state: "skipped", reason: "configuration_unconfirmed" })(s); };
 const elsewhere = [undefined, "unavailable", "signed_out", "unsupported"];
 const differs = state => ({ state, reason: state === "ok" ? "authenticated" : "last_catalog_workspace", workspace_id: beta });
 
@@ -67,7 +68,10 @@ const table = [
   ["spend", "an own budget used up", budgets({ own: false, used: 100 }, { own: true, used: 100 }), "fine", "Your limit is reached"], ["spend", "close to an own budget", budgets({ own: true, used: 80 }), "fine", "Close to your limit"],
   // The person changed what hep wrote. With an answer over it that is a fact on the row.
   ["gateway", "changed settings, no answer", s => { probe({ state: "skipped", reason: "configuration_unconfirmed" })(s); check("gateway.config", bad("configuration_changed"))(s); }, "unchecked"],
-  ["gateway", "changed settings, spending answers", s => { gateway({ state: "unchecked" })(s); check("gateway.config", bad("configuration_changed"))(s); check("gateway.session", { state: "skipped", reason: "configuration_unconfirmed" })(s); }, "fine"],
+  // Spending answers to hep's own sign-in. Only the harness can still say that the Gateway uses that one, and no key.
+  ["gateway", "changed settings, spending answers", s => changedSettings(s), "unchecked"],
+  ["gateway", "changed settings, spending answers, with hep's sign-in", s => { changedSettings(s); s.live.gateway.login = true; }, "fine"],
+  ["gateway", "a key, spending answers", s => { gateway({ state: "unchecked" })(s); check("gateway.session", ok("key_present"))(s); }, "unchecked"],
   ["gateway", "changed settings, models listed", s => { gateway({ state: "ready" })(s); check("gateway.config", bad("configuration_changed"))(s); }, "fine"],
   // A section that did not come, did not answer, is out of reach for this person, or that hepos does not have yet.
   ...["spend", "approvals", "todo", "brain"].flatMap(row => elsewhere.map((state, i) => [row, state ?? "missing from the answer", section(row === "spend" ? "spending" : row, state && { state }), ["unchecked", "unchecked", "unavailable", "unavailable"][i]])),
@@ -103,52 +107,57 @@ for (const harness of Object.keys(targets)) {
   });
 }
 
-// Every fact that report.ts takes from hep, and where it puts a row: [row, health], alone in a state that shows it. A
-// new reason without a decision here fails. A string says why no row uses the check.
-const native = "only the running harness knows it, and live says it";
-const gone = s => { s.overview.workspace = undefined; }, unset = gateway({ state: "missing", ours: false }), tries = probe(undefined);
+// Every fact that report.ts takes from hep, as "state reason", and how the row stands with it alone. A new one without a
+// decision here fails. A string says why no row uses the check, and that is tested too.
+const native = "only the running harness knows it, and live says it", access = "the overview says what this person may use";
+const gone = s => { s.overview.workspace = undefined; }, unset = gateway({ state: "missing", ours: false });
+// How hep says that it asked nobody, or got no answer that counts.
+const open = ["skipped probe_not_requested", "unavailable no_cached_access", "stale session_changed", "unavailable probe_timeout", "unknown workspace_unconfirmed", "unavailable unsupported_by_service"];
+const unread = ["unavailable requires_running_harness", "skipped configuration_unconfirmed", "unavailable unknown_auth_mode", "unavailable credential_unreadable", "stale key_changed", "unavailable invalid_report", "unknown no_report", "unknown invalid_report_time"];
+const wrong = ["skipped no_cli_session", "failed credential_refused", "failed permission_denied", "unavailable service_unreachable", "failed missing_key", "failed invalid_key"];
 const decisions = {
-  "cli.session": { setup: gone, row: "workspace", credential_present: "unchecked", credential_unreadable: "needs", signed_out: "needs" },
-  "cli.workspace": { setup: gone, row: "workspace", probe_not_requested: "unchecked", no_cli_session: "unchecked", no_cached_access: "unchecked", session_changed: "unchecked", probe_timeout: "unchecked", credential_refused: "needs", permission_denied: "needs",
-    workspace_unconfirmed: "unchecked", service_unreachable: "unchecked", unsupported_by_service: "unchecked", authenticated: "unchecked", invalid_origin: "unchecked", ambiguous_workspace: "unchecked" },
-  "cli.product.gateway": "the overview says what this person may use", "cli.product.hepm": "the overview says what this person may use", "cli.product.registry": "the overview says what this person may use", "cli.product.brain": "the overview says what this person may use",
+  "cli.session": { setup: gone, row: "workspace", needs: ["unavailable credential_unreadable", "failed signed_out"], unchecked: ["ok credential_present"] },
+  "cli.workspace": { setup: gone, row: "workspace", needs: ["failed credential_refused", "failed permission_denied"], unchecked: [...open, "skipped no_cli_session", "unavailable service_unreachable", "ok authenticated", "unavailable invalid_origin", "unknown ambiguous_workspace"] },
+  "cli.product.gateway": access, "cli.product.hepm": access, "cli.product.registry": access, "cli.product.brain": access,
   "plugin.registration": "the panel runs, so the plugin does", "plugin.loaded": native,
-  "gateway.config": { setup: unset, row: "gateway", manifest_unreadable: "unchecked", install_incomplete: "needs", different_config_root: "fine", configuration_changed: "fine", not_installed: "fine", configured: "needs" },
+  "gateway.config": { setup: unset, row: "gateway", fine: ["unavailable different_config_root", "failed configuration_changed", "failed not_installed"], needs: ["pending install_incomplete", "ok configured"], unchecked: ["unavailable manifest_unreadable"] },
   "gateway.provider": native, "gateway.selection": native, "gateway.turn": "hep never asks a model",
-  "gateway.session": "gateway.catalog says the same or more", "gateway.comparison": "gateway.workspace says which one",
-  "gateway.workspace": { row: "workspace", last_catalog_workspace: "fine", authenticated: "fine", rest: "fine" },
-  "gateway.catalog": { setup: tries, row: "gateway", models_listed: "fine", empty: "needs", missing_key: "needs", invalid_key: "needs", credential_refused: "needs", no_cli_session: "needs", permission_denied: "needs", catalog_refused: "needs", service_unreachable: "needs",
-    probe_timeout: "unchecked", probe_not_requested: "unchecked", no_cached_access: "unchecked", session_changed: "unchecked", workspace_unconfirmed: "unchecked", unsupported_by_service: "unchecked", requires_running_harness: "unchecked",
-    configuration_unconfirmed: "unchecked", unknown_auth_mode: "unchecked", credential_unreadable: "unchecked", key_changed: "unchecked", invalid_report: "unchecked", no_report: "unchecked", invalid_report_time: "unchecked",
-    reported_catalog_failure: "unchecked", reported_models_listed: "unchecked", reported_empty_catalog: "unchecked", no_signed_in_report: "unchecked", awaiting_catalog_report: "unchecked" },
+  // With spending that answers. What a try found is in gateway.catalog.
+  "gateway.session": { setup: gateway({ state: "unchecked" }), row: "gateway", fine: ["ok uses_cli_session"],
+    unchecked: [...open, ...unread, ...wrong, "ok authenticated", "ok key_present", "unknown reported_signed_in", "stale reported_signed_in", "unknown reported_signed_out", "stale reported_signed_out"] },
+  "gateway.workspace": { row: "workspace", fine: [...open, ...unread, ...wrong, "ok authenticated", "unknown last_catalog_workspace", "stale last_catalog_workspace"] },
+  "gateway.catalog": { setup: probe(undefined), row: "gateway", fine: ["ok models_listed"], needs: [...wrong, "ok empty", "failed catalog_refused"],
+    unchecked: [...open, ...unread, "skipped no_signed_in_report", "pending awaiting_catalog_report", ...["reported_catalog_failure", "reported_models_listed", "reported_empty_catalog"].flatMap(reason => [`unknown ${reason}`, `stale ${reason}`])] },
+  "gateway.comparison": "gateway.workspace says which one",
   "hepm.stdio": native, "hepm.registration": native, "hepm.session": native, "hepm.workspace": native, "hepm.discovery": native, "hepm.read": native,
-  "registry.installs": { row: "registry", manifest_unreadable: "unchecked", install_incomplete: "needs", empty: "fine", installed: "fine" }, "registry.loaded": native,
-  "brain.config": { row: "brain", no_accessible_checkout: "fine", checkout_unreadable: "unchecked", not_configured: "fine", invalid_configuration: "needs", configured: "fine" },
-  "brain.render": { row: "brain", configuration_unconfirmed: "unchecked", output_unreadable: "unchecked", invalid_managed_block: "needs", no_managed_block: "fine", managed_block_present: "fine" },
-  "brain.access": "asking before a read is the person's choice", "brain.loaded": native,
+  "registry.installs": { row: "registry", fine: ["ok empty", "ok installed"], needs: ["pending install_incomplete"], unchecked: ["unavailable manifest_unreadable"] }, "registry.loaded": native,
+  "brain.config": { row: "brain", fine: ["unavailable no_accessible_checkout", "skipped not_configured", "ok configured"], needs: ["failed invalid_configuration"], unchecked: ["unavailable checkout_unreadable"] },
+  "brain.render": { row: "brain", fine: ["skipped no_managed_block", "ok managed_block_present"], needs: ["failed invalid_managed_block"], unchecked: ["skipped configuration_unconfirmed", "unavailable output_unreadable"] },
+  // Whether a read asks first is the person's choice. The details tell it.
+  "brain.access": { row: "brain", fine: ["unavailable manifest_unreadable", "pending install_incomplete", "unavailable different_config_root", "unavailable settings_unreadable", "skipped restricted_by_rule", "failed configuration_changed", "skipped approval_required", "ok preapproved"] },
+  "brain.loaded": native,
 };
-test("every reason hep can give has a decision, and the row follows it", () => {
+test("every state and reason hep can give has a decision, and the row follows it", () => {
   assert.deepEqual(Object.keys(decisions).sort(), Object.keys(facts).sort());
   for (const [id, list] of Object.entries(facts)) {
-    const { row, setup, rest, ...by } = decisions[id];
-    if (row === undefined) continue;
-    const reasons = new Set(list.map(([, reason]) => reason));
-    for (const [state, reason, source] of list) {
-      assert.ok(by[reason] ?? rest, `${id}: ${reason} has no decision`);
-      for (const harness of Object.keys(targets)) {
-        const now = healthy(harness);
-        setup?.(now);
-        now.report.checks.set(id, { state, reason, source });
-        const { headline, items } = describe(now), item = items.find(i => i.id === row), health = by[reason] ?? rest;
-        assert.equal(item.health, health, `${id}: ${state} ${reason} in ${harness}`);
-        assert.equal(headline === "Nothing needs you", health === "fine", `${id}: ${state} ${reason} in ${harness}, ${headline}`);
-      }
+    const { row, setup, ...by } = decisions[id], given = list.map(([state, reason]) => `${state} ${reason}`);
+    if (typeof decisions[id] !== "string") assert.deepEqual(Object.values(by).flat().sort(), [...given].sort(), `${id}: each fact has one decision`);
+    for (const harness of Object.keys(targets)) for (const [state, reason, source] of list) {
+      const now = healthy(harness), told = `${id}: ${state} ${reason} in ${harness}`;
+      setup?.(now);
+      now.report.checks.delete(id);
+      const without = describe(now);
+      now.report.checks.set(id, { state, reason, source, ...(reason === "last_catalog_workspace" ? { workspace_id: beta } : {}) });
+      const { headline, items } = describe(now);
+      if (row === undefined) { assert.deepEqual({ headline, items }, { headline: without.headline, items: without.items }, `${told}: a row uses it`); continue; }
+      const health = Object.keys(by).find(health => by[health].includes(`${state} ${reason}`));
+      assert.equal(items.find(i => i.id === row).health, health, told);
+      assert.equal(headline === "Nothing needs you", health === "fine", `${told}, ${headline}`);
     }
-    assert.deepEqual(Object.keys(by).filter(reason => !reasons.has(reason)), [], `${id}: decisions for reasons that hep cannot give`);
   }
 });
 test("the table above has every row, and every state that a harness or a section can have", () => {
-  const rows = describe(healthy("omp")).items.map(item => item.id), changed = table.map(([row, , change]) => { const state = healthy("omp"); change(state); return { row, state }; });
+  const rows = Object.keys(targets).flatMap(harness => describe(healthy(harness)).items.map(item => item.id)), changed = table.map(([row, , change]) => { const state = healthy("omp"); change(state); return { row, state }; });
   assert.deepEqual([...new Set([...rows, "todo"])].filter(id => !table.some(([row]) => row === id)), []);
   const seen = pick => new Set(changed.map(({ row, state }) => pick(row, state)));
   assert.deepEqual(mcpStates.filter(state => !seen((row, s) => row === "hepm" && s.live.mcp.state).has(state)), []);

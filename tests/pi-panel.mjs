@@ -1,6 +1,6 @@
 // Pi's panel as a person drives it: a Pi that behaves as 1.10.0 does, a fake hep, a fake browser and clipboard, and the real screen.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +38,8 @@ function pi(t, { error, reload = false, checks = "", installed = true, connectio
 "doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"pi","environment":"prod","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}'"$(case " $* " in *--probe*) cat ${root}/probe;; *) cat ${root}/checks; [ -f ${root}/listed ] && echo ',{"id":"gateway.catalog","state":"unknown","reason":"'$(cat ${root}/listed)'","source":"extension_report","age_seconds":'$(($(date +%s) - $(date -r ${root}/listed +%s)))'}';; esac)"']}'; echo "$@" >> ${root}/log;;
 "install gateway") echo '{"files":["~/.pi/x"]}';;
 esac`);
-  const put = (name, text) => writeFileSync(join(root, name), text);
+  // hep can read a file at any moment, so each one changes at once.
+  const put = (name, text) => { writeFileSync(join(root, `${name}.new`), text); renameSync(join(root, `${name}.new`), join(root, name)); };
   put("checks", checks); put("probe", "");
 
   // Pi: a namespace is pending while it connects without tools, and forgotten the moment that ends.
@@ -158,6 +159,9 @@ test("a refused hepm sign-in from the session start asks once, starting on Cance
   f.press("enter"); await f.until(/Sign in to hepm\?[^]*› +Cancel/);
   f.press("enter"); await f.until(/needs you/);
   assert.deepEqual(f.sent, []);
+  // After Esc nothing starts either: not Pi's sign-in, which opens the browser itself, and no page of ours.
+  f.press("enter"); await f.until(/› +Cancel/); f.press("up", "esc"); await f.until(/needs you/); await sleep(20);
+  assert.deepEqual([f.sent, f.prompt(), f.read("opened")], [[], "", ""]);
   f.press("enter"); await f.until(/› +Cancel/);
   f.state.idle = false; f.press("up", "enter"); await f.until(/Pi is busy/);
   assert.deepEqual(f.sent, []);

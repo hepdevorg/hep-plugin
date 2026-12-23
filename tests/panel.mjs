@@ -437,6 +437,27 @@ test("once a switch starts, nothing read from the old workspace stays on screen"
   f.press("esc"); await done;
 });
 
+test("the time that a switch takes does not count against the answers that come after it", async t => {
+  const f = fixture(t), { now } = Date;
+  t.after(() => { Date.now = now; });
+  f.put("stuck", ""); f.put("slow", "");
+  const done = f.open("workspace");
+  await f.until(/Acme +⏎ Switch/); f.press("enter");
+  await f.until(/Beta/); f.press("enter"); await f.until(/› +Cancel/); f.press("up", "enter");
+  await f.until(/Switching to Beta/);
+  for (let i = 0; i < 100 && !/workspaces use/.test(f.log()); i++) await sleep(10);
+  await sleep(100);
+  f.press("esc");
+  await f.until(/Finishing the switch/);
+  assert.match(f.shown(), /Checking…/);
+  // As if hep took this long to end it.
+  Date.now = () => now() + 20_000;
+  for (let i = 0; i < 300 && /Finishing the switch/.test(f.shown()); i++) await sleep(5);
+  assert.match(f.shown(), /◌ Checking…/);
+  assert.doesNotMatch(f.shown(), /Not checked:/);
+  f.press("esc"); await done;
+});
+
 const bare = '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"skipped","reason":"not_configured","source":"checkout"}';
 test("Brain setup suggests the repository's project, names the files, asks once and lists what to commit", async t => {
   const f = fixture(t, { checks: bare, project: undefined });

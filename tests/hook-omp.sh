@@ -49,6 +49,17 @@ run_omp_hook OMP_PROFILE=work
 check 'omp: a failed check says so and names the panel, not a terminal command' \
   contains "$context" 'hep could not check your setup. Open /hep to see what works.'
 
+new_case omp-ended omp/hep
+sign_in_revoked prod "$omp_install,$claude_code_install"
+run_omp_hook
+# shellcheck disable=SC2016 # the backticks are text
+check 'omp, hep sign-in ended: names it and the command that helps' \
+  eq "$context" 'hep'"'"'s sign-in has ended. To sign in again, run `hep login --env prod` in a terminal.'
+sign_in_ended prod "$omp_install,$claude_code_install"
+run_omp_hook
+check 'omp, hep sign-in unreadable for another reason: still a failed check' \
+  contains "$context" 'hep could not check your setup.'
+
 new_case omp-set-up omp/hep
 omp_status prod "$omp_install"
 omp_status qa "$omp_install"

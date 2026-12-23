@@ -897,6 +897,7 @@ test("the session's Gateway comes from its base URL and provider, not from what 
   const cloud = at({ cloud: "Amazon Bedrock", baseUrl: gateways.prod });
   assert.deepEqual([cloud.ours, cloud.provider, cloud.state], [false, "Amazon Bedrock", "off"]);
   assert.deepEqual([at({ baseUrl: gateways.qa }).wrong, at({ baseUrl: gateways.qa }).provider], [true, "hepos QA"]);
+  assert.equal(at({ baseUrl: gateways.prod, login: true }).login, true);
   assert.equal(at({ setUp: undefined }).state, "missing");
   assert.equal(at({ setUp: "not a url", baseUrl: "not a url" }).state, "missing");
 });
@@ -920,6 +921,20 @@ test("a Gateway in use counts as fine only after an answer: the spending with he
   await f.key("r");
   await f.until(/● +Gateway/);
   await f.escape();
+});
+
+test("with changed settings the spending proves the Gateway only when Claude Code's own settings name hep's sign-in", async t => {
+  const helper = (auth, environment = "qa") => `/usr/bin/hep gateway token --harness claude-code --env ${environment} --auth ${auth}`;
+  for (const [settings, sign] of [[{ apiKeyHelper: helper("login") }, "●"], [{ apiKeyHelper: helper("key") }, "·"], [{ apiKeyHelper: helper("login", "prod") }, "·"], [{ apiKeyHelper: "echo mine" }, "·"], [{}, "·"],
+    [{ apiKeyHelper: helper("login"), env: { ANTHROPIC_AUTH_TOKEN: "mine" } }, "·"]]) {
+    const f = await fixture(t, { env: { ANTHROPIC_BASE_URL: gateways.qa }, settings });
+    f.put("checks", `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"gateway.config","state":"failed","reason":"configuration_changed","source":"settings"},{"id":"gateway.session","state":"skipped","reason":"configuration_unconfirmed","source":"manifest"}`);
+    await f.run("workspace");
+    await f.until(/\$45\.60/);
+    await f.to("Gateway");
+    assert.match(await f.until(/settings changed since/), new RegExp(`${sign} +Gateway +[^\\n]*· hepos`), JSON.stringify(settings));
+    await f.escape();
+  }
 });
 
 test("each cloud that Claude Code can use is named", async t => {

@@ -227,6 +227,11 @@ EOF
 sign_in_ended() { # sign_in_ended <env> [<gateway installs>]: as hep v0.1.19 reports hep's sign-in when it has ended
   status_json "$1" "${2:-}" | sed 's/"session":{[^}]*}[^}]*}/"session":{"error":"private diagnostic","signed_in":false}/' > "$case_dir/fake/status-$1.json"
 }
+sign_in_revoked() { # sign_in_revoked <env> [<gateway installs>]: the same, in hep's own words
+  sign_in_ended "$@"
+  sed "s/private diagnostic/the hepos sign-in for --env $1 ended or was revoked; run \`hep login --env $1\`/" "$case_dir/fake/status-$1.json" > "$case_dir/fake/ended" &&
+    mv "$case_dir/fake/ended" "$case_dir/fake/status-$1.json"
+}
 signed_in() { status_json "$1" '' > "$case_dir/fake/status-$1.json"; } # signed_in <env>: hep signed in, no Gateway install
 signed_out() { # signed_out <env> [<gateway installs>]: hep's session signed out
   status_json "$1" "${2:-}" | sed 's/"signed_in":true/"signed_in":false/' > "$case_dir/fake/status-$1.json"
