@@ -99,7 +99,7 @@ shadowed; don't claim they loaded. For opt-in use the `/hep:hep-brain-init` skil
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
-Compare 0.7.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
+Compare 0.8.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
 If behind: `agy plugin install https://github.com/hepdevorg/hep-plugin/tree/main/antigravity/hep`, which replaces the installed copy, then start a new conversation.
 
 ## Report

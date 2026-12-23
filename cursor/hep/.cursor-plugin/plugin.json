@@ -1,6 +1,6 @@
 {
   "name": "hep",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Connect Cursor CLI to hepos (prod) for Brain, Registry skills and other hepm tools. Includes setup and diagnostics.",
   "author": { "name": "hepdevorg" },
   "homepage": "https://github.com/hepdevorg/hep-plugin#readme",
