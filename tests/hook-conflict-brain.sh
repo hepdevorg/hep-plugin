@@ -150,12 +150,12 @@ done
 for file in 'enabled: false' 'version: 1\nproject: shop\nenabled: FALSE # not here' 'enabled:   False\t\r\nproject: shop\n'; do
   printf '%b' "$file" > "$case_dir/project/.brain.yaml"
   subagent '"agent_type":"Explore"'
-  check "subagent: nothing where Brain is turned off: $file" eq "$context:$(cat "$case_dir/err")" ':'
+  check "subagent: nothing where Brain is turned off: ${file%%\\\\*}" eq "$context:$(cat "$case_dir/err")" ':'
 done
 for file in 'enabled: true' 'enabled: "false"' 'include:\n  enabled: false' '# enabled: false' 'enabled: falsey'; do
   printf '%b\nproject: shop\n' "$file" > "$case_dir/project/.brain.yaml"
   subagent '"agent_type":"Explore"'
-  check "subagent: Brain stays on: $file" contains "$context" '--project shop'
+  check "subagent: Brain stays on: ${file##*\\\\n}" contains "$context" '--project shop'
 done
 printf 'include:\n  project: nested\n' > "$case_dir/project/.brain.yaml"
 subagent '"agent_type":"Explore"'

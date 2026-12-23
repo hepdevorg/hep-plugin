@@ -873,14 +873,15 @@ reports them. In omp and Pi, whose notices go to you, the extension adds it to t
 nothing to see. Subagents get it in Claude Code, omp, Codex and Copilot CLI (not Copilot's built-in
 `general-purpose`, which runs no subagent hook).
 
-`enabled: false` in `.brain.yaml` turns Brain off in that repository for everyone: no offer, no Brain line, no
-automatic task recall and no note after a commit. `hep install` writes that file when you answer that Brain is
-never wanted there. It is not a block: an agent that is asked to can still use Brain's tools.
-
 After the first successful `git commit` of a session in such a repository, Claude Code, Codex and Copilot CLI
 add one note beside the command's result: if the commit holds a verified reusable fix, the agent can offer to
 capture it. It makes no model request, and nothing is captured unless you agree. In Codex and Copilot CLI a
 quiet commit (`git commit -q`) gets no note: its output does not show that it succeeded.
+
+A line `enabled: false` of its own in `.brain.yaml`, written just so, turns Brain off in that repository for everyone:
+no offer, no Brain line, no automatic task recall and no note after a commit. Hermes and OpenClaw are told to use Brain
+there only when you ask. `hep install` writes that file when you answer that Brain is never wanted there, and
+`/hep:brain-init` on request. It is not a block: an agent that is asked to can still use Brain's tools.
 
 Update checks run in the background; a later start can report a newer release. In Claude Code and
 Copilot CLI a configured login-mode Gateway can refresh models every six hours. Conflicting environments, manual

@@ -3,7 +3,7 @@ name: hep-brain
 description: Recall Brain guidance before recurring work, verify provisional claims, record outcomes, capture a learning or human decision, challenge evidence, resolve objections, inspect activity, revert changes or sync repository instructions.
 ---
 
-In OpenClaw (prod), use `/skill hep-setup` for connections and `/skill hep-doctor` for checks. Use `hep` from the plugin, `hepm` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat. In a private session with the owner, recall without being asked. Where others can read the session, use Brain only when the owner asks.
+In OpenClaw (prod), use `/skill hep-setup` for connections and `/skill hep-doctor` for checks. Use `hep` from the plugin, `hepm` via native OAuth, and Registry search through hepm. `hep install registry` can install skills here; do not run `hep install gateway` or `hep install hepm` for this harness. Never expose local state or perform owner actions from shared chat. In a private session with the owner, recall without being asked. Where others can read the session, use Brain only when the owner asks. Do the same in a repository whose `.brain.yaml` has `enabled: false`.
 
 # hepos Brain
 
