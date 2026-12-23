@@ -11,10 +11,10 @@ const limit = 1024 * 1024;
 export const checkout: Checkout = {
   git: (cwd, ...args) => run("git", args, { cwd, maxBuffer: limit }).then(({ stdout }) => stdout, () => undefined),
   exists: async path => existsSync(path),
-  async small(path) {
+  async small(path, most = limit) {
     try {
       const stat = lstatSync(path);
-      return stat.isFile() && stat.size <= limit ? readFileSync(path, "utf8") : "";
+      return stat.isFile() && stat.size <= most ? readFileSync(path, "utf8") : "";
     } catch { return ""; }
   },
   async stamp(path) {
