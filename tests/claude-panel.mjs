@@ -2,7 +2,7 @@
 // in a throwaway directory with a fake hep. A call the API does not list, such as a model request or a submitted
 // prompt, fails the test even where the panel catches it.
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test, { afterEach } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { checkout } from "../src/scripts/checkout.ts";
+import { claudeCheckout } from "../src/scripts/claude-host.ts";
 import { readGateway, readMcp } from "../src/scripts/claude-live.ts";
 import { describe } from "../src/scripts/hub.ts";
 import { layout } from "../src/scripts/panel-layout.ts";
@@ -935,6 +937,28 @@ test("with changed settings the spending proves the Gateway only when Claude Cod
     await f.to("Gateway");
     assert.match(await f.until(/settings changed since/), new RegExp(`${sign} +Gateway +[^\\n]*· hepos`), JSON.stringify(settings));
     await f.escape();
+  }
+});
+
+test("both panels read only a small file, and follow a link only where asked", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "hep-small-")), at = name => join(dir, name);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(at("file"), "text"); writeFileSync(at("large"), "x".repeat(20)); mkdirSync(at("folder")); execFileSync("mkfifo", [at("pipe")]);
+  for (const name of ["file", "large", "folder", "pipe", "missing"]) symlinkSync(name, at(`to-${name}`));
+  symlinkSync("to-file", at("chain")); symlinkSync("loop", at("loop"));
+  const claude = claudeCheckout({
+    fs: {
+      async stat(path) { const s = lstatSync(path); return { kind: s.isFile() ? "file" : "other", isLink: s.isSymbolicLink(), size: s.size }; },
+      read: async path => readFileSync(path, "utf8"),
+    },
+    process: { run: ([command, ...args]) => promisify(execFile)(command, args).then(({ stdout }) => ({ exitCode: 0, stdout }), () => ({ exitCode: 1, stdout: "" })) },
+  });
+  for (const [host, { small }] of [["omp and Pi", checkout], ["Claude Code", claude]]) {
+    for (const [name, followed, plain = ""] of [["file", "text", "text"], ["to-file", "text"], ["chain", "text"], ["large", ""], ["to-large", ""], ["folder", ""],
+      ["to-folder", ""], ["pipe", ""], ["to-pipe", ""], ["missing", ""], ["to-missing", ""], ["loop", ""]]) {
+      assert.equal(await small(at(name), 10, true), followed, `${host}: ${name}, following links`);
+      assert.equal(await small(at(name), 10), plain, `${host}: ${name}`);
+    }
   }
 });
 
