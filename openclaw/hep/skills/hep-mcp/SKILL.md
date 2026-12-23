@@ -8,10 +8,11 @@ In OpenClaw (prod), use `/skill hep-setup` for connections and `/skill hep-docto
 # hepos MCP Gateway (hepm)
 
 hepm serves the workspace's approved MCP servers as one MCP server:
-`plugin:hep:hepm` in Claude Code, `hep:hepm` in omp, `hepm` in Pi, OpenCode and Codex,
+`plugin:hep:hepm` in Claude Code, `hep:hepm` in omp, `hepm` in Pi, OpenCode, Codex, Copilot CLI, Cursor CLI, Hermes Agent and OpenClaw,
 `power-hep-hepm` in Kiro, `hep_hepm` in Antigravity (with the `hep-qa` plugin: `plugin:hep-qa:hepm`,
 `hep-qa:hepm`, `hepm-qa`, `power-hep-qa-hepm`, `hep-qa_hepm`). Its tools are named
-`<server>__<tool>`, for example `github__create_issue`; call the exact listed name.
+`<server>__<tool>`, for example `github__create_issue`; call the exact listed name. OpenClaw puts the
+server's name in front, for example `hepm__brain_recall`.
 
 hepos's own products come through it too, as `brain_*`, `todo_*`, `publish_*`, `approvals_*` and
 `registry_*` tools (only the products the workspace has on). The hepos Brain, Publish, Approvals and
@@ -42,11 +43,16 @@ the QA names above for `hep-qa`):
 | Pi | `/mcp login hepm` |
 | OpenCode | `/mcps`, or `opencode mcp auth hepm` |
 | Codex | `/mcp verbose`, then `/mcp login hepm`; on older versions use `codex mcp login hepm` in a terminal. Over SSH or without a browser: `codex mcp login hepm --no-browser` in a terminal prints the address and takes the one the browser ends on |
+| Copilot CLI | `/mcp auth hepm`. It also opens the sign-in page by itself at every interactive start until the person has signed in; `copilot mcp disable hepm` stops that |
+| Cursor CLI | `/mcp list`, select `hepm` and choose Login, once in each repository and worktree |
 | Kiro | In Kiro CLI press Ctrl+Y when it says that hepm requires OAuth, or Enter on the server in `/mcp`. It opens no browser: the person opens the address it prints and copies |
+| Hermes Agent | `hermes mcp login hepm` in a terminal, then `hermes gateway stop` and a new session. Nothing on the screen says that the sign-in has ended |
+| OpenClaw | `openclaw mcp login hepm` in a terminal on the machine that runs OpenClaw. It prints the address to open. Check with `openclaw mcp probe hepm` |
 | Antigravity | `/plugin`, expand the hep plugin under Installed and choose Sign in. Enter the browser code only in the harness prompt, never chat. Nothing else on the screen says that a sign-in is needed or has ended |
 
 To choose another workspace the person signs in again. In Antigravity they choose Sign out there first and
-confirm with `y`; in Kiro CLI they press Ctrl+A on the server in `/mcp`.
+confirm with `y`; in Kiro CLI they press Ctrl+A on the server in `/mcp`. In Cursor CLI they choose Logout
+first, because the menu has no Login while they are signed in.
 
 Access denied is distinct from signed out. Check the actual workspace, product entitlement,
 role and granted scopes. CLI login cannot expand a harness's OAuth grant.
