@@ -10,7 +10,7 @@
   "plugins": [
     {
       "name": "hep",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "description": "Sets GitHub Copilot CLI up for hepos (prod) through the hep command and keeps it current.",
       "source": "./copilot/hep",
       "category": "development",
@@ -23,7 +23,7 @@
     },
     {
       "name": "hep-qa",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
       "source": "./copilot/hep-qa",
       "category": "development",
