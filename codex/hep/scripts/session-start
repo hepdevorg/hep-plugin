@@ -97,7 +97,12 @@ install_entry=''
 case $harness in
   claude-code)
     install_entry='"harness":"claude-code"'
-    update_command="run claude plugin marketplace update hepos && claude plugin update $plugin@hepos in a terminal, then /reload-plugins"
+    # Not claude plugin marketplace update: it refuses a repository with 64-character commit IDs.
+    # shellcheck disable=SC2016,SC2088 # for the person's shell to expand
+    copy='~/.claude'
+    # shellcheck disable=SC2016
+    [ -z "$CLAUDE_CONFIG_DIR" ] || copy='${CLAUDE_CONFIG_DIR:-~/.claude}'
+    update_command="run git -C $copy/plugins/marketplaces/hepos pull --ff-only && claude plugin update $plugin@hepos in a terminal, then /reload-plugins"
     ;;
   omp)
     # As hep's ActiveOMPProfile: a set OMP_PROFILE wins even when empty.

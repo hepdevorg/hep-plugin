@@ -69,8 +69,12 @@ restart. Third-party marketplaces don't update on their own; turn on auto-update
 `/reload-plugins` in Claude Code:
 
 ```sh
-claude plugin marketplace update hepos && claude plugin update hep@hepos
+git -C ~/.claude/plugins/marketplaces/hepos pull --ff-only && claude plugin update hep@hepos
 ```
+
+With `CLAUDE_CONFIG_DIR` set, use that directory instead of `~/.claude`. `claude plugin marketplace update hepos`
+does not work here: this repository's commit IDs have 64 characters, and Claude Code 2.1.353 looks for
+the old commit in a repository that only knows 40.
 
 Where the Claude Code plugin works:
 
@@ -793,8 +797,8 @@ built for the QA environment and following `main`. In Claude Code:
 
 Its skills are `/hep-qa:setup`, `/hep-qa:doctor` and so on, it sets up hep's `qa` environment, and its
 MCP server is `plugin:hep-qa:hepm` (`https://gw.mcp.qa.hep.dev/`). With auto-update on, every
-commit to `main` reaches it within Claude Code's update window; `claude plugin marketplace update hepos &&
-claude plugin update hep-qa@hepos` in a terminal fetches it now. On the CLI-first path, `hep install --harness claude-code --env qa` installs `hep-qa@hepos`.
+commit to `main` reaches it within Claude Code's update window; `git -C ~/.claude/plugins/marketplaces/hepos pull --ff-only && claude plugin update hep-qa@hepos` in a
+terminal fetches it now. On the CLI-first path, `hep install --harness claude-code --env qa` installs `hep-qa@hepos`.
 
 In omp, `omp plugin install hep-qa@hepos` installs `omp/hep-qa`: its skills are `/skill:hep-qa-setup` and
 so on, and its MCP server is `hep-qa:hepm`. Its version is hep's last release with `-qa`, such as
