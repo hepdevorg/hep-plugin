@@ -69,6 +69,19 @@ test("agent discovery uses resolved credentials only and never serializes them i
   assert.equal(await prod.prepareRuntimeAuthV2({ provider, model, apiKey: key }), undefined);
 });
 
+test("a turn before the live list takes the model name as given, for this provider only", () => {
+  const resolve = (ctx, known = [{ provider: "openai", id: "other" }]) =>
+    prod.resolveDynamicModel({ modelRegistry: { getAll: () => known }, ...ctx });
+  const found = resolve({ provider: "hep", modelId: "vendor/new-model" });
+  assert.equal(found.id, "vendor/new-model");
+  assert.equal(found.provider, "hep");
+  assert.equal(found.baseUrl, "https://gw.llm.hep.dev/v1");
+  assert.equal(found.api, "openai-completions");
+  assert.equal(resolve({ provider: "openai", modelId: "vendor/new-model" }), undefined);
+  assert.equal(resolve({ provider: "hep", modelId: "unsafe\nmodel" }), undefined);
+  assert.equal(resolve({ provider: "hep", modelId: "vendor/new-model" }, [{ provider: "hep", id: "vendor/model" }]), undefined);
+});
+
 test("overrides and cross-profile markers cannot acquire a CLI token or redirect a key", async t => {
   const fixture = cli(t);
   fixture.install("echo unexpected");
@@ -158,9 +171,52 @@ test("doctor rejects mixed reports and does not forward arbitrary diagnostic tex
   const output = doctor(JSON.stringify(report));
   assert.match(output, /Signed out/);
   assert.doesNotMatch(output, /secret/);
-  for (const change of [{ environment: "prod" }, { harness: "hermes" }, { schema_version: 2 }, { checks: [...checks, checks[0]] },
-    { checks: [{ ...checks[0], source: "harness" }, checks[1]] }]) {
+  for (const change of [{ environment: "prod" }, { harness: "hermes" }, { schema_version: 2 }, { checks: [...checks, checks[0]] }]) {
     assert.match(doctor(JSON.stringify({ ...report, ...change })), /unavailable/);
+  }
+});
+
+test("a result from a later hep does not hide the others, and its text is not shown", () => {
+  const report = brain => doctor(JSON.stringify({ harness: "openclaw", environment: "qa", schema_version: 1, checks: [
+    { id: "cli.session", state: "failed", reason: "signed_out", source: "credential_store" },
+    { id: "brain.config", source: "checkout", ...brain },
+  ] }));
+  assert.match(report({ state: "skipped", reason: "turned_off" }), /Signed out.*\nBrain is turned off/);
+  const unknown = report({ state: "odd", reason: "private-reason" });
+  assert.match(unknown, /Signed out/);
+  assert.doesNotMatch(unknown, /unavailable|odd|private-reason/);
+});
+
+test("the terminal command suggests Brain setup only where there is no .brain.yaml, and doctor leaves the steps out", async t => {
+  const fixture = cli(t);
+  const cwd = process.cwd();
+  t.after(() => process.chdir(cwd));
+  const report = reason => fixture.install(`echo '${JSON.stringify({ harness: "openclaw", environment: "qa", schema_version: 1, checks: [
+    { id: "cli.session", state: "ok", reason: "credential_present", source: "credential_store" },
+    { id: "brain.config", state: "skipped", reason, source: "checkout" },
+  ] })}'`);
+  const run = async topic => {
+    let action;
+    const program = { command: () => program, description: () => program, argument: () => program, action(value) { action = value; } };
+    registerCommands({ registerCommand() {}, registerCli(register) { register({ program, config: {} }); } });
+    const log = t.mock.method(console, "log", () => {});
+    await action(topic);
+    log.mock.restore();
+    return log.mock.calls[0].arguments[0];
+  };
+  const checkout = join(fixture.dir, "repo");
+  mkdirSync(join(checkout, ".git"), { recursive: true });
+  mkdirSync(join(checkout, "sub"));
+  process.chdir(join(checkout, "sub"));
+  report("not_configured");
+  assert.match(await run("brain"), /not set up, or turned off, in this repository\n.*\$hep-qa-brain-init/);
+  const status = await run("doctor");
+  assert.match(status, /credential present/);
+  assert.doesNotMatch(status, /plugins install|paste-api-key|brain-init/);
+  writeFileSync(join(checkout, ".brain.yaml"), "version: 1\nenabled: false\n");
+  for (const reason of ["not_configured", "turned_off"]) {
+    report(reason);
+    for (const topic of ["brain", "setup", undefined]) assert.doesNotMatch(await run(topic), /brain-init|brain sync/);
   }
 });
 

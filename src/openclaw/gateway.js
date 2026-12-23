@@ -92,6 +92,15 @@ export function projectRows(rows) {
   return Array.from(models.values());
 }
 
+// OpenClaw can start a turn before it has the live list, and then knows none of our
+// models. Take the name as given for that turn. The Gateway refuses one it does not serve.
+// With a list, OpenClaw's own error for an unknown name says more.
+export function resolveDynamicModel(ctx) {
+  if (ctx.provider !== provider || ctx.modelRegistry.getAll().some(row => row.provider === provider)) return;
+  const [model] = projectRows([{ id: ctx.modelId }]);
+  return model && { ...model, ...connection, provider };
+}
+
 export async function discoveryRequest(ctx, auth) {
   // OpenClaw resolves the selected agent/profile or the declared env var.
   // apiKey can be a SecretRef marker; only discoveryApiKey is wire material.

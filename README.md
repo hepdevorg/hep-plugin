@@ -635,26 +635,47 @@ replaces it and keeps your sign-ins and settings.
 Restart the OpenClaw Gateway after configuration changes. Use `openclaw hep setup` and
 `openclaw hep workspace` locally. On command-enabled Gateway channels `/hep` returns static
 guidance. **Use the terminal command for model-free checks:** `openclaw tui --local` and agent
-messages can send slash commands to a model instead. Use `/skill hep-setup` or `/skill hep-doctor`
-for guided checks.
+messages can send slash commands to a model instead. For guided checks use `/skill hep-setup` or
+`/skill hep-doctor` in a chat that goes through the OpenClaw Gateway. `openclaw tui --local` has no
+`/skill`: type `$hep-setup` or `$hep-doctor` there.
 
 Choose a key for the intended agent with `openclaw models auth paste-api-key --provider hep --agent main`,
 supply `HEPOS_GATEWAY_API_KEY` privately to the service, or [opt in to CLI login](#private-provider-access)
 with `openclaw models auth login --provider hep --method hep-login --agent main` in a terminal.
 Refresh with `openclaw models list --all --provider hep --refresh --agent main`, then use
-`/model hep/<full-id>` in chat. To disconnect the agent's login use
-`openclaw models auth logout hep:hep-login --agent main`. Replace `main` with the intended agent.
+`/model hep/<full-id>` in chat. To disconnect, look up the credential's name with
+`openclaw models auth list --provider hep --agent main` and run
+`openclaw models auth logout <name> --agent main`. The CLI login is `hep:hep-login`. If you paste a key while
+that login is there, OpenClaw stores the key under the same name, and it replaces the login. OpenClaw
+does not check a pasted key: a wrong one fails at the first message. Replace `main` with the intended agent.
 For tools, inspect `openclaw mcp list` first. Only add an absent server:
 
 ```sh
-openclaw mcp add hepm --url https://gw.mcp.hep.dev/ --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --no-probe
+openclaw mcp add hepm --url https://gw.mcp.hep.dev/ --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --transport streamable-http --no-probe
 openclaw mcp login hepm
-openclaw mcp doctor hepm
+openclaw mcp probe hepm
 ```
 
+`probe` connects to hepm and counts its tools; `openclaw mcp doctor` reads only the settings. To switch a
+server you added without `--transport` to the current protocol, run
+`openclaw config set mcp.servers.hepm.transport streamable-http`; you stay signed in.
 Check the intended agent's tool permissions. A configured server isn't proof of tool discovery.
 `hep install registry --harness openclaw` installs approved skills into `~/.openclaw/skills`, for every
 agent.
+
+To remove everything, sign out first: `openclaw plugins uninstall` keeps both sign-ins and the hepm server.
+Run these one at a time, because two of them ask you to confirm. Repeat the `models auth` line for each agent
+you set up, with the credential's name if it is not `hep:hep-login`:
+
+```sh
+openclaw mcp logout hepm
+openclaw mcp unset hepm
+openclaw models auth logout hep:hep-login --agent main
+hep uninstall registry --harness openclaw --env prod
+openclaw plugins uninstall hep
+```
+
+Restart the OpenClaw Gateway afterwards.
 
 ### Private provider access
 
@@ -743,7 +764,7 @@ update `hep-qa` and `hep-qa-infra-gateway`. In OpenClaw, install
 the URL with `https://gw.mcp.qa.hep.dev/`. Use `--env qa`, `HEPOS_QA_GATEWAY_API_KEY`,
 `HEPOS_QA_HERMES_AUTH=login` or `openclaw models auth login --provider hep-qa-infra --method hep-login --agent main` as applicable.
 Skills are `hep-qa:hep-qa-setup`
-in Hermes and `/skill hep-qa-setup` in OpenClaw.
+in Hermes and `/skill hep-qa-setup` (`$hep-qa-setup` in `openclaw tui --local`) in OpenClaw.
 
 **In Claude Code, enable one of the two, not both.** Claude Code has one Gateway setup, and the last `hep install`
 decides whether it points at prod or QA. When `hep status` shows Claude Code set up for both, the session-start

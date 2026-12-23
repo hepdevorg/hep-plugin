@@ -154,12 +154,13 @@ use `hermes mcp login {{hepm}}` when needed. Verify with `hermes mcp test {{hepm
 {{else}}
 
 ```sh
-openclaw mcp add {{hepm}} --url {{hepm_url}} --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --no-probe
+openclaw mcp add {{hepm}} --url {{hepm_url}} --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --transport streamable-http --no-probe
 openclaw mcp login {{hepm}}
 ```
 
 For an existing matching entry use only the login step when needed. Verify with
-`openclaw mcp doctor {{hepm}}`. Check exposure in the intended agent, not just the configuration.
+`openclaw mcp probe {{hepm}}`, which connects. `openclaw mcp doctor` reads only the settings. Check exposure
+in the intended agent, not just the configuration.
 {{/if}}
 Choose the intended workspace on the consent screen, then start a fresh session.
 {{else}}
@@ -298,7 +299,8 @@ List with `hermes {{plugin}} gateway models` and use
 `/model <full-model-id> --provider {{provider}} --session` for this session only.
 {{else}}
 Use `openclaw {{plugin}} doctor` for model-free checks. Do not send private commands to
-`openclaw tui --local` or an agent as chat messages: a model may receive them.
+`openclaw tui --local` or an agent as chat messages: a model may receive them. That chat has no `/skill`
+either: there the owner types `${{plugin}}-setup` or `${{plugin}}-doctor`.
 For CLI sign-in have the owner run
 `openclaw models auth login --provider {{provider}} --method hep-login --agent main`
 in a private interactive terminal. Replace `main` with the intended agent throughout. Check
