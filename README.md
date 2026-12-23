@@ -187,7 +187,8 @@ not answered after 12 seconds counts as not checked.
   when the session, or part of it, went around hepos. omp keeps no usage there of subagents in the
   background, nested ones or ones an eval cell started, so "+" marks the count then.
 - **Colors and emoji** follow your theme. With `NO_COLOR` or `TERM=dumb` there are none, and without a UTF-8
-  locale or with omp's ASCII symbols there are no emoji. The words say everything without them.
+  locale or with omp's ASCII symbols there are no emoji. The dotted lines between sections go with the
+  emoji. The words say everything without them.
 - **Approvals, decisions and spending** come from `hep overview`. With an older hep those rows are absent.
   A part that did not answer says so instead of showing a number.
 - **Workspace:** a switch affects every CLI terminal of that environment, not the Gateway or hepm. After

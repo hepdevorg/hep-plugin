@@ -4,7 +4,7 @@ import { brainHere, setupBrain, type Checkout } from "./brain-setup.ts";
 import { deferred, type HepTools } from "./hep-tools.ts";
 import { apps, describe, gatewayProof, patience, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
 import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, text, verified, type Target } from "./panel-state.ts";
-import type { Address, Model, Page } from "./panel-layout.ts";
+import { support, type Address, type Model, type Page } from "./panel-layout.ts";
 import type { Copied } from "./clipboard.ts";
 import type { Report } from "./report.ts";
 import type { SessionUsage } from "./session-usage.ts";
@@ -552,7 +552,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         }
         const checks = state.report?.checks, off = item.id === "brain" && state.brainOff, own = off ? undefined : extra?.choice?.(item.id, state.report);
         const ids = { workspace: ["cli.session", "cli.workspace"], gateway: ["gateway.config", "gateway.session", "gateway.workspace", "gateway.catalog"], brain: ["brain.config", "brain.render", "brain.access"], registry: ["registry.installs"] }[item.id] ?? [];
-        const support = off ? [] : ids.flatMap(id => { const c = checks?.get(id); return c ? [`${id}: ${c.reason.replaceAll("_", " ")}`] : []; });
+        const checked = off ? [] : ids.flatMap(id => { const c = checks?.get(id); return c ? [`${id}: ${c.reason.replaceAll("_", " ")}`] : []; });
         const options = [
           ...(item.action && item.id !== "spend" ? [{ id: "act", label: item.action }] : []),
           ...(item.id === "gateway" && state.can.gatewayRefresh && actions.refreshModels && item.action !== "Refresh" && state.live.gateway.state !== "missing" ? [{ id: "refresh", label: "Refresh the model list" }] : []),
@@ -561,7 +561,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
           ...(own ? [{ id: "own", label: own.label }] : []),
           ...pages(item.id),
         ];
-        const choice = await control.page({ title: item.label, head: item.value, tone: item.tone, lines: [...(item.detail ? [item.detail, ""] : []), ...(item.facts ?? []), ...(support.length ? ["", "For support:", ...support] : [])], options });
+        const choice = await control.page({ title: item.label, head: item.value, tone: item.tone, lines: [...(item.detail ? [item.detail, ""] : []), ...(item.facts ?? []), ...(checked.length ? ["", support, ...checked] : [])], options });
         if (choice === "act") await act(item.id);
         else if (choice === "refresh") await refreshModels();
         else if (choice === "reload") await reloadPi();

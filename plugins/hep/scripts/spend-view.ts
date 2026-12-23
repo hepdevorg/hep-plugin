@@ -100,7 +100,8 @@ export function table({ today, total, models, budgets, notes }: Spending, tone: 
     lines.push([[start(b.label, labels + 2, cells), "quiet"], ...(b.percent === undefined ? [] : [[`${bar(b.percent)}  `, role === "ok" ? "hepos" : role]] as Line), [words, role === "ok" ? undefined : role]]);
   }
   const said = [...notes, ...(models.some(m => m.workspace) ? [`${mark}the workspace's key`] : [])];
-  if (said.length) lines.push([]);
+  // An empty line is where another part begins. The note is about the ones above, so it only gets some space.
+  if (said.length) lines.push([[""]]);
   // As few lines as they fit on.
   let note = "";
   for (const s of said) {

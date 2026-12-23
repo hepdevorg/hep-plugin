@@ -12,6 +12,7 @@ const roles = {
   focus: "accent", // where the keys act, and what waits for the person
   quiet: "muted", // labels, notes and other words around the facts
   faint: "dim", // not known, or off
+  rule: "dim", // the line between two sections, less than any word
   ok: "success", warn: "warning", bad: "error", // a status, always beside a shape
   byok: "mdLink", // the person's own keys and subscriptions, and the workspace's key
 };
@@ -59,7 +60,8 @@ export function inks(theme: Theme, env: Env = host?.env ?? {}, platform = host?.
       const thick = strong ? theme.bold(s) : s;
       return tint ? tint(thick) : thick;
     };
-    const around = role === "hepos" ? os : role && ((s: string) => theme.fg(roles[role], s));
+    // Themes have no color for something less than their least words, so the rule is that one, drawn faint.
+    const around = role === "hepos" ? os : role === "rule" ? (s: string) => `\x1b[2m${theme.fg(roles.rule, s)}\x1b[22m` : role && ((s: string) => theme.fg(roles[role], s));
     return text.split(brandName).map((s, i) => piece(s, i % 3 === 2 ? os : around)).join("");
   };
   return Object.assign(ink, {
@@ -69,8 +71,9 @@ export function inks(theme: Theme, env: Env = host?.env ?? {}, platform = host?.
   });
 }
 
-// One signpost for each payer and each place with something to look at. The connections have none: their shape says it all.
+// One signpost for each payer, each place with something to look at and each titled section. A connection has none of its
+// own: its shape says it all.
 // All are two cells wide on their own, without a variation selector.
 export const signs: Record<string, string> = {
-  spend: "💰", byok: "🔑", company: "🏢", approvals: "📝", todo: "💬", brain: "🧠", lesson: "💡",
+  spend: "💰", byok: "🔑", company: "🏢", approvals: "📝", todo: "💬", brain: "🧠", lesson: "💡", glance: "📊", connections: "🔌",
 };
