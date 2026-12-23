@@ -107,7 +107,7 @@ shadowed; don't claim they loaded. For opt-in use the `$hep:brain-init` skill.
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
-Compare 0.10.1 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
+Compare 0.10.2 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
 If behind: `codex plugin marketplace upgrade hepos`, then restart Codex.
 
 ## Report

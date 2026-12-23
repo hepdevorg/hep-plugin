@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "hep-qa",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "description": "Set up hepos (qa) in GitHub Copilot CLI with Gateway models, hepm tools, Brain and Registry skills.",
   "author": {
     "name": "hepdevorg",
