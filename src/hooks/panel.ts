@@ -1,0 +1,175 @@
+// /{{plugin}} in Claude Code: the panel omp and Pi have, drawn in a pane of Claude Code's own. Optional: where mods
+// are off, Claude Code skips this file and the rest of the plugin works. Claude Code reads $ calls from the source,
+// so $ is never stored or renamed.
+import type { EngineInterface, EventOf, On } from "claude-code";
+import { after, brainProject, claudeActions, claudeCheckout, claudeExtra, startHep } from "../scripts/claude-host.ts";
+import { hepTools } from "../scripts/hep-tools.ts";
+import { brandName, inks, type Role, type Span } from "../scripts/ink.ts";
+import { layout, matching, type Layout, type Model, type Page, type Row } from "../scripts/panel-layout.ts";
+import { graphemes, sections } from "../scripts/panel-state.ts";
+import { createPanel, type PanelContext } from "../scripts/panel-steps.ts";
+
+const PANE = "{{plugin}}";
+const pane = { id: PANE, title: "hepos", focus: true, closeOnEscape: true, rows: 28, columns: 72 } as const;
+const target = { harness: "claude-code" as const, environment: "{{env}}" as const, provider: "{{provider}}", server: "{{hepm}}", plugin: "{{plugin}}" };
+const gateways = { prod: "{{gateway_prod}}", qa: "{{gateway_qa}}" };
+{{#if versioned}}
+const loaded: string | undefined = "{{version}}";
+{{else}}
+const loaded: string | undefined = undefined;
+{{/if}}
+// The first Claude Code this was tested on. Older ones get the facts as text.
+const drawable = "2.1.337";
+
+// Claude Code gives no width, so this follows Unicode: wide letters and emoji take two cells.
+const wide = /^(?:\p{Emoji_Presentation}|[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}])|\ufe0f/u;
+const cells = (s: string) => /^[ -~]*$/.test(s) ? s.length : graphemes(s).reduce((n, g) => n + (wide.test(g) ? 2 : 1), 0);
+
+// What the panel's colors are called in Claude Code's themes. The brand's green is not one of them.
+const colors: Record<Exclude<Role, "hepos">, string> = { focus: "suggestion", quiet: "inactive", faint: "subtle", ok: "success", warn: "warning", bad: "error", byok: "ide" };
+const green: Record<string, string> = { dark: "#86d489", "dark-daltonized": "#86d489", light: "#008e32", "light-daltonized": "#008e32" };
+
+interface Shown { model: Model; screen: Layout; brand: string; page?: Page; scrolled: string; close(): void }
+let shown: Shown | undefined;
+let interactive = false;
+
+// Draws in the open pane until the panel or the person closes it.
+async function show($: EngineInterface): Promise<(model: Model, signal: AbortSignal) => Promise<void>> {
+  const [themes, all, type, lang, none, term, { platform }] = await Promise.all([$.config.list(), $.env.get("LC_ALL"), $.env.get("LC_CTYPE"), $.env.get("LANG"), $.env.get("NO_COLOR"), $.env.get("TERM"), $.session.info()]);
+  const theme = themes.find(row => row.key === "theme")?.value;
+  const plain = { fg: (_: string, s: string) => s, bold: (s: string) => s };
+  const ink = inks(plain, { LC_ALL: all, LC_CTYPE: type, LANG: lang, NO_COLOR: none, TERM: term }, platform === "linux" || platform === "wsl" ? "linux" : platform);
+  return (model, signal) => new Promise<void>(resolve => {
+    const close = () => {
+      if (shown?.model === model) shown = undefined;
+      model.render = () => {};
+      resolve();
+      void $.ui.close({ id: PANE }).catch(() => {});
+    };
+    model.render = () => { $.ui.invalidate("ui.render"); };
+    model.close = close;
+    signal.addEventListener("abort", close, { once: true });
+    // A theme that follows the terminal tells neither light nor dark. Its own green is readable on both.
+    shown = { model, screen: layout(cells, ink), brand: green[String(theme)] ?? "success", scrolled: "", close };
+    model.render();
+  });
+}
+
+function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" }, now: Shown) {
+  const { Box, Button, Input, Text } = $.ui.resolve(e);
+  const { bodyColumns: width, scroll: { bodyRows: height } } = e.props;
+  const { model, screen, brand } = now, { page } = model, terminal = e.surface === "terminal";
+  // A pane keeps its scroll across pages and sizes: each has to open on its first line.
+  const size = `${width}x${height}`;
+  if (now.page !== page || now.scrolled !== size) {
+    now.page = page;
+    now.scrolled = size;
+    void $.ui.scroll({ in: PANE, to: "start" }).catch(() => {});
+  }
+  const spans = (line: Span[]) => line.flatMap(([text, role, strong]) => text.split(brandName).flatMap((s, i) => s ? [Text({
+    ...(strong && { bold: true }), ...(i % 3 === 2 || role === "hepos" ? { color: brand } : role ? { color: colors[role] } : {}), children: [s],
+  })] : []));
+  const press = (id: string) => () => {
+    if (!page) { model.focus = id; return model.act(id); }
+    page.done(id);
+  };
+  const button = (key: string, label: string, onPress: () => void, children = [Text({ children: [label] })]) => Button({ key, label, plain: true, onPress, children });
+  const line = (row: Row, i: number) => {
+    if (row.choices) return Box({ flexDirection: "row", columnGap: 2, children: row.choices.map(({ id, label, on }) =>
+      button(`choice-${id}`, label, press(id), [Text({ ...(on && { bold: true, color: colors.focus }), children: [`${on ? "›" : " "} ${label}`] })])) });
+    if (row.search && !terminal && page) return Input({ key: "search", label: "Search", value: "", onInput: value => { page.filter = value; page.index = 0; model.render(); }, onSubmit: () => page.done(matching(page)[page.index ?? 0]?.id) });
+    const label = row.line.map(([s]) => s).join("").trim();
+    return Box({ key: `line-${i}`, children: row.id !== undefined ? [button(`row-${row.id}`, label || "Choose", press(row.id), spans(row.line))] : row.line.length ? spans(row.line) : [Text({ children: [" "] })] });
+  };
+  // Another app has no keys for these. In the terminal the last line names the keys.
+  const extra = terminal ? [] : page ? [...(page.spending ? page.options ?? [] : []).map(o => button(`choice-${o.id}`, o.label, press(o.id))), button("back", page.busy ? "Cancel" : "Back", () => page.done())]
+    : [button("details", "Details", () => model.more(model.focus)), button("refresh", "Refresh", () => model.refresh())];
+  return Box({ flexDirection: "column", children: [...screen.pane(model, width, height).map(line), ...(extra.length ? [Box({ flexDirection: "row", columnGap: 2, children: extra })] : [])] });
+}
+
+// The keys omp's panel has. Those not named here are Claude Code's, such as the pane's own scrolling.
+function key(now: Shown, name: string): boolean {
+  const { model } = now, { page, hub } = model;
+  const step = name === "down" ? 1 : name === "up" ? -1 : 0;
+  if (page) {
+    if (name === "escape" || (name === "left" && page.filter === undefined && !page.options?.some(o => o.id === "no"))) { page.done(); return true; }
+    if (page.busy) return false;
+    const options = matching(page), by = step || (page.filter === undefined && page.options?.some(o => o.id === "no") ? name === "right" ? 1 : name === "left" ? -1 : 0 : 0);
+    if (by && options.length > 1) page.index = ((page.index ?? 0) + by + options.length) % options.length;
+    else if (name === "return") page.done(options[page.index ?? 0]?.id);
+    else if (page.filter === undefined || by) return false;
+    else {
+      if (name === "backspace") page.filter = graphemes(page.filter).slice(0, -1).join("");
+      else if (name === "space") page.filter += " ";
+      else if (graphemes(name).length === 1) page.filter = (page.filter + name).slice(0, 80);
+      else return false;
+      page.index = 0;
+    }
+  } else if (step) model.focus = hub.items[(hub.items.findIndex(item => item.id === model.focus) + step + hub.items.length) % hub.items.length]!.id;
+  else if (name === "return") model.act(model.focus);
+  else if (name === "right" || name === "d") model.more(model.focus);
+  else if (name === "r") model.refresh();
+  else return false;
+  model.render();
+  return true;
+}
+
+type Context = PanelContext & { placed: boolean };
+let open: ((args: string, ctx: Context) => Promise<void>) | undefined;
+
+export function register(on: On) {
+  on("session.start", async ($, e, next) => {
+    interactive = e.isInteractive;
+    // A reload keeps the old module's panel open with nothing to draw it.
+    await $.ui.close({ id: PANE });
+    const run = (...args: Parameters<ReturnType<typeof hepTools>["startHep"]>) => startHep($, args);
+    const hep = hepTools(run);
+    // One panel for the whole session: it remembers a switch that hep has not finished.
+    ({ open } = createPanel<Context>({ registerCommand() {} }, "{{plugin}}", target, claudeActions<Context>($, target, gateways, () => $.ui.open(pane)), {
+      hep, diagnose: hep.diagnose, checkout: claudeCheckout($), delay: ms => after($, ms), show: async ({ placed }) => placed ? show($) : undefined,
+    }, { project: cwd => brainProject($, cwd), extra: claudeExtra<Context>($, target, loaded, run) }));
+    // Taken by a command of the person's own: theirs stays.
+    await $.command.register({
+      name: "{{plugin}}", description: "Your hepos at a glance · " + target.environment.toUpperCase(),
+      argumentHint: `[${sections.join(" | ")}]`, ...(interactive && { immediate: true }),
+    }).catch(error => $.ui.log(String(error), { to: "debug" }));
+    return next(e);
+  });
+
+  on("command.run", { command: "{{plugin}}" }, async ($, e) => {
+    if (shown) {
+      // Asked again while it is open: the keys go back to it.
+      await $.ui.open(pane);
+      return {};
+    }
+    const told: string[] = [];
+    // A transcript line of a mod is never sent to the model.
+    const say = (text: string) => { told.push(text); if (interactive) for (const line of text.split("\n")) $.ui.log(line); };
+    // Only what the person's own command opens is drawn at any width.
+    const { version } = await $.session.version();
+    const placed = version.localeCompare(drawable, "en", { numeric: true }) >= 0 && (await $.ui.open(pane)).isPlaced;
+    if (!placed) await $.ui.close({ id: PANE });
+    const done = open!(e.args, {
+      placed, cwd: await $.session.cwd(), mode: "tui", hasUI: true, isIdle: () => true,
+      ui: { notify: say, setStatus() {}, getEditorText: () => "", setEditorText() {} },
+    });
+    if (interactive) return {};
+    // Without a pane it ends by itself, with the facts as text. In another app the pane can be open all the while.
+    await Promise.race([done, (async () => { while (!shown) await after($, 50); })()]);
+    return told.length ? { text: told.join("\n"), isTextDisplayOnly: true as const } : {};
+  });
+
+  // Esc goes back one level. On the panel's first screen it is Claude Code's, which closes the pane, as the pane's
+  // own mark and key do from every page.
+  on("ui.key", { component: "Pane" }, ($, e, next) => {
+    if (e.requestId !== PANE || !shown || e.ctrl || e.meta || (e.key === "escape" && !shown.model.page)) return next(e);
+    return key(shown, e.key) ? {} : next(e);
+  });
+
+  on("ui.close", ($, e, next) => {
+    if (e.id === PANE) shown?.close();
+    return next(e);
+  });
+
+  on("ui.render", { component: "Pane" }, ($, e, next) => e.requestId === PANE && shown ? draw($, e, shown) : next(e));
+}

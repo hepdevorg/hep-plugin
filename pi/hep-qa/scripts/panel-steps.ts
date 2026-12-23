@@ -1,0 +1,562 @@
+// Every step the panel takes, in every harness: what it asks, runs and says. How it starts hep, reads files and
+// draws comes from the harness. No runtime import of its own: Claude Code loads this file into a mod, which has no Node.js.
+import { setupBrain, type Checkout } from "./brain-setup.ts";
+import { deferred, type HepTools } from "./hep-tools.ts";
+import { apps, describe, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
+import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, verified, type Target } from "./panel-state.ts";
+import type { Model, Page } from "./panel-layout.ts";
+import type { Report } from "./report.ts";
+import type { SessionUsage } from "./session-usage.ts";
+
+export interface PanelContext {
+  cwd: string;
+  mode: string;
+  hasUI: boolean;
+  agent?: { kind: string };
+  isIdle(): boolean;
+  reload?(): Promise<void>;
+  ui: {
+    notify(message: string, level: "info" | "warning" | "error"): void;
+    setStatus(key: string, message: string | undefined): void;
+    getEditorText(): string | Promise<string>;
+    setEditorText(command: string): void | Promise<void>;
+  };
+}
+export interface PanelHost<C extends PanelContext> {
+  registerCommand(name: string, config: {
+    description: string;
+    getArgumentCompletions(prefix: string): { value: string; label: string }[] | null;
+    handler(args: string, ctx: C): Promise<void>;
+  }): void;
+  registerShortcut?(shortcut: string, config: { description: string; handler(ctx: C): Promise<void> }): void;
+}
+// The steps a row can take inside the panel.
+export interface Control {
+  signal: AbortSignal;
+  // Shows a page and resolves the chosen option, or undefined when the person goes back.
+  page(page: Omit<Page, "done">): Promise<string | undefined>;
+  // Starts on Cancel, so that a second Enter never agrees to anything.
+  ask(title: string, lines: string[], yes: string, short?: Page["short"]): Promise<boolean>;
+  // Runs work behind a page that says so. Esc aborts the signal and resolves undefined at once.
+  run<T>(title: string, work: (signal: AbortSignal, say: (head: string, lines?: string[]) => void) => Promise<T>): Promise<T | undefined>;
+  // Closes the panel while the harness's own dialog has the screen.
+  outside<T>(work: () => Promise<T>): Promise<T>;
+}
+// A receipt stays while the panel is open. A row lasts until the next refresh.
+export type Saved = { receipt?: Item; row?: Item; notice?: string };
+// Only omp has a side turn to draft with, so only its extension passes this.
+export interface Lesson<C> {
+  row(ctx: C): Item;
+  save(ctx: C, control: Control): Promise<Saved>;
+}
+// What the harness lets the panel do. A missing step leaves the row with a prepared command.
+export interface Actions<C> {
+  can(ctx: C): Can;
+  // Only reads what the harness knows. It never connects or restarts a server.
+  live(ctx: C, reload?: AbortSignal): Promise<Live>;
+  reconnectMcp?(ctx: C, signal: AbortSignal): Promise<Mcp>;
+  // note is what the person has to do after the browser.
+  signInMcp?(ctx: C, signal: AbortSignal, opened: (url: string, note?: string) => void): Promise<Mcp>;
+  refreshModels?(ctx: C, signal: AbortSignal): Promise<void>;
+  // instructions is what the provider tells the person, with the code to confirm if there is one.
+  signInGateway?(ctx: C, signal: AbortSignal, opened: (url: string, instructions?: string) => void): Promise<void>;
+  models?(ctx: C): { id: string; name: string }[];
+  useModel?(ctx: C, id: string): Promise<boolean>;
+  // False when no browser opened here.
+  openPage?(url: string): Promise<boolean>;
+  session?(ctx: C): SessionUsage | undefined;
+  // Runs one of the harness's own commands. Without it the command waits in the prompt for the person.
+  command?(ctx: C, command: string): Promise<void>;
+  // What every request of this session cost, from a harness that tells no tokens.
+  cost?(ctx: C): Promise<State["cost"]>;
+}
+// A row or a choice that only one harness has.
+export interface Extra<C> {
+  item?(ctx: C, signal: AbortSignal): Promise<Item | undefined>;
+  act?(ctx: C, control: Control, item: Item): Promise<string | undefined>;
+  choice?(id: string, report: Report | undefined): { label: string; run(control: Control, cwd: string): Promise<void> } | undefined;
+}
+export interface Extras<C> {
+  project(cwd: string): string | undefined | Promise<string | undefined>;
+  extra?: Extra<C>;
+  beforeReload?(ctx: C): void;
+  lesson?: Lesson<C>;
+}
+export interface Tools<C> {
+  hep: Omit<HepTools, "diagnose">;
+  diagnose: HepTools["diagnose"];
+  checkout: Checkout;
+  delay(ms: number): Promise<unknown>;
+  // Draws the panel until it closes. Absent where nothing can be drawn: then the facts are told as text.
+  show(ctx: C): Promise<((model: Model, signal: AbortSignal) => Promise<unknown>) | undefined>;
+}
+export const releases = "https://github.com/hepdevorg/hep-cli/releases/latest";
+
+export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: string, target: Target, actions: Actions<C>,
+  { hep, diagnose, checkout, delay, show }: Tools<C>, { project, beforeReload, lesson, extra }: Extras<C>) {
+  const env = target.environment, app = apps[target.harness];
+  const { askHep, runHep, startHep } = hep;
+  let active: AbortController | undefined;
+  // A switch hep has not finished, kept when the panel closes: until its process ends, a listing could still name the old workspace.
+  let switching: Promise<void> | undefined;
+  function reset() {
+    active?.abort();
+    active = undefined;
+  }
+
+  async function open(args: string, ctx: C, reloaded = false) {
+    if (!ctx.hasUI || ctx.mode !== "tui" || ctx.agent?.kind === "sub" || active) return;
+    const { ui, cwd } = ctx;
+    const section = args.trim().toLowerCase() || "doctor";
+    if (!sections.includes(section)) return ui.notify(`/${name} ${sections.join(" | ")}`, "info");
+    if (target.harness === "omp" && !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(target.profile ?? "")) {
+      return ui.notify("Check the running omp profile before opening the panel.", "warning");
+    }
+    const controller = active = new AbortController();
+    const { signal } = controller;
+    try {
+      const draw = await show(ctx);
+      const state: State = { target, live: await actions.live(ctx, reloaded ? signal : undefined), can: actions.can(ctx), now: Date.now(),
+        lesson: lesson?.row(ctx), session: actions.session?.(ctx), cost: await actions.cost?.(ctx), switching: switching !== undefined, notice: reloaded ? "Pi reloaded" : undefined };
+      if (signal.aborted) return;
+      const askOverview = async (): Promise<Overview | null> => {
+        const slug = await project(cwd);
+        const { code, stdout } = await startHep(["overview", "--env", env, ...(slug ? ["--project", slug] : []), "--json"], cwd, signal, 8000, undefined, { line: true }).result;
+        // Only a hep that does not know the command, or no hep at all, has no overview.
+        return code === 2 || code === -1 ? null : (code === 0 ? readOverview(stdout, env, Date.now()) : undefined) ?? unanswered(Date.now());
+      };
+      if (!draw) {
+        [state.report, state.overview] = await Promise.all([diagnose(target, cwd, signal), askOverview()]);
+        const { headline, scope, items } = describe(state);
+        return ui.notify([`hepos · ${env.toUpperCase()} · ${scope}`, headline, ...items.flatMap(item => [`${item.label}: ${item.value}`, ...(item.session ? [`This session: ${item.session[0]}`] : [])])].join("\n"), "info");
+      }
+      const none = () => {};
+      // Every open page and step ends with the panel.
+      const closed = deferred<undefined>();
+      signal.addEventListener("abort", () => closed.resolve(undefined), { once: true });
+      const model: Model = { hub: describe(state), focus: "", render: none, act: none, more: none, refresh: none, close: none };
+      // The person's own focus wins over a repair that turns up while the panel loads.
+      let moved = section !== "doctor" && section !== "setup", chosen = moved ? section : model.hub.start;
+      model.focus = chosen;
+      const update = (change: Partial<State> = {}) => {
+        if (signal.aborted) return;
+        Object.assign(state, change, { now: Date.now() });
+        if (model.focus !== chosen) moved = true;
+        model.hub = describe(state);
+        if (!moved || !model.hub.items.some(item => item.id === model.focus)) model.focus = model.hub.start;
+        chosen = model.focus;
+        model.render();
+      };
+      const control: Control = {
+        signal,
+        page(page) {
+          const { promise, resolve } = deferred<string | undefined>();
+          model.page = { ...page, done(choice) { model.page = undefined; resolve(choice); model.render(); } };
+          model.render();
+          return Promise.race([promise, closed.promise]);
+        },
+        async ask(title, lines, yes, short) {
+          return await control.page({ title, lines, short, index: 1, options: [{ id: "yes", label: yes }, { id: "no", label: "Cancel" }] }) === "yes";
+        },
+        async run(title, work) {
+          const step = new AbortController();
+          const page: Page = { title, busy: true, head: "Working…", done() { step.abort(); canceled.resolve(undefined); } };
+          const canceled = deferred<undefined>();
+          const both = AbortSignal.any([signal, step.signal]);
+          model.page = page;
+          model.render();
+          try {
+            const running = work(both, (head, lines) => { Object.assign(page, { head, lines }); model.render(); });
+            // Canceled work can still fail later. Nobody is waiting for it then.
+            running.catch(none);
+            return await Promise.race([running, canceled.promise, closed.promise]);
+          } finally {
+            if (model.page === page) model.page = undefined;
+            model.render();
+          }
+        },
+        async outside(work) {
+          const back = deferred<void>();
+          hidden = back.promise;
+          model.close();
+          try { return await work(); } finally { hidden = undefined; back.resolve(); }
+        },
+      };
+      let hidden: Promise<void> | undefined;
+
+      const stage = async (command: string) => {
+        if (actions.command) {
+          controller.abort();
+          return actions.command(ctx, command);
+        }
+        if (await ui.getEditorText()) return update({ notice: `Your draft is kept. Run ${command} yourself` });
+        await ui.setEditorText(command);
+        controller.abort();
+      };
+      const openPage = async (url: string) => {
+        update({ notice: "Opening your browser…" });
+        if (await actions.openPage?.(url)) return update({ notice: "Opened in your browser" });
+        update({ notice: undefined });
+        await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", lines: [url] });
+      };
+      // The browser step of every sign-in: what to do, the code to confirm, and always the address.
+      const waiting = (say: (head: string, lines?: string[]) => void) => (url: string, instructions = "", note = "This panel continues by itself.") => {
+        const code = /\bcode ([A-Z0-9-]{1,32})\b/.exec(instructions)?.[1];
+        say(code ? `Confirm the code ${code} in your browser` : "Finish the sign-in in your browser",
+          [...(!code && /\bcode\b/i.test(instructions) ? [instructions, ""] : []), note, "", "No browser? Open this address:", url]);
+      };
+
+      // Each reading replaces what an older one said, and only while it is the newest.
+      let reading = 0;
+      // Until then the rows keep what they said. Only a switch makes that wrong, and clears it itself.
+      const readHep = async (probe = false) => {
+        const turn = ++reading;
+        const newest = () => turn === reading && !signal.aborted;
+        if (switching) {
+          update({ switching: true });
+          await switching;
+          if (!newest()) return;
+          update({ switching: false });
+        }
+        const overview = askOverview();
+        void overview.then(value => {
+          if (!newest()) return;
+          // Another terminal can switch too. The newer answer wins.
+          const moved = value?.workspace && value.workspace.id !== state.workspaces?.find(w => w.current)?.id;
+          update({ overview: value, ...(moved ? { workspaces: undefined } : {}) });
+        });
+        const report = await diagnose(target, cwd, signal);
+        if (!newest()) return;
+        update({ report });
+        // An older hep has no overview. Then the person asks for the workspace on its row.
+        if (probe && !(await overview)?.workspace && newest()) await checkWorkspace();
+      };
+      const checkWorkspace = async (expected?: string) => {
+        if (switching) return update({ notice: "hep is still finishing the last switch" });
+        const turn = reading;
+        const done = await control.run("Workspace", async (step, say) => {
+          say("Asking hepos which workspace this is…");
+          // Listing can renew hep's access. The check that follows only uses it.
+          const { args, timeout } = hepCommands.list(env);
+          const listing = await runHep(args, cwd, step, timeout);
+          return { values: listing.code === 0 ? directory(listing.stdout, env) : undefined, report: await diagnose(target, cwd, step, true) };
+        });
+        if (!done || turn !== reading) return;
+        const { workspaces } = verified(done.report, done.values);
+        const now = workspaces?.find(w => w.current);
+        update({ report: done.report, workspaces, checkedAt: Date.now(), notice: expected ? now?.id === expected ? `Now in ${now.name}` : "The switch is not confirmed"
+          : now ? undefined : done.values ? "The workspace changed meanwhile. Check again" : "hep could not list your workspaces" });
+      };
+
+      const switchWorkspace = async () => {
+        const { args, timeout } = hepCommands.list(env);
+        if (switching) return update({ notice: "hep is still finishing the last switch" });
+        const before = await control.run("Switch workspace", async (step, say) => {
+          say("Reading your workspaces…");
+          const { code, stdout } = await runHep(args, cwd, step, timeout);
+          return { list: code === 0 ? directory(stdout, env) : undefined };
+        });
+        if (!before) return;
+        const current = before.list?.find(w => w.current);
+        const others = before.list?.filter(w => !w.current) ?? [];
+        if (!before.list || !current) return update({ notice: "hep could not list your workspaces" });
+        if (!others.length) return void await control.page({ title: "Switch workspace", head: `${current.name} is your only workspace.`, tone: "ok" });
+        const id = await control.page({ title: switchTitle(env), filter: "", lines: [`Now: ${current.name}`],
+          options: others.map(w => ({ id: w.id, label: w.name, note: w.id.slice(-8) })) });
+        const next = others.find(w => w.id === id);
+        if (!next || !await control.ask(`${switchTitle(env)}?`, switchDetail(env, current, next, target.harness, state.report), "Switch",
+          { lead: (room, cells) => switchQuestion(env, before.list!, next, room, cells), effect: switchEffect(target.harness, state.report), rest: switchDetail(env, current, next, target.harness).slice(0, 2) })) return;
+        const outcome = await control.run("Switch workspace", async (step, say) => {
+          say(`Switching to ${next.name}…`);
+          const fresh = await runHep(args, cwd, step, timeout);
+          if (!sameChoice(before.list!, fresh.code === 0 ? directory(fresh.stdout, env) : undefined, next)) return "changed";
+          if (step.aborted) return;
+          // From here on nothing known about workspaces holds.
+          ++reading;
+          if (state.report) update({ report: forget(state.report), overview: undefined, workspaces: undefined });
+          const use = hepCommands.use(env, next.id);
+          const { result, exited } = startHep(use.args, cwd, step, use.timeout);
+          const ended = exited.then(() => { if (switching === ended) switching = undefined; });
+          switching = ended;
+          return (await result).code === 0 ? "switched" : "unsure";
+        });
+        if (outcome === "changed") return update({ notice: "Your workspaces changed. Choose again" });
+        if (!switching && !outcome) return;
+        if (outcome !== "switched") {
+          void readHep(true);
+          return update({ notice: "The switch is not confirmed" });
+        }
+        await switching;
+        await checkWorkspace(next.id);
+        void readHep();
+      };
+
+      const signInHep = async () => {
+        if (!await control.ask("Sign hep in to hepos?", [`Opens your browser. The sign-in serves every ${env.toUpperCase()} terminal.`], "Sign in")) return;
+        const done = await control.run("Sign hep in to hepos", async (step, say) => {
+          say("Starting the sign-in…");
+          let heard = "";
+          // hep opens the page itself, where a browser can reach the person. The panel must not open it again.
+          return startHep(["login", "--env", env], cwd, step, 15 * 60_000, undefined, { heard: chunk => {
+            heard = (heard + chunk).slice(-4096);
+            const [, url, how] = /(https:\/\/\S+)\s+and (confirm the code [A-Z0-9-]+)/i.exec(heard) ?? [];
+            if (url) waiting(say)(url, how);
+          } }).result;
+        });
+        if (!done) return update({ notice: "Sign-in canceled" });
+        update({ notice: done.code === 0 ? "hep is signed in" : "hep could not sign in" });
+        void readHep();
+      };
+
+      // A server that connects is read again when it has. It can still load its tools then, so not at once.
+      let following = false;
+      const follow = () => {
+        const { pending } = state.live.mcp;
+        if (!pending || following) return;
+        following = true;
+        void pending.catch(none).then(() => delay(250)).then(() => { following = false; if (!signal.aborted) return readLive(); }).catch(none);
+      };
+      const readLive = async () => { update({ live: await actions.live(ctx) }); follow(); };
+      const hint = target.harness === "omp" ? ["omp may ask your model once for a one-line hint about the new tools."] : [];
+      const reconnectMcp = async () => {
+        if (!actions.reconnectMcp) return;
+        const again = state.live.mcp.state === "connected" ? "Reconnect" : "Try again";
+        if (!await control.ask("Connect to hepm again?", ["omp restarts this connection, also for your other omp sessions. A hepm request that is running there or here stops.", ...hint], again)) return;
+        await connectMcp();
+      };
+      const connectMcp = async () => {
+        const mcp = await control.run("hepm", async (step, say) => {
+          say("Connecting…");
+          return actions.reconnectMcp!(ctx, step);
+        });
+        if (mcp) update({ live: { ...state.live, mcp }, notice: mcp.state === "signed_out" ? "hepm still needs a sign-in" : undefined });
+        else await readLive();
+      };
+      const signInMcp = async () => {
+        // Another omp session can have signed in already. Then connecting is enough.
+        const choice = await control.page({ title: "Sign in to hepm?", index: 2, lines: [`Opens your browser. ${app} keeps the sign-in.`, "Your agent gets hepos tools in this session, without a restart.", ...hint],
+          short: { effect: `Opens your browser. ${app} keeps the sign-in.` },
+          options: [...(actions.reconnectMcp ? [{ id: "check", label: "Check again", note: "if you signed in in another omp session" }] : []), { id: "yes", label: "Sign in" }, { id: "no", label: "Cancel" }] });
+        if (choice === "check") return connectMcp();
+        if (choice !== "yes") return;
+        const mcp = await control.run("Sign in to hepm", async (step, say) => {
+          say("Asking hepm how to sign in…");
+          return actions.signInMcp!(ctx, step, (url, note) => waiting(say)(url, undefined, note));
+        });
+        if (!mcp) return update({ notice: "Sign-in canceled" });
+        update({ live: { ...state.live, mcp }, notice: mcp.state === "connected" ? "hepm is connected" : mcp.state === "signed_out" ? mcp.why : undefined });
+      };
+      const refreshModels = async (quietly = false) => {
+        if (!actions.refreshModels) return;
+        if (quietly) await actions.refreshModels(ctx, signal);
+        else if (!await control.run("Gateway", async (step, say) => { say("Refreshing the hepos model list…"); await actions.refreshModels!(ctx, step); return true; })) return;
+        await readLive();
+      };
+      // hep's provider renews an expired sign-in while it lists the models, so trying again can repair it.
+      const renewable = () => state.can.gatewayRefresh && ["stale", "unreachable", "expired", "refused"].includes(state.live.gateway.state);
+      const signInGateway = async () => {
+        if (!await control.ask("Sign in to the Gateway?", [`Opens your browser. ${app} keeps the sign-in.`, "No request goes to a model."], "Sign in")) return;
+        const failed = await control.run("Sign in to the Gateway", async (step, say) => {
+          say("Starting the sign-in…");
+          return actions.signInGateway!(ctx, step, waiting(say)).then(() => "done", () => "failed");
+        });
+        update({ notice: !failed ? "Sign-in canceled" : failed === "done" ? "The Gateway is signed in" : "The sign-in did not finish" });
+        await readLive();
+      };
+      const chooseModel = async () => {
+        const list = actions.models!(ctx);
+        // Every choice below the first one switches the model, so a second Enter keeps it.
+        const id = await control.page({ title: "Choose a hepos model", filter: "", options: [{ id: "", label: "Keep this session's model", keep: true },
+          ...list.map(m => ({ id: m.id, label: m.name, note: m.name === m.id ? undefined : m.id }))] });
+        if (!id) return;
+        update({ notice: await actions.useModel!(ctx, id) ? "This session now uses that model" : "omp could not switch the model" });
+        await readLive();
+      };
+      const install = async () => {
+        const base = ["install", "gateway", "--harness", target.harness, "--env", env, ...(target.profile ? ["--omp-profile", target.profile] : []), "--json"];
+        const plan = await control.run("Set up hepos models", async (step, say) => { say("Checking what would change…"); return runHep([...base, "--dry-run"], cwd, step, 30_000); });
+        if (!plan) return;
+        const files = plan.code === 0 ? changedFiles(plan.stdout) : undefined;
+        if (!files) return void await control.page({ title: "Set up hepos models", tone: "warn", head: "hep could not prepare this.", lines: ["Nothing changed. To see why, run in a terminal:", `hep install gateway ${flags(target)}`] });
+        const effect = target.harness === "claude-code" ? "This session and new ones then send their models through hepos." : "You sign in and choose a model afterwards.";
+        if (!await control.ask("Set up hepos models?", ["hep writes:", ...files, "", effect], "Set up", { effect })) return;
+        const done = await control.run("Set up hepos models", async (step, say) => { say("Writing the files…"); return runHep([...base, "--yes"], cwd, step, 60_000); });
+        const [head, next] = target.harness === "claude-code" ? ["Done. Choose a model next.", "Claude Code reads its changed settings by itself. Restart it only if this panel still shows no hepos models."]
+          : ["Done. Restart to load the models.", `${target.harness === "omp" ? "omp loads them when it starts" : "Pi loads them on /reload"}. Then open this panel to sign in.`];
+        await control.page({ title: "Set up hepos models", tone: done?.code === 0 ? "ok" : "warn", head: done?.code === 0 ? head : "hep did not confirm this.", lines: [done?.code === 0 ? next! : "Refresh to see what is installed."] });
+        await readLive();
+        void readHep();
+      };
+      const reloadPi = async () => {
+        if (!ctx.reload || !ctx.isIdle()) return update({ notice: "Pi is busy. Try again when it is idle" });
+        if (!await control.ask("Reload Pi extensions?", ["Reloads extensions and project context, then the hepos model list. No model call."], "Reload")) return;
+        if (!ctx.isIdle()) return ui.notify("Pi is busy. Use /reload when idle.", "info");
+        beforeReload?.(ctx);
+        controller.abort();
+        await ctx.reload();
+      };
+
+      const checkFiles = async (update_ = false) => {
+        const check = update_ ? { code: 4, said: "" } : await control.run("Brain", async (step, say) => {
+          say("Comparing this checkout with Brain…");
+          return askHep(["brain", "sync", "--check", "--env", env], cwd, step, 30_000);
+        });
+        if (!check) return;
+        if (check.code === 0) return void await control.page({ title: "Brain", tone: "ok", head: "This checkout is up to date.", lines: ["Its guidance matches what Brain holds now."] });
+        if (check.code !== 4) return void await control.page({ title: "Brain", tone: "warn", head: "Brain could not be compared.", lines: [check.code === 5 ? "Brain refused hep's sign-in or key. Check the Workspace row." : "Nothing changed.", ...(check.said ? [`hep: ${check.said}`] : [])] });
+        await setupBrain(control, { hep: { ...hep, diagnose }, checkout, app, cwd, env, project: await project(cwd), sync: true });
+        void readHep();
+      };
+      const startBrain = async () => {
+        const overview = state.overview;
+        const url = overview?.brain?.state === "ok" ? overview.brain.url : undefined;
+        await setupBrain(control, { hep: { ...hep, diagnose }, checkout, app, cwd, env, create: url && actions.openPage ? () => openPage(url) : undefined });
+        void readHep();
+      };
+      const openLinks = async (title: string, list: Link[], all?: string) => {
+        const pages = list.flatMap(({ url, title: label, note }) => url ? [{ id: url, label, note }] : []);
+        // Titles without a page of their own are only read here.
+        const plain = list.flatMap(({ url, title: label }) => url ? [] : [label]);
+        const options = [...pages, ...(all ? [{ id: all, label: "See all in the browser" }] : [])];
+        const url = options.length === 1 && !plain.length ? options[0]!.id : await control.page({ title, lines: plain, options });
+        if (url) await openPage(url);
+      };
+      const facts = async (item: Item) => {
+        if (item.spending) {
+          const url = await control.page({ title: "Spend", tone: item.tone, spending: item.spending, options: pages("spend") });
+          if (url) await openPage(url);
+          return;
+        }
+        const checks = state.report?.checks, own = extra?.choice?.(item.id, state.report);
+        const ids = { workspace: ["cli.session", "cli.workspace"], gateway: ["gateway.config", "gateway.session", "gateway.workspace", "gateway.catalog"], brain: ["brain.config", "brain.render", "brain.access"], registry: ["registry.installs"] }[item.id] ?? [];
+        const support = ids.flatMap(id => { const c = checks?.get(id); return c ? [`${id}: ${c.reason.replaceAll("_", " ")}`] : []; });
+        const options = [
+          ...(item.action && item.id !== "spend" ? [{ id: "act", label: item.action }] : []),
+          ...(item.id === "gateway" && actions.refreshModels && item.action !== "Refresh" ? [{ id: "refresh", label: "Refresh the model list" }] : []),
+          ...(item.id === "gateway" && target.harness === "pi" ? [{ id: "reload", label: "Reload Pi" }] : []),
+          ...(item.id === "workspace" && item.action !== "Check" && state.report?.checks.has("cli.session") ? [{ id: "check", label: "Check again" }] : []),
+          ...(own ? [{ id: "own", label: own.label }] : []),
+          ...pages(item.id),
+        ];
+        const choice = await control.page({ title: item.label, head: item.value, tone: item.tone, lines: [...(item.detail ? [item.detail, ""] : []), ...(item.facts ?? []), ...(support.length ? ["", "For support:", ...support] : [])], options });
+        if (choice === "act") await act(item.id);
+        else if (choice === "refresh") await refreshModels();
+        else if (choice === "reload") await reloadPi();
+        else if (choice === "check") await checkWorkspace();
+        else if (choice === "own") { await own!.run(control, cwd); void readHep(); }
+        else if (choice) await openPage(choice);
+      };
+      // The service's own page, for a row that has one.
+      const pages = (id: string) => {
+        const { overview } = state;
+        const part = !overview ? undefined : id === "spend" ? overview.spending : id === "brain" ? overview.brain : undefined;
+        return part?.state === "ok" && part.url && actions.openPage ? [{ id: part.url, label: "Open in the browser" }] : [];
+      };
+
+      const act = async (id: string): Promise<void> => {
+        const item = model.hub.items.find(i => i.id === id);
+        if (!item) return;
+        const { overview } = state;
+        if (id === "approvals" && overview?.approvals?.state === "ok" && item.action) return openLinks("Approvals", overview.approvals.items, overview.approvals.url);
+        if (id === "todo" && overview?.todo?.state === "ok" && item.action) return openLinks("Decisions", overview.todo.items, overview.todo.url);
+        if (id === "lesson" && item.action && lesson) {
+          if (item.command) return stage(item.command);
+          const saved = await lesson.save(ctx, control);
+          receipt = saved.receipt ?? receipt;
+          return update({ lesson: saved.receipt ?? saved.row ?? state.lesson, notice: saved.notice });
+        }
+        if (id === "extra") {
+          const notice = await extra!.act!(ctx, control, item);
+          return update(notice ? { notice } : {});
+        }
+        if (id === "registry") return void await control.page({ title: "Registry", head: item.detail, tone: item.tone,
+          lines: ["hep picks them in a terminal, because it asks about each one there. Run:", "", item.command!, "", "Nothing is installed before you confirm."] });
+        switch (`${id} ${item.action}`) {
+        case "hepm Sign in": return actions.signInMcp && (state.can.mcpSignIn ?? state.can.mcp) ? signInMcp() : stage(item.command!);
+        case "hepm Try again": case "hepm Reconnect": return reconnectMcp();
+        case "gateway Sign in": return item.command ? stage(item.command) : signInGateway();
+        case "gateway Refresh": return item.command ? stage(item.command) : refreshModels();
+        case "gateway Choose a model": return item.command ? stage(item.command) : chooseModel();
+        case "gateway Set up": return install();
+        case "workspace Open the install page": return openPage(releases);
+        case "workspace Sign in": return signInHep();
+        case "workspace Switch": return switchWorkspace();
+        case "workspace Check": return checkWorkspace();
+        case "brain Set up": return startBrain();
+        case "brain Check files": return checkFiles();
+        case "brain Write guidance": return checkFiles(true);
+        }
+        return item.command ? stage(item.command) : facts(item);
+      };
+      let receipt: Item | undefined;
+      // One step at a time. A failure says so and leaves the panel usable.
+      let acting = false;
+      const start = (work: () => Promise<void>) => {
+        moved = true;
+        if (acting) return;
+        acting = true;
+        if (state.notice) update({ notice: undefined });
+        void work().catch(() => update({ notice: "That did not work. Try again" })).finally(() => { acting = false; });
+      };
+      model.act = id => start(() => act(id));
+      model.more = id => start(async () => { const item = model.hub.items.find(i => i.id === id); if (item) await facts(item); });
+      const readExtra = async () => {
+        if (!extra?.item && !actions.cost) return;
+        const [item, cost] = await Promise.all([extra?.item?.(ctx, signal), actions.cost?.(ctx)]);
+        update({ extra: item, cost });
+      };
+      // Reads beside the steps, so every row stays usable while a slow service answers.
+      let refreshing = false;
+      model.refresh = () => {
+        moved = true;
+        if (refreshing) return;
+        refreshing = true;
+        const busy = "Refreshing…";
+        update({ notice: busy, lesson: receipt ?? lesson?.row(ctx), session: actions.session?.(ctx) });
+        void Promise.all([readHep(), readExtra(), readLive().then(() => renewable() ? refreshModels(true) : undefined)])
+          .then(() => undefined, () => "That did not work. Try again")
+          .then(notice => { refreshing = false; if (notice || state.notice === busy) update({ notice }); });
+      };
+
+      // After the first paint: nothing here blocks the panel, and closing it stops the reads.
+      void readHep().catch(none);
+      void readExtra().catch(none);
+      follow();
+      if (renewable()) void refreshModels(true).catch(none);
+
+      while (!signal.aborted) {
+        await draw(model, signal);
+        if (!hidden) return;
+        await hidden;
+      }
+    } catch {
+      if (!signal.aborted) ui.notify(`Panel unavailable. Terminal: hep doctor ${flags(target)}`, "warning");
+    } finally {
+      controller.abort();
+      if (active === controller) active = undefined;
+    }
+  }
+  const description = `Your hepos at a glance · ${env.toUpperCase()}`;
+  host.registerCommand(name, {
+    description,
+    getArgumentCompletions(prefix) {
+      const items = sections.filter(value => value.startsWith(prefix.trim().toLowerCase())).map(value => ({ value, label: value }));
+      return items.length ? items : null;
+    },
+    handler: open,
+  });
+  host.registerShortcut?.(name === "hep" ? "ctrl+alt+h" : "ctrl+alt+j", { description, handler: ctx => open("", ctx) });
+  return { reset, open };
+}
+
+// The files an install plan names, wherever its report lists them.
+function changedFiles(stdout: string): string[] | undefined {
+  const files = new Set<string>();
+  const visit = (value: unknown, key = ""): void => {
+    if (typeof value === "string" && key === "files") files.add(value);
+    else if (Array.isArray(value)) for (const item of value) visit(item, key);
+    else if (value && typeof value === "object") for (const [name, item] of Object.entries(value)) visit(item, name);
+  };
+  try { visit(JSON.parse(stdout)); } catch { return; }
+  return files.size ? [...files] : undefined;
+}

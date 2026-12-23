@@ -1,0 +1,234 @@
+// How Claude Code's mod starts hep, reads files and takes the panel's steps. Claude Code finds every $ call in the
+// source, so $ is only ever passed to a function of its own, never stored.
+import type { EngineInterface } from "claude-code";
+import type { Checkout } from "./brain-setup.ts";
+import { deferred, type StartHep } from "./hep-tools.ts";
+import { readGateway, readMcp, type Gateways } from "./claude-live.ts";
+import type { Item, Live, Mcp } from "./hub.ts";
+import { hepCommands, hepVersion, newerPlugin, type Target } from "./panel-state.ts";
+import { releases, type Actions, type Control, type Extra } from "./panel-steps.ts";
+import type { Result } from "./report.ts";
+
+export function after($: EngineInterface, ms: number): Promise<void> {
+  return new Promise(resolve => { $.clock.after(ms, resolve); });
+}
+
+// hep gets one SIGTERM, never a second signal and never SIGKILL: it may be storing a sign-in that Accounts already
+// rotated. So this waits for its exit, however long that takes.
+export function startHep($: EngineInterface, args: Parameters<StartHep>): ReturnType<StartHep> {
+  const [argv, cwd, signal, timeout, input, { heard, line = false } = {}] = args;
+  const outcome = deferred<Result>(), ended = deferred<void>();
+  const settle = (code: number, stdout = "") => outcome.resolve(signal.aborted ? { code: 130, stdout: "" } : { code, stdout });
+  const run = async () => {
+    for (const file of ["hep", `${await $.env.get("HOME")}/.local/bin/hep`]) {
+      if (signal.aborted) return settle(130);
+      const child = await $.process.open({ argv: [file, ...argv], cwd }).catch((error: unknown) => String(error));
+      if (typeof child === "string") {
+        // Only a missing file permits a second attempt.
+        if (child.includes("ENOENT")) continue;
+        return settle(-2);
+      }
+      const { token } = child;
+      let stdout = "", stopped = false;
+      const stop = (code: number) => {
+        settle(code);
+        if (!stopped) void $.process.signal({ token, signal: "SIGTERM", to: "child" }).catch(() => {});
+        stopped = true;
+      };
+      const abort = () => stop(130);
+      signal.addEventListener("abort", abort, { once: true });
+      const timer = $.clock.after(timeout, () => stop(-2));
+      try {
+        if (signal.aborted) abort();
+        if (input) await $.process.send({ token, text: input }).catch(() => {});
+        await $.process.end({ token }).catch(() => {});
+        for (;;) {
+          const piece = await $.process.read({ token });
+          if ("exit" in piece) return settle(piece.exit.code ?? -2, piece.exit.code === 0 ? stdout : "");
+          if (!("text" in piece)) continue;
+          if (piece.stream === "stderr") heard?.(piece.text);
+          else stdout += piece.text;
+          // One line is the whole answer. hep may live on to store a renewed sign-in, and nobody waits for that.
+          if (line && stdout.includes("\n")) { settle(0, stdout.slice(0, stdout.indexOf("\n"))); timer.cancel(); }
+          else if (stdout.length > 512 * 1024) stop(-2);
+        }
+      } finally {
+        timer.cancel();
+        signal.removeEventListener("abort", abort);
+      }
+    }
+    settle(-1);
+  };
+  void run().catch(() => settle(-2)).finally(ended.resolve);
+  return { result: outcome.promise, exited: ended.promise };
+}
+
+export function claudeCheckout($: EngineInterface): Checkout {
+  const limit = 1024 * 1024;
+  return {
+    async git(cwd, ...args) {
+      const done = await $.process.run(["git", ...args], { cwd, timeoutMs: 60_000 }).catch(() => undefined);
+      return done?.exitCode === 0 && !done.isStdoutTruncated ? done.stdout : undefined;
+    },
+    exists: path => $.fs.exists(path),
+    async small(path) {
+      const stat = await $.fs.stat(path).catch(() => undefined);
+      return stat?.kind === "file" && !stat.isLink && stat.size <= limit ? $.fs.read(path).catch(() => "") : "";
+    },
+    async stamp(path) {
+      const stat = await $.fs.stat(path).catch(() => undefined);
+      return stat ? `${stat.size} ${stat.mtimeMs} ${stat.version ?? ""}` : "";
+    },
+    async configuration() {
+      const [base, home] = await Promise.all([$.env.get("XDG_CONFIG_HOME"), $.env.get("HOME")]);
+      return `${base?.startsWith("/") ? base : `${home}/.config`}/hep`;
+    },
+  };
+}
+
+// The checkout's Brain project, from the repository's own text: only a valid slug is taken from it.
+export async function brainProject($: EngineInterface, cwd: string): Promise<string | undefined> {
+  for (let root = cwd; root; root = root.slice(0, root.lastIndexOf("/"))) {
+    if (!await $.fs.exists(`${root}/.git`)) continue;
+    const row = /^project:.*$/m.exec(await claudeCheckout($).small(`${root}/.brain.yaml`))?.[0] ?? "";
+    return /^project:\s*(["']?)([a-z0-9][a-z0-9-]{0,62})\1\s*(?:\s#.*)?$/.exec(row)?.[2];
+  }
+}
+
+// hep's own rules: not over SSH, and on Linux only with a screen. A browser that did not refuse within two seconds
+// counts as open.
+async function browse($: EngineInterface, address: string): Promise<boolean> {
+  const [client, tty, x, wayland, { platform }] = await Promise.all([$.env.get("SSH_CONNECTION"), $.env.get("SSH_TTY"), $.env.get("DISPLAY"), $.env.get("WAYLAND_DISPLAY"), $.session.info()]);
+  if (client || tty || (platform === "linux" && !x && !wayland)) return false;
+  const argv = platform === "macos" ? ["open", address] : platform === "windows" ? ["rundll32", "url.dll,FileProtocolHandler", address] : ["xdg-open", address];
+  const opened = $.process.run(argv).then(({ exitCode }) => exitCode === 0, () => false);
+  return Promise.race([opened, after($, 2000).then(() => true)]);
+}
+
+async function cloud($: EngineInterface): Promise<string | undefined> {
+  const names = ["Amazon Bedrock", "Amazon Bedrock", "Google Cloud", "Google Cloud", "Microsoft Foundry", "Claude Platform on AWS"];
+  const flags = await Promise.all([
+    $.env.get("CLAUDE_CODE_USE_BEDROCK"), $.env.get("CLAUDE_CODE_USE_MANTLE"), $.env.get("CLAUDE_CODE_USE_VERTEX"),
+    $.env.get("CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"), $.env.get("CLAUDE_CODE_USE_FOUNDRY"), $.env.get("CLAUDE_CODE_USE_ANTHROPIC_AWS"),
+  ]);
+  return names[flags.findIndex(flag => /^(?:1|true|yes|on)$/i.test(flag ?? ""))];
+}
+
+const hepm = (plugin: string) => `mcp__plugin_${plugin}_hepm__`;
+async function mcp($: EngineInterface, plugin: string): Promise<Mcp> {
+  return readMcp((await $.tool.list()).map(tool => tool.name), hepm(plugin));
+}
+// hep writes the models of the workspace into the person's settings: the three families, and a row for each other one.
+async function heposModels($: EngineInterface): Promise<{ setUp?: string; models: string[] }> {
+  const settings = await $.settings.read({ source: "user" }) as { env?: Record<string, unknown>; modelPicker?: { options?: unknown } };
+  const { env = {}, modelPicker } = settings;
+  const listed = Array.isArray(modelPicker?.options) ? modelPicker.options.map((row: { model?: unknown } | null) => row?.model) : [];
+  const mapped = ["OPUS", "SONNET", "HAIKU"].map(name => env[`ANTHROPIC_DEFAULT_${name}_MODEL`]);
+  const base = env.ANTHROPIC_BASE_URL;
+  return { setUp: typeof base === "string" ? base : undefined, models: [...new Set([...mapped, ...listed].filter(model => typeof model === "string" && model !== ""))] as string[] };
+}
+
+// Runs one of Claude Code's own commands, once the session is idle. A draft in the prompt stays.
+async function command($: EngineInterface, line: string): Promise<void> {
+  const [name = "", ...rest] = line.replace(/^\//, "").split(" ");
+  await $.command.run({ command: name, args: rest.join(" ") }).catch(() => { $.ui.toast(`Run ${line} in the prompt`); });
+}
+
+export function claudeActions<C>($: EngineInterface, target: Target & { plugin: string }, gateways: Gateways, refocus: () => Promise<unknown>): Actions<C> {
+  // A server that has no tools yet can still be connecting. It is waited for once per panel.
+  let waited = false;
+  return {
+    can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: false, gatewaySignIn: true, models: false }),
+    async live(): Promise<Live> {
+      const [state, model, other, baseUrl, set] = await Promise.all([mcp($, target.plugin), $.session.model(), cloud($), $.env.get("ANTHROPIC_BASE_URL"), heposModels($)]);
+      if (state.state === "unknown" && !waited) {
+        waited = true;
+        state.pending = (async () => { for (let i = 0; i < 15 && (await mcp($, target.plugin)).state === "unknown"; i++) await after($, 1000); })();
+      }
+      return { mcp: state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
+    },
+    async signInMcp(_, signal, opened) {
+      // Claude Code's own tool for this. It answers with the address and finishes the sign-in when the browser comes back.
+      const answer = await $.tool.call({ tool: `${hepm(target.plugin)}authenticate` as `mcp__${string}__authenticate` });
+      const url = (answer.result as { authUrl?: unknown } | undefined)?.authUrl;
+      if (typeof url !== "string" || !/^https?:$/.test(URL.canParse(url) ? new URL(url).protocol : "")) return { state: "unknown", why: "Claude Code did not start the sign-in" };
+      // It does not take the browser's word for it: somebody else's account could be on that page.
+      opened(url, "Then Claude Code asks whether that was you. Choose Yes there.");
+      void browse($, url);
+      // Esc, or ten minutes: Claude Code gives no word when nobody signs in.
+      for (let i = 0; i < 600 && !signal.aborted; i++) {
+        const now = await mcp($, target.plugin);
+        if (now.state === "connected") {
+          // Its question took the keys, and left them in the prompt.
+          await refocus().catch(() => {});
+          return now;
+        }
+        await after($, 1000);
+      }
+      return { state: "signed_out", why: signal.aborted ? undefined : "The sign-in did not finish" };
+    },
+    openPage: url => browse($, url),
+    command: (_, line) => command($, line),
+    cost: async () => (await $.session.usage()).cost,
+  };
+}
+
+// A newer plugin or hep, and the choice to let the agent read Brain without asking.
+export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: string }, loaded: string | undefined, run: (...args: Parameters<StartHep>) => ReturnType<StartHep>): Extra<C> {
+  const id = `${target.plugin}@hepos`;
+  const show = async (control: Control, url: string) => {
+    if (!await browse($, url)) await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", lines: [url] });
+  };
+  // The newest plugin release the session start has seen.
+  let newer: string | undefined;
+  return {
+    async item(_, signal): Promise<Item | undefined> {
+      const { args, timeout } = hepCommands.version;
+      const { hep, newHep } = hepVersion(await run(args, "/", signal, timeout).result);
+      newer = undefined;
+      if (loaded) {
+        const { CLAUDE_PLUGIN_DATA: data } = await $.process.hookEnv();
+        for (const { name } of await $.fs.list(data!)) {
+          if (!name.startsWith("startup-")) continue;
+          newer = newerPlugin(newer ?? loaded, await $.fs.read(`${data}/${name}/updates`).catch(() => "")) ?? newer;
+        }
+      }
+      if (!newer && !newHep) return;
+      const base = { id: "extra", label: "Updates", group: "glance" as const, tone: "note" as const };
+      const told = newHep ? `hep ${newHep} is available. You have ${hep}.` : "";
+      return newer ? { ...base, value: `Plugin ${newer} is ready`, action: "Update", detail: `This session runs ${loaded}.`, facts: told ? [told] : [] }
+        : { ...base, value: `hep ${newHep} is ready`, action: "How to update", detail: `You have ${hep}.`, facts: [] };
+    },
+    async act(_, control, item) {
+      if (item.action !== "Update") return void await show(control, releases);
+      const effect = "Claude Code installs the new version and loads it. The conversation goes on.";
+      if (!await control.ask("Update the hepos plugin?", [effect, "", "Runs claude plugin marketplace update hepos,", `claude plugin update ${id} and /reload-plugins.`], "Update", { effect })) return;
+      const done = await control.run("Update the hepos plugin", async (_signal, say) => {
+        say("Installing the new version…");
+        try {
+          // Without the first, the second knows no new version and still says that all is well.
+          await $.process.run(["claude", "plugin", "marketplace", "update", "hepos"], { timeoutMs: 180_000 });
+          const { exitCode, stdout } = await $.process.run(["claude", "plugin", "update", id], { timeoutMs: 180_000 });
+          return exitCode === 0 && stdout.includes(newer!);
+        } catch { return false; }
+      });
+      if (done === undefined) return "The update can still finish. Then run /reload-plugins";
+      if (!done) return void await control.page({ title: "Update the hepos plugin", tone: "warn", head: "Claude Code did not confirm the update.", lines: ["To see why, run in a terminal:", "", "claude plugin marketplace update hepos", `claude plugin update ${id}`] });
+      // This also ends the panel: the new version has its own.
+      await command($, "/reload-plugins");
+      return "Updated. Claude Code loads it when it is idle";
+    },
+    choice(row, report) {
+      const reason = report?.checks.get("brain.access")?.reason;
+      if (row !== "brain" || (reason !== "approval_required" && reason !== "configuration_changed")) return;
+      return { label: "Allow Brain reads", async run(control, cwd) {
+        const effect = "Your agent then reads Brain without asking, and still asks before it writes. hep adds the rules to your Claude Code user settings.";
+        const scope = ["--harness", "claude-code", "--env", target.environment];
+        if (!await control.ask("Allow Brain reads?", [effect, "", "They cover four read tools and hep brain recall, and hold in every project. Project or organization rules can still differ.", `To take them out: hep uninstall brain ${scope.join(" ")}`], "Allow", { effect })) return;
+        const done = await control.run("Brain reads", async (signal, say) => { say("Changing your settings…"); return run(["install", "brain", ...scope, "--yes"], cwd, signal, 30_000).result; });
+        await control.page(done?.code === 0 ? { title: "Brain reads", tone: "ok", head: "Your agent can read Brain without asking.", lines: ["Claude Code reads its changed settings by itself."] }
+          : { title: "Brain reads", tone: "warn", head: "hep did not confirm this.", lines: ["Refresh, then open Brain's details to see what your settings allow."] });
+      } };
+    },
+  };
+}

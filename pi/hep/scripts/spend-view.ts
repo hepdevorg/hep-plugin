@@ -34,14 +34,14 @@ const amount = (s: string, role: Role): Span => s.trim() === unknown || s.trim()
 
 // The label column of the first screen's lines.
 const label = 8;
-export function summary({ today, total, partial, budgets: [budget] }: Spending, tone: Role, session: string[] | undefined, room: number, cells: Cells, ink: Ink): Line[] {
+export function summary({ today, total, partial, budgets: [budget] }: Spending, tone: Role, session: string[] | undefined, room: number, cells: Cells, ink: Pick<Ink, "sign">): Line[] {
   const lines: Line[] = [];
   const costs: [string, Costs | undefined][] = [["Today", today], ...(budget ? [] : [["Month", total] as [string, Costs | undefined]])];
   const known = costs.filter(([, c]) => c?.hepos || c?.byok).map(([name, c]): [string, Costs] => [name, { hepos: hang(c!.hepos, costs.map(([, c]) => c?.hepos)), byok: hang(c!.byok, costs.map(([, c]) => c?.byok)) }]);
   // Without the day, the month is all there is to say.
   if (!known.length && total?.hepos) known.push(["Month", total]);
   const first = widest(known.map(([, c]) => c.hepos), cells), second = widest(known.map(([, c]) => c.byok), cells);
-  const who = partial ? "charged by hepos " : "hepos ", key = `${ink.sign(signs.byok)}BYOK `;
+  const who = partial ? "charged by hepos " : "hepos ", key = `${ink.sign(signs.byok!)}BYOK `;
   // "cost not known" where it fits.
   const spare = room - label - cells(who) - first - 3 - cells(key) - second >= 5;
   for (const [name, c] of known) {
@@ -57,12 +57,12 @@ export function summary({ today, total, partial, budgets: [budget] }: Spending, 
   return lines;
 }
 
-export function table({ today, total, models, budgets, notes }: Spending, tone: Role, room: number, cells: Cells, ink: Ink): Line[] {
+export function table({ today, total, models, budgets, notes }: Spending, tone: Role, room: number, cells: Cells, ink: Pick<Ink, "sign">): Line[] {
   const rows = [today, total, ...models];
   const paid = rows.map(r => r?.hepos), other = rows.map(r => r?.byok);
-  const mark = ink.sign(signs.company) || "* ";
+  const mark = ink.sign(signs.company!) || "* ";
   const cost = (c: Costs | undefined) => c?.byok && `${c.workspace ? mark : ""}${hang(c.byok, other)}`;
-  const heads = { hepos: "hepos", byok: `${ink.sign(signs.byok)}BYOK` };
+  const heads = { hepos: "hepos", byok: `${ink.sign(signs.byok!)}BYOK` };
   const first = Math.max(cells(heads.hepos), widest(paid.map(s => hang(s, paid)), cells));
   const second = rows.some(r => r?.byok) ? Math.max(cells(heads.byok), widest(rows.map(cost), cells)) : 0;
   const size = widest(models.map(m => m.amount), cells);

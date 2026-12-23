@@ -1,35 +1,31 @@
 // Sets Brain up for a checkout from the panel, by the brain-init skill's rules: hep writes every file,
 // an existing .brain.yaml is never replaced, and nothing is written before the person agrees.
-import { execFile } from "node:child_process";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
-import { promisify } from "node:util";
-import { askHep, brainWorkspace, brainWorkspaceId, guardsWorkspace, runHep, wrongWorkspace, type Said } from "./diagnostics.ts";
-import type { Control } from "./panel.ts";
+import { wrongWorkspace, type HepTools, type Said } from "./hep-tools.ts";
+import type { Control } from "./panel-steps.ts";
 
-const run = promisify(execFile);
-const slugs = /^[a-z0-9][a-z0-9-]{0,62}$/;
-const limit = 1024 * 1024;
-const git = (cwd: string, ...args: string[]) => run("git", args, { cwd, maxBuffer: limit }).then(({ stdout }) => stdout, () => undefined);
-
-function small(path: string): string {
-  try {
-    const stat = lstatSync(path);
-    return stat.isFile() && stat.size <= limit ? readFileSync(path, "utf8") : "";
-  } catch { return ""; }
+// The files and Git of the computer the session runs on.
+export interface Checkout {
+  // What it printed, or undefined when it failed.
+  git(cwd: string, ...args: string[]): Promise<string | undefined>;
+  exists(path: string): Promise<boolean>;
+  // A small text file, or "" for anything else.
+  small(path: string): Promise<string>;
+  // Changes with every write to that file, and is "" without one.
+  stamp(path: string): Promise<string>;
+  // hep's own configuration directory.
+  configuration(): Promise<string>;
 }
+const slugs = /^[a-z0-9][a-z0-9-]{0,62}$/;
 // hep takes only plain paths here, so this needs no YAML reader.
 const setting = (body: string, name: string) => new RegExp(`(?:^|[\\s{,"'])${name}["']?\\s*:\\s*["']?([\\w.][\\w./-]*)`, "m").exec(body)?.[1];
 
 interface Places { shared: string[]; personal: string; older: string[]; unread: boolean }
 // Every path hep brain sync can write or clean up in this checkout.
-async function places(root: string): Promise<Places> {
-  const configuration = (path: string) => small(path).replace(/(?:^|\s)#.*$/gm, "");
-  const config = configuration(join(root, ".brain.yaml"));
-  const base = process.env.XDG_CONFIG_HOME;
+async function places({ git, small, configuration: home }: Checkout, root: string): Promise<Places> {
+  const configuration = async (path: string) => (await small(path)).replace(/(?:^|\s)#.*$/gm, "");
+  const config = await configuration(`${root}/.brain.yaml`);
   // The checkout's own personal file wins over the one for every checkout.
-  const own = [join(root, ".brain.local.yaml"), join(base && isAbsolute(base) ? base : join(homedir(), ".config"), "hep", "brain.yaml")].map(configuration);
+  const own = await Promise.all([`${root}/.brain.local.yaml`, `${await home()}/brain.yaml`].map(configuration));
   const agents = setting(config, "agents_md"), rules = setting(config, "path_rules")?.replace(/\/$/, "");
   const local = own.map(body => setting(body, "local")).find(Boolean);
   const shared = [...new Set([agents ?? "AGENTS.md", "AGENTS.md", "LEARNINGS.md", `${rules ?? ".claude/rules/brain"}/`, ".claude/rules/brain/", "docs/"])];
@@ -42,34 +38,28 @@ async function places(root: string): Promise<Places> {
 // What Git sees at those paths, ignored files too, each with a stamp that every write by hep changes.
 // No file is read: one of them can be very large.
 interface Seen { files: Map<string, string>; partial: boolean }
-async function look(root: string, { shared, personal, older }: Places): Promise<Seen> {
+async function look({ git, stamp }: Checkout, root: string, { shared, personal, older }: Places): Promise<Seen> {
   const status = await git(root, "--literal-pathspecs", "status", "--porcelain", "-z", "--untracked-files=all", "--ignored=traditional", "--", ".brain.yaml", ".gitignore", ...shared, personal, ...older);
   const files = new Map<string, string>();
   const parts = status?.split("\0") ?? [];
   for (let i = 0; i < parts.length; i++) {
-    if (!parts[i]) continue;
-    const state = parts[i].slice(0, 2), file = parts[i].slice(3);
+    const part = parts[i];
+    if (!part) continue;
+    const state = part.slice(0, 2), file = part.slice(3);
     // A rename is followed by its old name.
     if (/^[RC]/.test(state)) i++;
-    files.set(file, `${state} ${stamp(join(root, file))}`);
+    files.set(file, `${state} ${await stamp(`${root}/${file}`)}`);
   }
   return { files, partial: status === undefined };
 }
-function stamp(path: string): string {
-  try {
-    const { ino, size, mtimeMs, ctimeMs } = lstatSync(path);
-    return `${ino} ${size} ${mtimeMs} ${ctimeMs}`;
-  } catch { return ""; }
-}
-
 const some = (files: string[], most = 12) => files.length > most ? [...files.slice(0, most - 1), `and ${files.length - most + 1} more`] : files;
-function changes(root: string, before: Seen, after: Seen): string[] {
+async function changes({ exists }: Checkout, root: string, before: Seen, after: Seen): Promise<string[]> {
   if (before.partial || after.partial) return ["This list is not complete, because Git did not list every file.", "See them all with git status --ignored."];
   const shared: string[] = [], own: string[] = [];
   for (const file of new Set([...before.files.keys(), ...after.files.keys()])) {
     const was = before.files.get(file), now = after.files.get(file);
     if (was === now) continue;
-    ((now ?? was)!.startsWith("!!") ? own : shared).push(existsSync(join(root, file)) ? file : `${file} (removed)`);
+    ((now ?? was)!.startsWith("!!") ? own : shared).push(await exists(`${root}/${file}`) ? file : `${file} (removed)`);
   }
   return [...(shared.length ? ["Review and commit:", ...some(shared.sort())] : []),
     ...(own.length ? [...(shared.length ? [""] : []), "Only on this computer, Git ignores it:", ...some(own.sort())] : [])];
@@ -77,21 +67,22 @@ function changes(root: string, before: Seen, after: Seen): string[] {
 
 type Written = Said | { code: "moved" | "unchecked"; said: string };
 
-export async function setupBrain(control: Control, { cwd, env, project, create, sync = false }: {
-  cwd: string; env: "prod" | "qa"; project?: string; create?: () => Promise<void>; sync?: boolean;
+export async function setupBrain(control: Control, { hep, checkout, cwd, env, app, project, create, sync = false }: {
+  hep: HepTools; checkout: Checkout; cwd: string; env: "prod" | "qa"; app: string; project?: string; create?: () => Promise<void>; sync?: boolean;
 }): Promise<void> {
+  const { askHep, brainWorkspace, brainWorkspaceId, guardsWorkspace, runHep } = hep, { git, small } = checkout;
   const title = "Set up Brain";
   const stop = async (head: string, ...lines: string[]) => { await control.page({ title, tone: "warn", head, lines }); };
   const root = (await git(cwd, "rev-parse", "--show-toplevel"))?.replace(/\n$/, "");
-  if (!root) return stop("This is not a Git repository.", "Brain keeps a repository's guidance in its files. Open omp inside one, or run git init first.");
-  const exists = () => existsSync(join(root, ".brain.yaml"));
-  if (!sync && exists()) return stop("This repository already has .brain.yaml.", "It is left as it is. Refresh the panel to see its state.");
+  if (!root) return stop("This is not a Git repository.", `Brain keeps a repository's guidance in its files. Open ${app} inside one, or run git init first.`);
+  const exists = () => checkout.exists(`${root}/.brain.yaml`);
+  if (!sync && await exists()) return stop("This repository already has .brain.yaml.", "It is left as it is. Refresh the panel to see its state.");
 
   const read = await control.run(title, async (signal, say) => {
     say(sync ? "Checking the workspace…" : "Reading the Brain projects you can use…");
     // The workspace first: a switch after this is then found before anything is written.
     const [place, guarded] = await Promise.all([brainWorkspace(env, root, signal), guardsWorkspace(root, signal)]);
-    return { place, guarded, listing: sync ? undefined : await runHep(["brain", "scope", "tree", "--json", "--env", env], root, signal, 20_000), paths: await places(root) };
+    return { place, guarded, listing: sync ? undefined : await runHep(["brain", "scope", "tree", "--json", "--env", env], root, signal, 20_000), paths: await places(checkout, root) };
   });
   if (!read) return;
   const { place, guarded, listing, paths } = read;
@@ -126,15 +117,16 @@ export async function setupBrain(control: Control, { cwd, env, project, create, 
 
   if (sync) {
     if (!await control.ask("Update this checkout's guidance?", [`Workspace: ${place.name}`, ...(project ? [`Project: ${project}`] : []), `Repository: ${root}`, "",
-      "hep can change these files:", ...written, "", "Your own text in them stays. You commit them yourself."], "Update")) return;
-    return render(await look(root, paths));
+      "hep can change these files:", ...written, "", "Your own text in them stays. You commit them yourself."], "Update",
+      { effect: "hep changes this checkout's guidance files. Your own text in them stays." })) return;
+    return render(await look(checkout, root, paths));
   }
 
   const projects = listing?.code === 0 ? readProjects(listing.stdout) : undefined;
   if (!projects) return stop("Brain did not list its projects.", "Try again later. Nothing changed.");
   // The repository's own names, best first.
   const origin = (await git(root, "remote", "get-url", "origin"))?.trim().replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).at(-1);
-  const names = [origin, basename(root)].flatMap(name => name ? [name.toLowerCase()] : []);
+  const names = [origin, root.split(/[\\/]/).at(-1)].flatMap(name => name ? [name.toLowerCase()] : []);
   const rank = (slug: string) => { const at = names.indexOf(slug); return at < 0 ? names.length : at; };
   projects.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const options = [...projects.map(slug => ({ id: `/projects/${slug}`, label: slug, note: names.includes(slug) ? "matches this repository" : undefined })),
@@ -146,23 +138,23 @@ export async function setupBrain(control: Control, { cwd, env, project, create, 
     return stop("Brain needs a project first.", "Create it in the hepos Brain console, then come back here. Nothing changed.");
   }
   const slug = choice.slice("/projects/".length);
-  const ignored = /(?:^|\n)\/\.brain\.local\.yaml\n\/CLAUDE\.local\.md\n$/.test(small(join(root, ".gitignore")));
+  const ignored = /(?:^|\n)\/\.brain\.local\.yaml\n\/CLAUDE\.local\.md\n$/.test(await small(`${root}/.gitignore`));
   if (!await control.ask(`Set up Brain with ${slug}?`, [
     `Workspace: ${place.name}`, `Repository: ${root}`, "", "hep writes:",
     "- .brain.yaml: a new file that names the project and your company",
     ...(ignored ? [] : ["- .gitignore: two more lines, so personal Brain files stay out of Git"]),
     ...written,
     "", "Your own text in those files stays. Everyone who can read the repository can read them. You commit them yourself.",
-  ], "Set up")) return;
+  ], "Set up", { effect: "hep adds .brain.yaml and guidance to this repository. Your own text stays, and you commit." })) return;
   // The question stayed open for a while: another tool may have set Brain up meanwhile.
-  if (exists()) return stop("This repository has a .brain.yaml now.", "It is left as it is.");
-  const before = await look(root, paths);
+  if (await exists()) return stop("This repository has a .brain.yaml now.", "It is left as it is.");
+  const before = await look(checkout, root, paths);
   const done = await control.run(title, async (signal, say) => {
     say("Creating .brain.yaml…");
     return write(["init", "--project", slug], signal, 30_000);
   });
   if (done?.code !== 0) {
-    if (exists()) return stop(done ? "hep did not confirm the setup." : "Canceled. .brain.yaml was already written.", ...(done ? why(done, slug) : []), "Check the new files with git status before you go on.");
+    if (await exists()) return stop(done ? "hep did not confirm the setup." : "Canceled. .brain.yaml was already written.", ...(done ? why(done, slug) : []), "Check the new files with git status before you go on.");
     return stop(!done ? "Canceled." : done.code === "moved" ? "The workspace changed." : "hep could not set Brain up.", ...(done ? why(done, slug) : []), "Nothing was set up.");
   }
   return render(before, slug);
@@ -175,7 +167,7 @@ export async function setupBrain(control: Control, { cwd, env, project, create, 
         const now = result.code === 0 && !guarded ? await brainWorkspaceId(env, root!, signal) : undefined;
         return { ...result, switched: now !== undefined && now !== place!.id };
       });
-      const files = changes(root!, before, await look(root!, paths));
+      const files = await changes(checkout, root!, before, await look(checkout, root!, paths));
       if (done?.code === 0 && done.switched) {
         return stop("The workspace changed while hep wrote.", `The guidance may not come from ${place!.name}. Compare the files before you commit them.`, ...(files.length ? ["", ...files] : []));
       }

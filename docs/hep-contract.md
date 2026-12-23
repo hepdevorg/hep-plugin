@@ -46,8 +46,8 @@ Do not print raw subprocess output, credentials, private paths or sign-in links.
   Kiro and Antigravity have diagnostics but no Gateway or Registry installer; Cursor CLI has no
   Gateway installer.
 
-The omp and Pi panel runs `hep doctor` and `hep overview` when it opens, and the commands marked "omp and Pi
-panel" below when the person chooses them. `src/scripts/report.ts` lists the checks they read, with every
+The panel (`/hep` in Claude Code, omp and Pi) runs `hep doctor` and `hep overview` when it opens, and the
+commands marked "panel" below when the person chooses them. `src/scripts/report.ts` lists the checks they read, with every
 state, reason and source of each. They ignore a check that is not listed and refuse a report that gives a
 listed one an unlisted value, so a new value needs a plugin release first.
 
@@ -102,7 +102,7 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep --env <env> brain api GET /v1/resolve?project=<slug> --json` | hook (task recall): each typed prompt; in Claude Code also each subagent, except in auto mode (the interactive default), where it gets only the fixed Brain line; in omp a burst of subagents shares one successful read for 30 s. `git config --local hep.brainRecallSubagents false` leaves subagents out in both | exists. The request carries the project only, never task text; the hook reads `chain`, `items` (`scope.id`, `rendered_body`, `next_action`) and, when present, `under_evaluation` |
 | `hep --env <env> brain scope show /company --json` | `brain-init` (task recall) | exists. `id` is the company scope the recall setting pins |
 | `hep status --json --env <other>` | Claude Code only: hook (environment conflict), `doctor` | exists |
-| `hep version --json --check` | hook (Update notice), `doctor` | exists |
+| `hep version --json --check` | hook (Update notice), `doctor`, Claude Code panel on open and refresh | exists |
 | `hep login --env <env>` | `setup`, `brain-init` (every harness, Kiro and Antigravity included) | exists. Device grant: prints the address and code on stderr, waits, then prints `Signed in to …` |
 | `hep workspaces list --json --env <env>` | `setup`, `doctor`, `hermes hep workspace`, `openclaw hep workspace` | exists. `env` (Hermes and OpenClaw refuse another environment's answer); `workspaces[]`: `id`, `name`, `role`, `personal`, `products` (hep's product IDs: `gateway`, `hepm`, `registry`, `brain`, `approvals`, `publish`, `todo`, `flows`, `chat`), `current` (the workspace hep's sign-in uses) |
 | `hep workspaces use <name-or-id> --env <env>` | `setup` | exists. Selects the workspace for every terminal of the environment |
@@ -117,7 +117,7 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep install registry --harness copilot --env <env> --skill <name>,… --agent <name>,… --yes` | `setup` (Copilot CLI) | exists |
 | `hep install registry --harness cursor\|hermes\|openclaw --env <env> --skill <name>,… --yes` | `setup` (Cursor CLI, Hermes, OpenClaw) | exists. Skills only |
 | `hep install registry --harness <harness> --env <env>` (terminal picker) | printed by `setup` and `doctor` | exists |
-| `hep install brain --harness claude-code --env <env> [--dry-run] [--yes]` | `setup` (Claude Code), after hepm is connected and only on an explicit yes | needs a hep newer than v0.1.11, which exits 2. Adds exactly `mcp__plugin_<plugin>_hepm__` + `brain_recall`, `brain_search`, `brain_related` and `brain_get` to `permissions.allow` in the user's Claude Code settings. Never part of a plain `hep install` |
+| `hep install brain --harness claude-code --env <env> [--dry-run] [--yes]` | `setup` (Claude Code), after hepm is connected and only on an explicit yes; Claude Code panel, after a question, when `brain.access` is `approval_required` or `configuration_changed` | needs a hep newer than v0.1.11, which exits 2. Adds exactly `mcp__plugin_<plugin>_hepm__` + `brain_recall`, `brain_search`, `brain_related` and `brain_get` to `permissions.allow` in the user's Claude Code settings. Never part of a plain `hep install` |
 | `hep uninstall brain --harness claude-code --env <env>` | named by `setup` | same version. Removes only the rules hep added |
 | `hep install gateway` or `hep install registry` with `--dry-run` instead of `--yes` | `setup` | preview before confirmation, with explicit `--omp-profile <profile>` for omp, including Registry picks |
 | `hep todo --env <env>` with `prime`, `ready`, `list`, `claim`, `heartbeat`, `done`, `release`, `show`, `create`, `update`, `link`, `comment`, `ask`, `wait`, `search` | `hepos-todo` | hepdevorg/hep-cli#158, #159 and #160 for `prime`, `list`, `--plan`, `--body`, `--status` on `create`, and the handoff and text file flags |
@@ -126,12 +126,12 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep brain sync --env <env>` | `brain-init` | exists |
 | `hep brain sync --check --env <env>` | `hepos-brain` | exists. Exit 4: the committed output is out of date |
 | `hep brain context`, `recall`, `scope show /projects/<slug> --json` | `hepos-brain` | exists |
-| `hep overview --env <env> [--project <slug>] --json` | omp and Pi panel, on open and refresh | needs a hep that has it; exit 2 leaves the rows out. One line of `hep.overview/v1`: `spending`, `approvals`, `brain` and `todo`, each with its own `state`. Only `https` addresses under `hep.dev` are opened |
-| `hep login --env <env>` | omp and Pi panel, after a question | exists. The panel reads the address and code from stderr (`open … and confirm the code …`) |
-| `hep install gateway --harness omp\|pi --env <env> [--omp-profile <profile>] --json --dry-run`, then `--yes` | omp and Pi panel, `--yes` after a question that lists `files` | exists |
-| `hep brain scope tree --json --env <env>` | omp and Pi panel (Brain setup) | exists. `scopes[].path` under `/projects/` are the projects to choose from; exit 5 no access |
-| `hep brain init --project <slug> --env <env>`, then `hep brain sync --env <env>` | omp and Pi panel (Brain setup), after one question | exists. The panel lists what changed from `git status` |
-| `hep brain sync --check --env <env>` | omp and Pi panel (Brain) | exists. Exit 4 offers `hep brain sync` |
+| `hep overview --env <env> [--project <slug>] --json` | panel, on open and refresh | needs a hep that has it; exit 2 leaves the rows out. One line of `hep.overview/v1`: `spending`, `approvals`, `brain` and `todo`, each with its own `state`. Only `https` addresses under `hep.dev` are opened |
+| `hep login --env <env>` | panel, after a question | exists. The panel reads the address and code from stderr (`open … and confirm the code …`) |
+| `hep install gateway --harness omp\|pi\|claude-code --env <env> [--omp-profile <profile>] --json --dry-run`, then `--yes` | panel, `--yes` after a question that lists `files` | exists |
+| `hep brain scope tree --json --env <env>` | panel (Brain setup) | exists. `scopes[].path` under `/projects/` are the projects to choose from; exit 5 no access |
+| `hep brain init --project <slug> --env <env>`, then `hep brain sync --env <env>` | panel (Brain setup), after one question | exists. The panel lists what changed from `git status` |
+| `hep brain sync --check --env <env>` | panel (Brain) | exists. Exit 4 offers `hep brain sync` |
 | `hep brain capture --help`, then `hep brain scope show /projects/<slug> --json --env <env>` | omp panel (Lesson) | exists. Before the model turn: help without `--compare` means an older hep; exit 5 no Brain access, 3 no such project |
 | `hep brain compare --stdin --json --env <env>`, then `hep brain capture --stdin --compare --json --env <env>` | omp panel (Lesson), after the person confirms | exists. Comparing first gives the proof, so a retry after a lost answer is the same request with the same `operation_id`. Exit 4 with `comparison`, `items` and `considered` asks for new classifications; 2, 3 and 5 saved nothing; any other failure is unconfirmed |
 | `hep brain api GET /v1/workspace --json --env <env>` | omp panel (Lesson), before the send question and before every compare, capture and write | exists. `id` is the workspace of the credential those commands use, a stored Brain key included; `hep workspaces list` gives its name. hep has no flag to require a workspace, so a switch between this read and the next command is not noticed |

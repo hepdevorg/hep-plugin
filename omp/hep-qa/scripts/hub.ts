@@ -1,8 +1,10 @@
-// What the omp and Pi panel says. Facts come in, rows go out: nothing here runs or draws anything.
+// What the panel says, in every harness. Facts come in, rows go out: nothing here runs or draws anything.
 import { flags, text, type Target, type Workspace } from "./panel-state.ts";
 import type { Report } from "./report.ts";
 import type { SessionUsage } from "./session-usage.ts";
 import type { Budget, Costs, Spending } from "./spend-view.ts";
+
+export const apps = { omp: "omp", pi: "Pi", "claude-code": "Claude Code" };
 
 // wait is work for the person, warn and bad are connections to repair, note is a choice, off says nothing is known.
 export type Tone = "ok" | "wait" | "warn" | "bad" | "note" | "off" | "busy";
@@ -44,12 +46,15 @@ export interface Gateway {
   gone?: boolean;
   // hep set it up with a workspace key: there is no sign-in to offer.
   key?: boolean;
+  // Why this session does not use hepos models that are set up. wrong is a mistake to look at, not a choice.
+  why?: string;
+  wrong?: boolean;
   count: number;
   state: "ready" | "stale" | "pending" | "signed_out" | "expired" | "refused" | "unreachable" | "off" | "missing";
 }
 export interface Live { mcp: Mcp; gateway: Gateway }
 // The next steps this harness lets the panel take. A row without one prepares its command.
-export interface Can { mcp: boolean; gatewayRefresh: boolean; gatewaySignIn: boolean; models: boolean }
+export interface Can { mcp: boolean; mcpSignIn?: boolean; gatewayRefresh: boolean; gatewaySignIn: boolean; models: boolean }
 
 type Section<T> = ({ state: "ok" } & T) | { state: "signed_out" | "unsupported" | "unavailable" };
 export interface Link { title: string; url?: string; note?: string }
@@ -178,16 +183,20 @@ export interface State {
   // A switch that hep has not finished: nothing said about workspaces counts until it does.
   switching?: boolean;
   lesson?: Item;
+  // A row only this harness has.
+  extra?: Item;
   session?: SessionUsage;
+  // Of a harness that tells what the session cost, but not its tokens.
+  cost?: { usd: number };
   notice?: string;
 }
 
 function hepmItem({ target: { server, environment, harness }, live: { mcp }, can }: State): Item {
-  const app = harness === "omp" ? "omp" : "Pi";
+  const app = apps[harness];
   const base = { id: "hepm", label: "hepm", group: "connections" as const, command: harness === "omp" ? `/mcp test ${server}` : "/mcp" };
   const facts = [`${server} gives your agent hepos tools: Brain, Todo, Approvals, Registry and Chat.`, "hepm has its own sign-in. Its workspace is not checked here."];
   switch (mcp.state) {
-  case "connected": return { ...base, value: `${plural(mcp.tools ?? 0, "tool")} ready`, tone: "ok", action: can.mcp ? "Reconnect" : undefined, command: can.mcp ? undefined : base.command,
+  case "connected": return { ...base, value: `${plural(mcp.tools ?? 0, "tool")} ready`, tone: "ok", action: can.mcp ? "Reconnect" : harness === "claude-code" ? "Manage" : undefined, command: can.mcp ? undefined : base.command,
     detail: `Connected to hepos ${environment.toUpperCase()} in this session.${mcp.hidden ? ` ${plural(mcp.hidden, "more is", "more are")} switched off in ${app}.` : ""}`, facts };
   case "connecting": return { ...base, value: "Connecting…", tone: "busy", detail: `${app} is reading its tools.`, facts, command: undefined };
   case "signed_out": return { ...base, value: "Signed out", tone: "warn", action: "Sign in", facts,
@@ -211,7 +220,7 @@ function gatewayItem({ target, live: { gateway: live }, can, report, overview }:
   const used = overview?.spending?.state === "ok" ? overview.spending.usage?.models.map(m => m.model) ?? [] : [];
   const g = { ...live, model: (live.id && slug(live.id, [...live.slugs ?? [], ...used])) || live.model };
   const { harness, provider } = target;
-  const app = harness === "omp" ? "omp" : "Pi";
+  const app = apps[harness];
   const login = harness === "omp" ? `/login ${provider}` : "/login", picker = harness === "omp" ? "/switch" : "/model";
   const base = { id: "gateway", label: "Gateway", group: "connections" as const, brief: !g.model || g.ours ? undefined : [`${g.model} · not hepos`] };
   const value = !g.model ? "No model chosen" : g.ours ? `${g.model} · hepos` : `${g.model} · ${g.provider}, not hepos`;
@@ -230,16 +239,17 @@ function gatewayItem({ target, live: { gateway: live }, can, report, overview }:
     facts: [...facts, `To store another key, run in a terminal: hep install gateway --auth key ${flags(target)}`], detail: `${saved} Could not refresh: its workspace key does not work.` };
   case "stale": case "unreachable": return { ...base, value, tone: "warn", action: "Refresh", command: can.gatewayRefresh ? undefined : picker, facts,
     detail: `${saved} Could not refresh: ${g.state === "stale" ? "it is out of date" : "hepos did not answer"}.` };
-  case "off": return { ...base, value, tone: "off", detail: `hepos models are turned off in ${app}'s settings.`, facts };
+  case "off": return { ...base, value, tone: g.wrong ? "warn" : "off", detail: g.why ?? `hepos models are turned off in ${app}'s settings.`, facts };
   default: return { ...base, value, tone: "note", action: "Set up", facts,
-    detail: `hepos models are not set up in ${harness === "omp" ? `omp profile ${target.profile}` : "Pi"}.` };
+    detail: `hepos models are not set up in ${harness === "omp" ? `omp profile ${target.profile}` : app}.` };
   }
 }
 
 function workspaceItem({ target, report, overview, workspaces, checkedAt, switching, now }: State): Item {
   const base = { id: "workspace", label: "Workspace", group: "connections" as const };
   const env = target.environment.toUpperCase();
-  const facts = [`hep's sign-in serves every ${env} terminal. omp's Gateway and hepm sign-ins are separate.`.replace("omp", target.harness === "omp" ? "omp" : "Pi")];
+  const facts = [target.harness === "claude-code" ? `hep's sign-in serves every ${env} terminal, and Claude Code's Gateway unless that uses a workspace key. hepm has its own.`
+    : `hep's sign-in serves every ${env} terminal. ${apps[target.harness]}'s Gateway and hepm sign-ins are separate.`];
   if (switching) return { ...base, value: "Finishing the switch…", tone: "busy", detail: "hep has not finished. The workspace is read again when it has.", facts };
   if (!report) return { ...base, value: "Checking…", tone: "busy", detail: "Reading hep's own state.", facts };
   const cli = report.checks.get("cli.session"), grant = report.checks.get("cli.workspace");
@@ -263,14 +273,25 @@ function workspaceItem({ target, report, overview, workspaces, checkedAt, switch
 
 function registryItem({ target, report }: State): Item {
   const check = report?.checks.get("registry.installs");
-  const kind = target.harness === "omp" ? "agents" : "skills";
+  const kind = target.harness === "omp" ? "agents" : target.harness === "pi" ? "skills" : "skills and agents";
   return { id: "registry", label: "Registry", group: "connections", action: "How to add",
     value: check?.reason === "installed" ? `Approved ${kind} installed` : check?.reason === "empty" ? `No ${kind} yet` : check?.state === "pending" ? "An install did not finish" : "Not checked",
     tone: check?.reason === "installed" ? "ok" : check?.state === "pending" ? "warn" : "off",
     detail: `Add ${kind} your workspace approved.`, command: `hep install registry ${flags(target)}`, facts: [] };
 }
 
-function brainItem({ report, overview }: State): Item {
+// Claude Code asks before it calls a tool, unless a rule allows it. Only the person's own settings are known here.
+function reads(report: Report | undefined): string[] {
+  switch (report?.checks.get("brain.access")?.reason) {
+  case "preapproved": return ["Your user settings let your agent read Brain without asking. Project or organization rules can differ."];
+  case "approval_required": return ["Claude Code asks before each Brain read, unless a project or organization rule allows it. Unattended runs refuse one it would ask about."];
+  case "restricted_by_rule": return ["A deny or ask rule in your own settings covers Brain reads."];
+  case "configuration_changed": return ["Rules that hep added for Brain reads are gone from your settings."];
+  }
+  return [];
+}
+
+function brainItem({ target, report, overview }: State): Item {
   const base = { id: "brain", label: "Brain", group: "glance" as const };
   const config = report?.checks.get("brain.config"), render = report?.checks.get("brain.render");
   const brain = overview?.brain;
@@ -278,11 +299,12 @@ function brainItem({ report, overview }: State): Item {
     ? [plural(brain.entries, "entry", "entries"), brain.changed ? `${brain.changed}${brain.more ? "+" : ""} active this week` : "", brain.attention ? `${brain.attention} disputed or on hold` : ""].filter(Boolean).join(" · ") : "";
   const brief = brain?.state === "ok" && brain.entries !== undefined ? [plural(brain.entries, "entry", "entries")] : undefined;
   const facts = ["Brain keeps your company's decisions and verified fixes. Your agent recalls them before it works.",
-    ...(brain?.state === "ok" && brain.attention ? [`${plural(brain.attention, "entry is", "entries are")} disputed, suspended or held back until someone looks.`] : [])];
+    ...(brain?.state === "ok" && brain.attention ? [`${plural(brain.attention, "entry is", "entries are")} disputed, suspended or held back until someone looks.`] : []),
+    ...(target.harness === "claude-code" ? reads(report) : [])];
   if (!report) return { ...base, value: stats || "Checking…", tone: "busy", detail: "Reading this checkout.", facts };
   if (config?.reason === "not_configured") return { ...base, value: "Not set up in this repository", tone: "note", action: "Set up", facts,
     detail: `Pick a project and your agent starts from its decisions and fixes.${stats ? ` Your workspace has ${stats}.` : ""}` };
-  if (config?.reason === "no_accessible_checkout") return { ...base, value: stats || "No Git repository here", tone: "off", facts, detail: "Open omp in a Git repository to set Brain up for it." };
+  if (config?.reason === "no_accessible_checkout") return { ...base, value: stats || "No Git repository here", tone: "off", facts, detail: `Open ${apps[target.harness]} in a Git repository to set Brain up for it.` };
   if (config?.reason === "invalid_configuration") return { ...base, value: ".brain.yaml needs a fix", tone: "warn", facts, detail: "hep could not read it. Correct the file, then refresh." };
   if (config?.state !== "ok") return { ...base, value: stats || "Not checked", tone: "off", facts, detail: "hep gave no answer about this checkout." };
   const project = brain?.state === "ok" ? brain.project : undefined;
@@ -329,7 +351,8 @@ const tokens = (n: number) => n < 1000 ? `${n}` : n < 999_500 ? `${(n / 1000).to
 // A price of nothing means that the harness knows none.
 const price = (n: number) => n > 0 ? money(n) : "cost not known";
 // The line, then shorter ones. It says itself when the amounts above it leave this session out.
-function sessionLine({ session: s }: State): Item["session"] {
+function sessionLine({ session: s, cost: total, live }: State): Item["session"] {
+  if (total && total.usd > 0) return [`about ${money(total.usd)} at list prices${live.gateway.ours ? "" : " · not hepos"}`, `about ${money(total.usd)}`];
   if (!s) return;
   const ours = s.models.filter(m => m.ours).length, more = s.hidden ? "+" : "";
   const least = s.cost > 0 && (s.hidden || s.models.some(m => !m.cost) || (s.subagents && !s.subagents.cost)) ? "+" : "";
@@ -367,7 +390,7 @@ const load = (u: Usage | undefined) => {
   if (u.requests === 0) return ["no requests yet"];
   const part = (k: Known | undefined, word: string) => k && (k.n || !k.unknown) ? [`${tokens(k.n)}${k.unknown ? "+" : ""} ${word}`] : [];
   const parts = [...part(u.input, "in"), ...part(u.output, "out")];
-  return parts.length ? [parts.join(" · "), parts[0]] : u.input || u.output ? ["tokens not known"] : undefined;
+  return parts.length ? [parts.join(" · "), parts[0]!] : u.input || u.output ? ["tokens not known"] : undefined;
 };
 const day = (date: Date) => date.toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" });
 
@@ -437,16 +460,16 @@ function spendItem(state: State): Item {
 const order = { bad: 0, warn: 1, wait: 2, busy: 3, note: 3, ok: 3, off: 3 };
 export function describe(state: State): Hub {
   const { target, notice } = state;
-  const items = [spendItem(state), ...overviewItems(state), brainItem(state), ...(state.lesson ? [state.lesson] : []), workspaceItem(state), gatewayItem(state), hepmItem(state), registryItem(state)];
+  const items = [spendItem(state), ...overviewItems(state), brainItem(state), ...(state.lesson ? [state.lesson] : []), workspaceItem(state), gatewayItem(state), hepmItem(state), registryItem(state), ...(state.extra ? [state.extra] : [])];
   // A budget that runs out is worth a color, not a repair: it keeps its place on top.
   for (const item of items) if ((item.tone === "warn" || item.tone === "bad") && item.id !== "spend") item.group = "needs";
   const needs = items.filter(item => item.group === "needs").sort((a, b) => order[a.tone] - order[b.tone]);
   const rest = (group: Group) => items.filter(item => item.group === group);
   const loading = !state.report || state.overview === undefined;
   // Without anything to do, a budget that runs out is the news.
-  const spend = items[0], limit = spend.tone === "bad" ? `${spend.limit} is reached` : spend.tone === "warn" ? `Close to ${spend.limit!.toLowerCase()}` : undefined;
+  const spend = items[0]!, limit = spend.tone === "bad" ? `${spend.limit} is reached` : spend.tone === "warn" ? `Close to ${spend.limit!.toLowerCase()}` : undefined;
   return {
-    env: target.environment.toUpperCase(), scope: target.harness === "omp" ? `omp profile ${target.profile}` : "Pi", notice,
+    env: target.environment.toUpperCase(), scope: target.harness === "omp" ? `omp profile ${target.profile}` : apps[target.harness], notice,
     headline: needs.length ? `${plural(needs.length, "thing needs", "things need")} you` : limit ?? (loading ? "Checking…" : "Nothing needs you"),
     tone: needs[0]?.tone ?? (limit ? spend.tone : loading ? "busy" : "ok"),
     items: [...rest("spend"), ...needs, ...rest("glance"), ...rest("connections")],
