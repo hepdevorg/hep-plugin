@@ -103,12 +103,13 @@ For requested missing installs or a deliberate change of picks, use the `/skill 
 
 Brain is optional. Check for `.brain.yaml` at the current git root. With `enabled: false` in it Brain is
 turned off there on purpose: report that and skip the rest of this Brain check. Otherwise, with permission, use
-`hep brain sync --check --env prod` there (exit 4: out of date). Rendered instructions may be
+`hep brain sync --check --env prod` there (exit 4: out of date; exit 6: refused, for example because two
+Brain entries put the same file: read hep's message and don't rerun sync). Rendered instructions may be
 shadowed; don't claim they loaded. For opt-in use the `/skill hep-brain-init` skill.
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
-Compare 0.9.1 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
+Compare 0.10.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
 If behind: stop the OpenClaw Gateway, run `openclaw plugins update hep`, review any capability it asks about, then start the Gateway.
 
 ## Report
