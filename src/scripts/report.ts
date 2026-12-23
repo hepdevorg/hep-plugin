@@ -52,7 +52,8 @@ function history<T extends string>(reason: T) {
   return [["unknown", reason, "extension_report"], ["stale", reason, "extension_report"]] as const;
 }
 
-const facts = {
+// Every reason needs a decision in tests/headline.mjs: how the panel stands with it, or why no row uses it.
+export const facts = {
   "cli.session": [
     ["ok", "credential_present", "credential_store"],
     ["unavailable", "credential_unreadable", "credential_store"],

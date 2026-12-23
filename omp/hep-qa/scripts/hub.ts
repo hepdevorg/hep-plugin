@@ -16,8 +16,10 @@ export type Group = "spend" | "needs" | "glance" | "connections";
 //   unavailable  known: this person has no access, or hepos does not offer it here
 //   fine         known, and nothing to do. Also what the person turned off, chose or has not set up
 // "Nothing needs you" takes every row to be fine or unavailable. In use is not the same as works,
-// so a connection is only fine after an answer over it. A row that does not say where it stands is unchecked.
+// so a connection is only fine after an answer over it. A row that does not say where it stands is unchecked, and so is
+// one that is still checking after twelve seconds. A budget that is used up has a headline of its own.
 export type Health = "needs" | "checking" | "unchecked" | "unavailable" | "fine";
+export const patience = 12_000;
 export interface Item {
   id: string; label: string; value: string; tone: Tone;
   health: Health;
@@ -28,7 +30,7 @@ export interface Item {
   facts?: string[];
   // What to put in the prompt where the harness gives the panel no way to do it.
   command?: string;
-  // The name of the limit the spending runs against.
+  // The headline for a budget that runs out.
   limit?: string;
   // The amounts, for the first screen and the table behind Enter. Without them value says why.
   spending?: Spending;
@@ -38,8 +40,12 @@ export interface Item {
 // start is the row to focus: the first that needs the person, or else the spending on top.
 export interface Hub { env: string; scope: string; headline: string; tone: Tone; items: Item[]; start: string; notice?: string }
 
+// Lists, so that the test of the headline can ask for a decision on every one.
+export const mcpStates = ["connected", "connecting", "signed_out", "failed", "off", "other", "unknown"] as const;
+export const gatewayStates = ["ready", "unchecked", "failed", "stale", "pending", "signed_out", "expired", "refused", "unreachable", "off", "missing"] as const;
+export const sectionStates = ["ok", "signed_out", "unsupported", "unavailable"] as const;
 export interface Mcp {
-  state: "connected" | "connecting" | "signed_out" | "failed" | "off" | "other" | "unknown";
+  state: (typeof mcpStates)[number];
   tools?: number;
   hidden?: number;
   why?: string;
@@ -75,7 +81,7 @@ export interface Gateway {
   wrong?: boolean;
   count: number;
   // unchecked: this session uses it or a sign-in is stored, and nobody tried whether it works.
-  state: "ready" | "unchecked" | "failed" | "stale" | "pending" | "signed_out" | "expired" | "refused" | "unreachable" | "off" | "missing";
+  state: (typeof gatewayStates)[number];
 }
 export interface Live { mcp: Mcp; gateway: Gateway }
 // The next steps this harness lets the panel take. A row without one prepares its command.
@@ -83,7 +89,7 @@ export interface Live { mcp: Mcp; gateway: Gateway }
 // gatewayProbe: hep may try the credential it set up here, where the harness does not tell.
 export interface Can { mcp: boolean; mcpSignIn?: boolean; gatewayRefresh: boolean; gatewayTest?: boolean; gatewayProbe?: boolean; gatewaySignIn: boolean; models: boolean }
 
-type Section<T> = ({ state: "ok" } & T) | { state: "signed_out" | "unsupported" | "unavailable" };
+type Section<T> = ({ state: "ok" } & T) | { state: Exclude<(typeof sectionStates)[number], "ok"> };
 export interface Link { title: string; url?: string; note?: string }
 // unknown is how many requests the number leaves out, because nobody knows theirs.
 export interface Known { n: number; unknown: number }
@@ -95,10 +101,10 @@ export interface ModelRow extends Usage { model: string; payer?: "hepos" | "own_
 export interface Overview {
   at: number;
   workspace?: { id: string; name: string };
-  spending?: Section<{ today?: number; month?: number; unpriced?: number; openToday: boolean; budgets: { name: string; own: boolean; period?: string; used: number; least: boolean; limit?: number; resets?: string }[]; url?: string;
+  spending?: Section<{ today?: number; month?: number; unpriced?: number; openToday: boolean; budgets: { name: string; own: boolean; period?: string; used?: number; least: boolean; limit?: number; resets?: string }[]; url?: string;
     usage?: { since?: string; today?: Usage; month?: Usage; models: ModelRow[]; others?: Usage & { count: number } } }>;
   approvals?: Section<{ waiting?: number; more: boolean; items: Link[]; url?: string }>;
-  brain?: Section<{ entries?: number; attention?: number; changed?: number; more: boolean; project?: { slug: string; exists: boolean }; url?: string }>;
+  brain?: Section<{ entries?: number; attention?: number; changed?: number; more: boolean; project?: { slug: string; exists?: boolean }; url?: string }>;
   todo?: Section<{ decisions?: number; more: boolean; all: boolean; items: Link[]; url?: string }>;
 }
 
@@ -158,10 +164,12 @@ export function readOverview(stdout: string, env: string, now: number): Overview
     workspace: id ? { id, name: name || id } : undefined,
     spending: section(data.spending, s => {
       const budgets = [];
-      for (const b of Array.isArray(s.budgets) ? s.budgets.slice(0, 5) : []) {
-        if (typeof b?.used_percent !== "number" || !(b.used_percent >= 0) || !words(b.name)) continue;
-        const own = b.kind === "own", resets = new Date(typeof b.resets_at === "string" ? b.resets_at : NaN);
-        budgets.push({ name: words(b.name, 40), own, period: periods[words(b.period)], used: Math.round(b.used_percent), least: !!count(b.unpriced_requests), limit: own ? usd(b.limit_usd) : undefined,
+      for (const b of Array.isArray(s.budgets) ? s.budgets.slice(0, 50) : []) {
+        // Without a share, nobody knows what the requests cost. The person's own limit is still worth showing.
+        const own = b?.kind === "own", used = typeof b?.used_percent === "number" && b.used_percent >= 0 ? Math.round(b.used_percent) : undefined;
+        if (!b || !words(b.name) || (used === undefined && !own)) continue;
+        const resets = new Date(typeof b.resets_at === "string" ? b.resets_at : NaN);
+        budgets.push({ name: words(b.name, 40), own, period: periods[words(b.period)], used, least: !!count(b.unpriced_requests), limit: own ? usd(b.limit_usd) : undefined,
           resets: Number.isFinite(resets.getTime()) ? resets.toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" }) : undefined });
       }
       return { today: usd(s.today_usd), month: usd(s.month_usd), unpriced: count(s.unpriced_requests), openToday: !!count(s.today_unpriced_requests), budgets, url: link(s.url), usage: s.usage && {
@@ -177,7 +185,7 @@ export function readOverview(stdout: string, env: string, now: number): Overview
     brain: section(data.brain, b => {
       const slug = words(b.project?.slug, 63), exists = b.project?.exists;
       return { entries: count(b.entries), attention: count(b.needs_attention), changed: count(b.changed_7d), more: b.changed_7d_more === true, url: link(b.url),
-        project: slug && typeof exists === "boolean" ? { slug, exists } : undefined };
+        project: slug ? { slug, exists: typeof exists === "boolean" ? exists : undefined } : undefined };
     }),
     todo: section(data.todo, t => ({ decisions: count(t.decisions), more: t.more === true, all: t.scope === "workspace", items: links(t.items), url: link(t.url) })),
   };
@@ -210,6 +218,8 @@ export interface State {
   workspaces?: Workspace[]; checkedAt?: number;
   // A switch that hep has not finished: nothing said about workspaces counts until it does.
   switching?: boolean;
+  // When the panel began to read what it shows.
+  since?: number;
   // hep is trying the Gateway's credential.
   probing?: boolean;
   // The Gateway uses a workspace key. A report of a refused one does not repeat that.
@@ -265,10 +275,12 @@ export function gatewayProof({ keyed, report, overview }: State): Pick<Gateway, 
   case "credential_refused": return { state: keyed ? "refused" : "expired", key };
   case "no_cli_session": return { state: "expired" };
   case "permission_denied": case "catalog_refused": return { state: "failed", key, why: "this account may not list its models" };
-  case "service_unreachable": case "probe_timeout": return { state: "unreachable", key };
+  // A timeout says nothing about the Gateway: hep asks Accounts in the same three seconds.
+  case "service_unreachable": return { state: "unreachable", key };
   }
   // Spending comes from the Gateway, with the same sign-in.
-  if (report?.checks.get("gateway.session")?.reason === "uses_cli_session" && overview?.spending?.state === "ok") return { state: "ready" };
+  // Without its own settings hep does not say which sign-in it is, but the Gateway answers.
+  if (["uses_cli_session", "configuration_unconfirmed"].includes(report?.checks.get("gateway.session")?.reason ?? "") && overview?.spending?.state === "ok") return { state: "ready" };
 }
 
 function gatewayItem(state: State): Item {
@@ -282,17 +294,19 @@ function gatewayItem(state: State): Item {
   const base = { id: "gateway", label: "Gateway", group: "connections" as const, brief: !g.model || g.ours ? undefined : [`${g.model} · not hepos`] };
   const value = !g.model ? "No model chosen" : g.ours ? `${g.model} · hepos` : `${g.model} · ${g.provider}, not hepos`;
   const saved = g.count ? `${plural(g.count, "hepos model")} saved earlier.` : "No hepos models yet.";
-  const facts = ["Requests to hepos models go through your workspace's Gateway. Other models do not.",
-    report?.checks.get("gateway.config")?.reason === "configuration_changed" ? "The hepos provider's settings changed since hep installed them." : ""].filter(Boolean);
+  const config = report?.checks.get("gateway.config"), changed = config?.reason === "configuration_changed" ? "The hepos settings changed since hep installed them." : "";
+  const repair = `To put hep's own settings back, run in a terminal: hep install gateway ${flags(target)} --force (with a workspace key, add --auth key).`;
+  const facts = ["Requests to hepos models go through your workspace's Gateway. Other models do not.", ...(changed ? [repair] : [])];
+  if (config?.state === "pending") return { ...base, health: "needs", value: g.ours ? value : "Setup did not finish", tone: "warn", action: "Set up", facts, detail: "hep did not finish setting up hepos models. Set them up again." };
   // hep found this out, so hep tries again.
   const again = proof ? { action: "Try again", command: undefined } : { action: "Refresh", command: can.gatewayRefresh ? undefined : picker };
   const signIn = { health: "needs" as const, tone: g.ours ? "bad" as const : "warn" as const, action: "Sign in", command: can.gatewaySignIn ? undefined : login, facts };
   switch (g.state) {
   // A model that is not on the list any more is about to fail.
   case "ready": return { ...base, health: g.gone ? "needs" : "fine", value, tone: g.gone ? "warn" : "ok", action: "Choose a model", command: can.models ? undefined : picker, facts,
-    detail: `${g.gone ? "Your workspace no longer lists this model. " : !g.model || g.ours ? "" : "This session uses a model outside hepos. "}${plural(g.count, "hepos model")} available.${g.key ? " It uses a workspace key, so it needs no sign-in." : ""}` };
+    detail: `${g.gone ? "Your workspace no longer lists this model. " : !g.model || g.ours ? "" : "This session uses a model outside hepos. "}${plural(g.count, "hepos model")} available.${g.key ? " It uses a workspace key, so it needs no sign-in." : ""}${changed && ` ${changed}`}` };
   case "unchecked": return { ...base, health: "unchecked", value, tone: "off", ...(g.count ? { action: "Choose a model", command: can.models ? undefined : picker } : {}), facts,
-    detail: g.why ?? (g.ours ? "This session uses hepos, but nobody could check whether it works. Press r to try again." : `${saved} Nobody could check whether they work.`) };
+    detail: changed ? `${changed} So hep cannot check them. ${repair}` : g.why ?? (g.ours ? "This session uses hepos, but nobody could check whether it works. Press r to try again." : `${saved} Nobody could check whether they work.`) };
   case "pending": return { ...base, health: "checking", value, tone: "busy", detail: "Checking with hepos…", facts };
   // Never signed in, and working with another provider: an offer, not a repair.
   case "signed_out": return { ...base, ...signIn, ...(g.ours ? {} : { tone: "note" as const, health: "fine" as const }), value, detail: `${saved} You are signed out of the Gateway.` };
@@ -306,9 +320,11 @@ function gatewayItem(state: State): Item {
   case "failed": return { ...base, health: "needs", value, tone: g.ours ? "bad" : "warn", ...again, facts, detail: `${saved} Could not refresh: ${g.why}.` };
   case "off": return { ...base, health: g.wrong ? "needs" : "fine", value, tone: g.wrong ? "warn" : "off", detail: g.why ?? `hepos models are turned off in ${app}'s settings.`, facts };
   default:
-    if (harness === "pi" && report?.checks.get("gateway.config")?.state === "ok") return { ...base, health: "needs", value, tone: "warn", action: "Reload Pi", facts, detail: "hepos models are set up. Pi loads them when it reloads." };
+    if (config?.state === "ok") return { ...base, health: "needs", value, tone: "warn", action: harness === "pi" ? "Reload Pi" : undefined, facts,
+      detail: `hepos models are set up. ${harness === "pi" ? "Pi loads them when it reloads." : `Restart ${app} to load them.`}` };
+    if (config?.reason === "manifest_unreadable") return { ...base, health: "unchecked", value, tone: "off", facts, detail: "hep could not read what it installed here." };
     return { ...base, health: "fine", value, tone: "note", action: "Set up", facts,
-    detail: `hepos models are not set up in ${harness === "omp" ? `omp profile ${target.profile}` : app}.` };
+    detail: changed || `hepos models are not set up in ${harness === "omp" ? `omp profile ${target.profile}` : app}.` };
   }
 }
 
@@ -379,7 +395,9 @@ function brainItem(state: State): Item {
   if (config?.reason === "no_accessible_checkout") return { ...base, health: "fine", value: stats || "No Git repository here", tone: "off", facts, detail: `Open ${apps[target.harness]} in a Git repository to set Brain up for it.` };
   if (config?.reason === "invalid_configuration") return { ...base, health: "needs", value: ".brain.yaml needs a fix", tone: "warn", facts, detail: "hep could not read it. Correct the file, then refresh." };
   if (config?.state !== "ok") return { ...base, health: "unchecked", value: stats || "Not checked", tone: "off", facts, detail: "hep gave no answer about this checkout." };
-  const written = render?.reason === "managed_block_present", files = { action: written ? "Check files" : "Write guidance", facts };
+  if (render?.reason === "invalid_managed_block") return { ...base, health: "needs", value: "Its guidance needs a fix", tone: "warn", action: "Check files", facts,
+    detail: "The part that hep wrote in AGENTS.md or another guidance file is broken. Check files asks hep which." };
+  const written = render?.reason === "managed_block_present", files = { action: render?.reason === "no_managed_block" ? "Write guidance" : "Check files", facts };
   if (overview === undefined) return { ...base, health: "checking", value: "Checking…", tone: "busy", detail: "Asking Brain about this project.", facts };
   if (brain?.state !== "ok" || brain.entries === undefined) {
     const known = brain?.state === "unsupported" ? "not available" : brain?.state === "signed_out" && lacks(state) === "access" ? "no access" : undefined;
@@ -388,7 +406,9 @@ function brainItem(state: State): Item {
       detail: `This repository is set up for Brain.${known ? "" : " Whether Brain answers is not known."}` };
   }
   const { project } = brain;
-  if (project && !project.exists) return { ...base, health: "needs", value: `No project named ${project.slug}`, tone: "warn", facts, detail: "Your workspace has no such project, or you cannot read it." };
+  if (project?.exists === false) return { ...base, health: "needs", value: `No project named ${project.slug}`, tone: "warn", facts, detail: "Your workspace has no such project, or you cannot read it." };
+  if (project && project.exists === undefined) return { ...base, ...files, health: "unchecked", value: stats, brief, tone: "off", detail: `hep could not look up project ${project.slug}.` };
+  if (!written && render?.reason !== "no_managed_block") return { ...base, ...files, health: "unchecked", value: stats, brief, tone: "off", detail: "hep could not read the guidance files of this checkout." };
   return { ...base, ...files, health: "fine", value: stats, brief, tone: written ? "ok" : "note",
     detail: `${project ? `Project ${project.slug}. ` : ""}${written ? "Its guidance is in this checkout." : "Its guidance is not in this checkout yet."}` };
 }
@@ -500,9 +520,10 @@ function spent({ today, month, unpriced, openToday, usage: u, budgets }: Extract
   const amounts = [daily, total, ...models].flatMap(c => [c?.hepos ?? "", c?.byok ?? ""]), since = u?.since ? new Date(u.since) : undefined;
   return {
     month: new Date(now).toLocaleDateString("en", { month: "long", timeZone: "UTC" }), today: daily, total, partial: !u, models,
-    budgets: [...budgets].sort((a, b) => Number(b.own) - Number(a.own) || b.used - a.used).slice(0, 2).map((b): Budget => {
-      const words = `${b.least ? "at least " : ""}${b.used}%${b.limit === undefined ? "" : ` of ${money(b.limit)}`}`;
-      return { label: b.own ? "Budget" : "Shared budget", percent: b.used, text: [`${words}${b.period ? ` ${b.period}` : ""}${b.resets ? ` · resets ${b.resets}` : ""}`, ...(b.resets ? [`${words} · resets ${b.resets}`] : []), words, `${b.used}%`] };
+    // One that is used up comes first, then the person's own.
+    budgets: [...budgets].sort((a, b) => Number((b.used ?? 0) >= 100) - Number((a.used ?? 0) >= 100) || Number(b.own) - Number(a.own) || (b.used ?? 0) - (a.used ?? 0)).slice(0, 2).map((b): Budget => {
+      const words = `${b.used === undefined ? "use not known" : `${b.least ? "at least " : ""}${b.used}%`}${b.limit === undefined ? "" : ` of ${money(b.limit)}`}`;
+      return { label: b.own ? "Budget" : "Shared budget", percent: b.used, text: [`${words}${b.period ? ` ${b.period}` : ""}${b.resets ? ` · resets ${b.resets}` : ""}`, ...(b.resets ? [`${words} · resets ${b.resets}`] : []), words, b.used === undefined ? "use not known" : `${b.used}%`] };
     }),
     notes: [
       ...(!u ? ["Use on your own keys is not in here yet"] : []),
@@ -530,26 +551,30 @@ function spendItem(state: State): Item {
   }
   if (spending?.state === "unsupported") return without("Your Gateway does not report spending yet", "Not reported yet", "unavailable");
   if (spending?.state !== "ok") return without("Spending did not load. Press r to try again", "Did not load. Press r");
-  const own = spending.budgets.filter(b => b.own).sort((a, b) => b.used - a.used)[0], amounts = spent(spending, state.now);
-  if (!amounts) return without("Amount not known", "Amount not known");
+  const own = spending.budgets.filter(b => b.own).sort((a, b) => (b.used ?? 0) - (a.used ?? 0))[0], amounts = spent(spending, state.now);
+  // Requests without a price are an answer too.
+  if (!amounts) return spending.unpriced || spending.openToday ? without("Your requests have no known price", "No known price", "fine") : without("Amount not known", "Amount not known");
   const pair = (name: string, c: Costs | undefined) => c && `${name}: ${[c.hepos && `${amounts.partial ? "charged by hepos" : "hepos"} ${c.hepos}`, c.byok && `BYOK ${c.byok === "not known" ? "cost not known" : c.byok}`].filter(Boolean).join(" · ")}`;
-  // A budget that runs out has its own headline.
-  return { ...base, health: "fine", limit: `Your ${own?.period ? `${own.period} ` : ""}limit`, spending: amounts, value: [pair("Today", amounts.today), pair("Month", amounts.total)].filter(Boolean).join(". "),
-    tone: !own ? "ok" : own.used >= 100 ? "bad" : own.used >= 80 ? "warn" : "ok" };
+  // Requests can be refused at a shared limit too. Below it, it is not this person's to watch.
+  const name = `our ${own?.period ? `${own.period} ` : ""}limit`, used = own?.used ?? 0, shared = spending.budgets.some(b => !b.own && (b.used ?? 0) >= 100);
+  const [tone, limit]: [Tone, string?] = used >= 100 ? ["bad", `Y${name} is reached`] : shared ? ["warn", "A shared budget is used up"] : used >= 80 ? ["warn", `Close to y${name}`] : ["ok"];
+  return { ...base, health: "fine", limit, spending: amounts, value: [pair("Today", amounts.today), pair("Month", amounts.total), limit].filter(Boolean).join(". "), tone };
 }
 
 const order = { bad: 0, warn: 1, wait: 2, busy: 3, note: 3, ok: 3, off: 3 };
 export function describe(state: State): Hub {
   const { target, notice } = state;
   const items = [spendItem(state), ...overviewItems(state), brainItem(state), ...(state.lesson ? [state.lesson] : []), workspaceItem(state), gatewayItem(state), hepmItem(state), registryItem(state), ...(state.extra ? [state.extra] : [])];
+  // Nobody waits for ever: what has not answered by now is not known.
+  if (state.since !== undefined && state.now - state.since >= patience) for (const item of items) if (item.health === "checking") item.health = "unchecked";
   // A budget that runs out is worth a color, not a repair: it keeps its place on top.
   for (const item of items) if (item.health === "needs") item.group = "needs";
   const needs = items.filter(item => item.group === "needs").sort((a, b) => order[a.tone] - order[b.tone]);
   const rest = (group: Group) => items.filter(item => item.group === group);
-  const loading = !state.report || state.overview === undefined || items.some(item => item.health === "checking");
+  const loading = items.some(item => item.health === "checking");
   const unknown = items.filter(item => !(["needs", "unavailable", "fine"] as (Health | undefined)[]).includes(item.health)).map(item => item.label).join(", ");
   // Without anything to do, a budget that runs out is the news.
-  const spend = items[0]!, limit = spend.tone === "bad" ? `${spend.limit} is reached` : spend.tone === "warn" ? `Close to ${spend.limit!.toLowerCase()}` : undefined;
+  const spend = items[0]!, { limit } = spend;
   return {
     env: target.environment.toUpperCase(), scope: target.harness === "omp" ? `omp profile ${target.profile}` : apps[target.harness], notice,
     headline: needs.length ? `${plural(needs.length, "thing needs", "things need")} you` : limit ?? (loading ? "Checking…" : unknown ? `Not checked: ${unknown}` : "Nothing needs you"),

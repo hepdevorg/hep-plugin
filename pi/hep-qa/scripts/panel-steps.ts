@@ -2,7 +2,7 @@
 // draws comes from the harness. No runtime import of its own: Claude Code loads this file into a mod, which has no Node.js.
 import { setupBrain, type Checkout } from "./brain-setup.ts";
 import { deferred, type HepTools } from "./hep-tools.ts";
-import { apps, describe, gatewayProof, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
+import { apps, describe, gatewayProof, patience, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
 import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, text, verified, type Target } from "./panel-state.ts";
 import type { Address, Model, Page } from "./panel-layout.ts";
 import type { Copied } from "./clipboard.ts";
@@ -265,6 +265,9 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       // Until then the rows keep what they said. Only a switch makes that wrong, and clears it itself.
       const readHep = async (probe = false) => {
         const turn = ++reading;
+        // Then "Checking…" ends, whatever still has no answer.
+        state.since = Date.now();
+        void delay(patience).then(() => { if (turn === reading) update(); }).catch(none);
         const newest = () => turn === reading && !signal.aborted;
         if (switching) {
           update({ switching: true });
@@ -286,7 +289,8 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         state.report = report;
         update({ probing: unproven() });
         if (state.probing) {
-          await overview;
+          // Spending proves nothing about a key. For the rest, both together stay within the patience above.
+          if (!state.keyed) await Promise.race([overview, delay(6500)]);
           if (!newest()) return;
           state.probing = false;
           await probeGateway();
