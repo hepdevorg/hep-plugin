@@ -60,10 +60,13 @@ hep install --harness claude-code
 you pick, registers the `hepos` marketplace with auto-update and installs `hep@hepos` (through
 `claude plugin`), then offers Brain for the repository you run it in.
 
-The plugin never writes Claude Code settings: `hep` does every write, when you run Setup and every 6 h
-when the session-start hook refreshes the models (`hep install gateway --models-only`). Third-party
-marketplaces don't update on their own; turn on auto-update for `hepos` in `/plugin`, or, when
-the plugin tells you a release is out, run this in a terminal and then `/reload-plugins` in Claude Code:
+The plugin never writes Claude Code settings: `hep` does every write, when you run Setup, and when it
+refreshes the models (`hep install gateway --models-only`): every 6 h at a session start, and each time
+you open `/hep` or press `r` there. It refreshes them only while Claude Code uses hep's sign-in, has just
+this environment set up and nobody changed these settings by hand. `/model` shows new ones without a
+restart. Third-party marketplaces don't update on their own; turn on auto-update for `hepos` in
+`/plugin`, or, when the plugin tells you a release is out, run this in a terminal and then
+`/reload-plugins` in Claude Code:
 
 ```sh
 claude plugin marketplace update hepos && claude plugin update hep@hepos
@@ -283,6 +286,8 @@ In OpenCode's terminal app, `/hep` (`/hep-qa` on QA, also in the command palette
   and OpenCode loads them without a restart. To choose a model or manage hepm, the panel opens OpenCode's `/models`
   or `/mcps`. Over SSH it leaves the sign-ins to `/mcps` and `/connect`, which take the address your browser ends on.
   The Gateway row follows the newest answer from hepos. If your last message was refused, it says why and what to do.
+  With hep v0.1.26 or later, opening the panel and `r` also list the hepos models again. An older one lists them
+  when OpenCode starts and when you sign in, and v0.1.25 also in a new session after half an hour.
 - **Another folder:** the panel is about the folder of the open session, and begins again when that changes.
 - **A server on another computer** (`opencode --server`): the panel shows the model, the Gateway and hepm there. It
   does not run the hep on your computer or read its files instead, so spending, approvals, workspace and Brain stay

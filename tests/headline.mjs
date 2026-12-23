@@ -14,7 +14,7 @@ const targets = {
 };
 // What each harness knows at a healthy start.
 const healthy = harness => ({
-  target: targets[harness], now, can: { mcp: harness !== "claude-code", gatewayRefresh: harness !== "claude-code" && harness !== "opencode", gatewayTest: harness === "pi", gatewayProbe: harness !== "omp", gatewaySignIn: harness !== "pi", models: harness !== "claude-code" && harness !== "opencode" },
+  target: targets[harness], now, can: { mcp: harness !== "claude-code", gatewayRefresh: true, gatewayTest: harness === "pi", gatewayProbe: harness !== "omp", gatewaySignIn: harness !== "pi", models: harness !== "claude-code" && harness !== "opencode" },
   live: { mcp: { state: "connected", tools: 14, ...(harness === "pi" ? { at: now } : {}) }, gateway: { id: "opus", model: "opus", slugs: ["opus"], provider: "hep", ours: true, count: 1, state: harness === "claude-code" ? "unchecked" : "ready" } },
   report: { status: "ok", checks: new Map(Object.entries({
     "cli.session": ok("credential_present"), "brain.config": ok("configured"), "brain.render": ok("managed_block_present"), "registry.installs": ok("empty"),

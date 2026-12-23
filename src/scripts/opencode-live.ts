@@ -40,6 +40,7 @@ export interface OpenCode {
     session: { list(input: { limit: number; order: "desc" }): Promise<{ data: readonly Ended[] }> };
     message: { list(input: { sessionID: string; type: "assistant"; limit: number; order: "desc" }): Promise<{ data: readonly Message[] }> };
     event: { subscribe(options: Stop & { types: string[] }): AsyncIterable<unknown> };
+    rpc?(plugin: { id: string; methods: { list: object }; events: object }): { list(input: object, options: Place & Stop): Promise<unknown> };
     experimental: { mcp: { connect(input: Place & { server: string }, options: Stop): Promise<unknown> } };
   };
   readonly data: {
@@ -198,7 +199,7 @@ export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provid
     watch(signal) { void watch(signal); },
     stop() { for (const stop of stops) stop(); },
     away: ctx => ctx.away,
-    can: ({ away }) => ({ mcp: true, mcpSignIn: !away && !far, gatewayRefresh: false, gatewayProbe: !away, gatewaySignIn: !away && !far, models: false }),
+    can: ({ away }) => ({ mcp: true, mcpSignIn: !away && !far, gatewayRefresh: true, gatewayProbe: !away, gatewaySignIn: !away && !far, models: false }),
     async live(ctx) {
       const pending = changed.promise, chosen = ui.model.current();
       // A server that starts answers before it can say all of this.
@@ -210,6 +211,14 @@ export function openCodeActions({ client, data, keymap, ui }: OpenCode, { provid
         } catch { await sleep(500); }
       }
       return { lost: true, mcp: { state: "unknown", pending }, gateway: { id: chosen?.modelID, model: chosen?.modelID, provider: chosen?.providerID, ours: chosen?.providerID === provider, elsewhere: true, count: 0, state: "unchecked" } };
+    },
+    // hep's Gateway plugin in the server answers when it has a new list. An older one does not know the question.
+    async refreshModels({ location: { directory } }, signal) {
+      if (!client.rpc) return false;
+      const plugin = client.rpc({ id: `hepos.gateway.${provider}`, methods: { list: {} }, events: {} });
+      const answer = await plugin.list({}, { location: { directory }, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }).catch((error: { type?: unknown }) => error);
+      const { type } = (answer ?? {}) as { type?: unknown };
+      if (type === "rpc.unavailable" || type === "rpc.method_not_found") return false;
     },
     async signInMcp({ location }, signal, opened) {
       // The settings can have changed since the panel read them. A sign-in must not go to another server.

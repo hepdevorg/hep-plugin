@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: session-start [claude-code | codex | copilot | cursor | kiro | antigravity | omp <data directory> | pi <data directory> | opencode <data directory> [own-hepm]]
+# Usage: session-start [claude-code [models] | codex | copilot | cursor | kiro | antigravity | omp <data directory> | pi <data directory> | opencode <data directory> [own-hepm]]
 #
 # Session start of the hep plugin (README "Session start"), for the harness
 # named by the argument: claude-code (the default), codex, copilot, cursor, kiro
@@ -10,7 +10,9 @@
 # background, and the next start uses its result (check_status). Update checks
 # and the Model refresh never delay input. SessionStart hooks
 # take JSON; the other harnesses get plain lines. Task recall is separate.
-# A subagent's Brain line comes from scripts/subagent.
+# A subagent's Brain line comes from scripts/subagent. With "models", for Claude Code's panel, only the
+# Model refresh runs, now, and its end is the end of this. Exit code 3: hep may not write the models
+# here. 4: it did not refresh them.
 #
 # omp and Pi show the person every notice, at each start it holds. Claude Code and Codex show the
 # person an ended sign-in and a newer release, Copilot CLI only the first. Everything else only the
@@ -390,23 +392,27 @@ find_hep() {
 
 abandoned() { [ -n "$(find "$1" -prune -mmin +1 2>/dev/null)" ]; } # abandoned <lock>
 
+# take <name>: takes the lock <name>.lock, or fails while another start or panel has it.
+take() {
+  mkdir "$1.lock" 2>/dev/null && return
+  # What hep does under it is stopped after $job_seconds: an older lock has lost its owner. Of the
+  # starts that see this one renews it, and the others then find it new.
+  abandoned "$1.lock" || return
+  if ! mkdir "$1.renew" 2>/dev/null; then
+    ! abandoned "$1.renew" || rmdir "$1.renew" 2>/dev/null
+    return 1
+  fi
+  renewed=''
+  if abandoned "$1.lock"; then touch "$1.lock" && renewed=1; fi
+  rmdir "$1.renew"
+  [ -n "$renewed" ]
+}
+
 # check_status <env>: asks hep in the background, never twice at a time for the same installation.
 # A start that does not get the answer in time leaves it to the next one.
 check_status() {
   answer=$data/status-$1-$status_scope
-  if ! mkdir "$answer.lock" 2>/dev/null; then
-    # The check that made it is stopped after $job_seconds: an older lock has lost its owner. Of the
-    # starts that see this one renews it, and the others then find it new.
-    abandoned "$answer.lock" || return
-    if ! mkdir "$answer.renew" 2>/dev/null; then
-      ! abandoned "$answer.renew" || rmdir "$answer.renew" 2>/dev/null
-      return
-    fi
-    renewed=''
-    if abandoned "$answer.lock"; then touch "$answer.lock" && renewed=1; fi
-    rmdir "$answer.renew"
-    [ -n "$renewed" ] || return
-  fi
+  take "$answer" || return
   (
     result=$(bounded "$hep" status --json --env "$1") || result=''
     judged=$(judge_status "$1" "$result")
@@ -538,19 +544,49 @@ updates() {
   fi
 }
 
+# read_setup: reads whether hep set up this harness, and Claude Code's models also for the other environment.
+read_setup() {
+  there=unknown there_live=''
+  if [ "$harness" = claude-code ]; then
+    check_status "$other_env"
+    read_status "$other_env"
+    there=$state there_live=$live
+  fi
+  read_status "$env"
+}
+
+# open_scope: sets scope to what this version keeps for the signed-in person and workspace.
+open_scope() {
+  scope=$data/startup-$audience-$(scope_key "$version" "$repository" "$build")
+  [ "$audience" != - ] && mkdir -p "$scope" 2>/dev/null
+}
+
+# refreshable: hep may write the models. Claude Code has one Gateway configuration for both
+# environments. Only live answers may lead to a write, for both of them.
+refreshable() {
+  [ "$state" = configured ] && [ -n "$live" ] && [ "$refresh" = ok ] &&
+    { [ "$harness" = copilot ] || { [ "$there" = missing ] && [ -n "$there_live" ]; }; }
+}
+
 # A models-only timeout can exit zero with a warning on stderr and no stdout.
 # Only a completed refresh has a success line. Never start a new install here.
 # The model lists hep writes (Claude Code, Copilot CLI) go stale; the other
 # harnesses list the Gateway's models themselves.
+write_models() {
+  take "$data/models" || return
+  if result=$(bounded "$hep" install gateway --harness "$harness" --env "$env" --models-only) && [ -n "$result" ]; then
+    stamp "$scope/models-refreshed"
+    rm -f "$data/models.failed"
+  else
+    : > "$data/models.failed" # for a panel that waits for this one
+  fi
+  rmdir "$data/models.lock"
+}
 refresh_models() {
   recent "$scope/models-refreshed" "$refresh_seconds" && return
   recent "$scope/refresh-attempt" "$job_seconds" && return
   stamp "$scope/refresh-attempt"
-  (
-    if result=$(bounded "$hep" install gateway --harness "$harness" --env "$env" --models-only) && [ -n "$result" ]; then
-      stamp "$scope/models-refreshed"
-    fi
-  ) < /dev/null > /dev/null 2>&1 &
+  write_models < /dev/null > /dev/null 2>&1 &
 }
 
 # find_repo: sets repo to the project's git top level, or to '' without one.
@@ -609,6 +645,18 @@ connect_hepm() {
   done
   once hepm never-connected '' "hepm, the server with the hepos tools, has not connected here yet. The person signs in to it once: in Antigravity CLI /plugin, expand $plugin under Installed, Sign in; in the Antigravity App, open $plugin under Plugins > Installed."
 }
+
+if [ "$harness:${2:-}" = claude-code:models ]; then
+  wait_ticks=400 # no prompt waits for this
+  find_hep
+  [ -n "$hep" ] || exit 3
+  read_setup
+  { refreshable && open_scope; } || exit 3
+  # Somebody else's refresh is as good, once it has ended.
+  write_models 2>/dev/null || await [ ! -e "$data/models.lock" ] || exit 4
+  [ ! -e "$data/models.failed" ] || exit 4
+  exit 0
+fi
 
 # What prompt.mjs and commit keep about a session goes a week after its last write.
 [ ! -d "$data/sessions" ] || find "$data/sessions" -type f -mtime +7 -exec rm -f {} + < /dev/null > /dev/null 2>&1 &
@@ -723,13 +771,7 @@ if [ -z "$hep" ]; then
   exit 0
 fi
 
-there=unknown there_live=''
-if [ "$harness" = claude-code ]; then
-  check_status "$other_env"
-  read_status "$other_env"
-  there=$state there_live=$live
-fi
-read_status "$env"
+read_setup
 
 doctor="hep doctor --harness $harness --env $env --probe"
 case $state in pending | unknown) ;; *) settled check ;; esac
@@ -756,14 +798,8 @@ case $state in
       once setup conflict '' "Claude Code is set up for the models of both prod and QA ($plugin@hepos and $other_plugin@hepos), but uses only one of them. $(skill doctor) finds out which, before any setting changes."
     elif [ -z "$ended" ]; then
       settled setup
-      scope=$data/startup-$audience-$(scope_key "$version" "$repository" "$build")
-      if [ "$audience" != - ] && mkdir -p "$scope" 2>/dev/null; then
-        # Claude Code has one Gateway configuration for both environments. Only live answers may
-        # lead to a write, for both of them.
-        if [ -n "$live" ] && [ "$refresh" = ok ] &&
-          { [ "$harness" = copilot ] || { [ "$there" = missing ] && [ -n "$there_live" ]; }; }; then
-          refresh_models
-        fi
+      if open_scope; then
+        ! refreshable || refresh_models
         offer_brain
         updates
       fi
