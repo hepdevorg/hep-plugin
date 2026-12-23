@@ -67,8 +67,8 @@ async function changes({ exists }: Checkout, root: string, before: Seen, after: 
 
 type Written = Said | { code: "moved" | "unchecked"; said: string };
 
-export async function setupBrain(control: Control, { hep, checkout, cwd, env, app, project, create, sync = false }: {
-  hep: HepTools; checkout: Checkout; cwd: string; env: "prod" | "qa"; app: string; project?: string; create?: () => Promise<void>; sync?: boolean;
+export async function setupBrain(control: Control, { hep, checkout, cwd, env, app, skill, project, create, sync = false }: {
+  hep: HepTools; checkout: Checkout; cwd: string; env: "prod" | "qa"; app: string; skill: string; project?: string; create?: () => Promise<void>; sync?: boolean;
 }): Promise<void> {
   const { askHep, brainWorkspace, brainWorkspaceId, guardsWorkspace, runHep } = hep, { git, small } = checkout;
   const title = "Set up Brain";
@@ -172,7 +172,7 @@ export async function setupBrain(control: Control, { hep, checkout, cwd, env, ap
         return stop("The workspace changed while hep wrote.", `The guidance may not come from ${place!.name}. Compare the files before you commit them.`, ...(files.length ? ["", ...files] : []));
       }
       if (done?.code === 0) {
-        const lines = files.length ? [...files, "", ...(slug ? ["Your agent sees this from its next session. Automatic recall is a separate choice: ask for it with the brain-init skill."] : [])]
+        const lines = files.length ? [...files, "", ...(slug ? [`Your agent sees this from its next session. Automatic recall is a separate choice: ask for it with ${skill}.`] : [])]
           : ["Nothing changed. The guidance was already current."];
         await control.page({ title, tone: "ok", head: slug ? `Brain is set up with ${slug}.` : "This checkout is up to date.", lines });
         return;

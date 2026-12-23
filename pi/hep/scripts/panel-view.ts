@@ -50,8 +50,7 @@ async function alone(terminal: Terminal, model: Model, page: Page, signal: Abort
   };
   if (terminal.suspend) await terminal.suspend(show);
   else {
-    terminal.stop?.();
-    try { await show(); } finally { terminal.start?.(); }
+    try { terminal.stop?.(); await show(); } finally { terminal.start?.(); }
   }
   terminal.requestRender(true);
 }
@@ -82,7 +81,10 @@ export function view(model: Model, cells: Cells, signal: AbortSignal): Factory {
         if (page) {
           if (esc.includes(key) || (key === "left" && page.filter === undefined)) return page.done();
           if (page.address && key === "c") return page.address.copy();
-          if (page.address && key === "a") return void alone(terminal, model, page, signal);
+          if (page.address && key === "a") return void alone(terminal, model, page, signal).catch(() => {
+            if (page.address) page.address.words = "The address cannot be shown here. Press c to copy it.";
+            terminal.requestRender(true);
+          });
           if (page.busy) return;
           const options = matching(page);
           if (down.includes(key) || up.includes(key)) {

@@ -110,11 +110,11 @@ case $harness in
       omp_command="omp --profile $profile"
       harness_name="omp profile $profile"
     fi
-    update_command="run $omp_command plugin marketplace update hepos && $omp_command plugin upgrade $plugin@hepos, then restart omp"
+    update_command="run $omp_command plugin marketplace update hepos && $omp_command plugin upgrade $plugin@hepos in a terminal, then restart omp"
     ;;
   pi)
     install_entry='"harness":"pi"'
-    update_command='run pi update --extensions, then restart Pi'
+    update_command='run pi update --extensions in a terminal, then restart Pi'
     ;;
   opencode)
     install_entry='"harness":"opencode"'

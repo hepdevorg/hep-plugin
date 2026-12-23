@@ -7,9 +7,10 @@
 new_case pi-extension pi/hep
 rm "$case_dir/bin/hep"
 start pi none ui
-check 'Pi extension: registers hepm at the prod URL' eq "$(field 'servers')" "[{'name': 'hepm', 'url': 'https://gw.mcp.hep.dev/'}]"
+check 'Pi extension: registers hepm at the prod URL' eq "$(field '[(s["name"], s["url"]) for s in servers]')" "[('hepm', 'https://gw.mcp.hep.dev/')]"
 check 'Pi extension: offers setup once to the user, not to the model' \
   eq "$(field '(len(notices), "Open /hep " in notices[0]["text"], sent)')" '(1, True, [])'
+check 'Pi extension: the notice names hepos once' eq "$(field 'notices[0]["text"].count("hepos")')" 1
 for reason in reload resume fork; do
   start pi none ui session_start "$reason"
   check "Pi extension: no replay on $reason" eq "$(field 'execs + sent + notices')" '[]'
@@ -22,7 +23,7 @@ done
 new_case pi-extension-qa pi/hep-qa
 status_json qa "$pi_install" > "$case_dir/fake/status-qa.json"
 start pi none ui session_start new
-check 'Pi extension (hep-qa): registers hepm-qa at the QA URL' eq "$(field 'servers')" "[{'name': 'hepm-qa', 'url': 'https://gw.mcp.qa.hep.dev/'}]"
+check 'Pi extension (hep-qa): registers hepm-qa at the QA URL' eq "$(field '[(s["name"], s["url"]) for s in servers]')" "[('hepm-qa', 'https://gw.mcp.qa.hep.dev/')]"
 check 'Pi extension (hep-qa): set up, nothing to say' eq "$(field 'sent + notices')" '[]'
 check 'Pi extension (hep-qa): no persisted status document' [ ! -e "$case_dir/state/hep-plugin/pi-hep-qa/status-qa.json" ]
 

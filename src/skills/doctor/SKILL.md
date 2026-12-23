@@ -232,7 +232,7 @@ confirmed sign-in problem in login mode, use the native provider login in this s
 `/login {{provider}}`. Use `/switch` for models. `/reload` refreshes context, not changed extensions.
 {{/if}}
 {{#if pi}}
-`/login`, select `{{provider}}`. Use `/model` for selection. Use `/reload` for changed extensions when idle.
+`/login {{provider}}`. Use `/model` for selection. Use `/reload` for changed extensions when idle.
 {{/if}}
 {{#if opencode}}
 `/connect`, type `hep` and choose {{gateway_name}}. Use `/models` for selection. A slow catalog is not an MCP failure.

@@ -1,0 +1,98 @@
+// The headline's rule, as a table over every row, what can be known about it, and the three harnesses.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { describe } from "../src/scripts/hub.ts";
+
+const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", beta = "99999999-1111-2222-3333-bbbbbbbbbbbb", hour = 3_600_000, now = 100 * hour;
+const ok = (reason, more) => ({ state: "ok", reason, ...more }), bad = (reason, more) => ({ state: "failed", reason, ...more });
+const targets = {
+  omp: { harness: "omp", profile: "default", environment: "prod", provider: "hep", server: "hep:hepm" },
+  pi: { harness: "pi", environment: "prod", provider: "hep", server: "hepm" },
+  "claude-code": { harness: "claude-code", environment: "prod", provider: "hep", server: "plugin:hep:hepm" },
+};
+// What each harness knows at a healthy start.
+const healthy = harness => ({
+  target: targets[harness], now, can: { mcp: harness !== "claude-code", gatewayRefresh: harness !== "claude-code", gatewayTest: harness === "pi", gatewayProbe: harness !== "omp", gatewaySignIn: harness !== "pi", models: harness !== "claude-code" },
+  live: { mcp: { state: "connected", tools: 14, ...(harness === "pi" ? { at: now } : {}) }, gateway: { id: "opus", model: "opus", slugs: ["opus"], provider: "hep", ours: true, count: 1, state: harness === "claude-code" ? "unchecked" : "ready" } },
+  report: { status: "ok", checks: new Map(Object.entries({
+    "cli.session": ok("credential_present"), "brain.config": ok("configured"), "brain.render": ok("managed_block_present"), "registry.installs": ok("empty"),
+    "gateway.session": harness === "claude-code" ? ok("uses_cli_session") : { state: "unknown", reason: "reported_signed_in" },
+  })) },
+  overview: { at: now, workspace: { id: acme, name: "Acme" }, spending: { state: "ok", today: 1, month: 2, openToday: false, budgets: [] }, approvals: { state: "ok", waiting: 0, more: false, items: [] },
+    brain: { state: "ok", entries: 12, more: false, project: { slug: "launch", exists: true } }, todo: { state: "ok", decisions: 0, more: false, all: true, items: [] } },
+});
+const labels = { spend: "Spend", approvals: "Approvals", todo: "Decisions", brain: "Brain", workspace: "Workspace", gateway: "Gateway", hepm: "hepm", registry: "Registry" };
+const mcp = value => s => { s.live.mcp = value; }, gateway = value => s => { Object.assign(s.live.gateway, value); }, check = (id, value) => s => { value ? s.report.checks.set(id, value) : s.report.checks.delete(id); };
+const section = (id, value) => s => { s.overview[id] = value; }, probe = value => s => { gateway({ state: "unchecked" })(s); s.overview.spending = { state: "unsupported" }; check("gateway.session", value)(s); check("gateway.catalog", value)(s); };
+const elsewhere = [undefined, "unavailable", "signed_out", "unsupported"];
+const differs = state => ({ state, reason: state === "ok" ? "authenticated" : "last_catalog_workspace", workspace_id: beta });
+
+// row, what is known, where the row then stands.
+const table = [
+  ["hepm", "connected", mcp({ state: "connected", tools: 1 }), "fine"], ["hepm", "connected 59 min ago", mcp({ state: "connected", tools: 1, at: now - hour + 60_000 }), "fine"],
+  ["hepm", "connected an hour ago", mcp({ state: "connected", tools: 1, at: now - hour }), "unchecked"], ["hepm", "connected at the latest an hour ago", mcp({ state: "connected", tools: 1, since: now - hour }), "unchecked"],
+  ["hepm", "connecting", mcp({ state: "connecting" }), "checking"], ["hepm", "signed out", mcp({ state: "signed_out" }), "needs"], ["hepm", "failed", mcp({ state: "failed" }), "needs"],
+  ["hepm", "turned off", mcp({ state: "off" }), "fine"], ["hepm", "another server", mcp({ state: "other" }), "needs"], ["hepm", "unknown", mcp({ state: "unknown" }), "unchecked"], ["hepm", "asked to reconnect", mcp({ state: "unknown", told: true, tools: 1 }), "unchecked"],
+
+  ["gateway", "listed", gateway({ state: "ready" }), "fine"], ["gateway", "model not listed", gateway({ state: "ready", gone: true }), "needs"], ["gateway", "pending", gateway({ state: "pending" }), "checking"],
+  ...["failed", "stale", "expired", "refused", "unreachable", "signed_out"].map(state => ["gateway", state, gateway({ state }), "needs"]),
+  ["gateway", "never signed in, another provider", gateway({ state: "signed_out", ours: false }), "fine"], ["gateway", "not set up", gateway({ state: "missing", ours: false }), "fine"],
+  ["gateway", "turned off", gateway({ state: "off", ours: false }), "fine"], ["gateway", "the wrong one", gateway({ state: "off", wrong: true }), "needs"],
+  ["gateway", "in use, nobody tried", probe(undefined), "unchecked"], ["gateway", "a stored key", probe(ok("key_present")), "unchecked"], ["gateway", "being tried", s => { probe(ok("key_present"))(s); s.probing = true; }, "checking"],
+  ["gateway", "tried, models listed", probe(ok("models_listed")), "fine"], ["gateway", "tried, no models", probe(ok("empty")), "needs"], ["gateway", "tried, refused", probe(bad("credential_refused")), "needs"],
+  ["gateway", "tried, no key", probe(bad("missing_key")), "needs"], ["gateway", "tried, denied", probe(bad("permission_denied")), "needs"], ["gateway", "tried, no answer", probe({ state: "unavailable", reason: "service_unreachable" }), "needs"],
+  ["gateway", "tried too late", probe({ state: "unavailable", reason: "probe_timeout" }), "needs"], ["gateway", "nothing to try with", probe({ state: "unavailable", reason: "no_cached_access" }), "unchecked"],
+
+  ...["ok", "unknown", "stale"].map(state => ["workspace", `the Gateway in another one, ${state}`, check("gateway.workspace", differs(state)), "fine"]),
+  ["workspace", "switching", s => { s.switching = true; }, "checking"], ["workspace", "signed out", check("cli.session", bad("signed_out")), "needs"],
+  ["workspace", "no name for it", s => { s.overview.workspace = undefined; }, "unchecked"], ["workspace", "no answer", s => { s.overview.workspace = undefined; check("cli.session")(s); }, "unchecked"],
+  ["workspace", "refused", s => { s.overview.workspace = undefined; check("cli.workspace", bad("credential_refused"))(s); }, "needs"], ["workspace", "unreadable", s => { s.overview.workspace = undefined; check("cli.session", { state: "unavailable", reason: "credential_unreadable" })(s); }, "needs"],
+  ["workspace", "no hep", s => { s.report = { status: "missing", checks: new Map() }; s.overview = null; }, "needs"],
+
+  ["registry", "installed", check("registry.installs", ok("installed")), "fine"], ["registry", "unfinished", check("registry.installs", { state: "pending", reason: "install_incomplete" }), "needs"],
+  ["registry", "unreadable", check("registry.installs", { state: "unavailable", reason: "manifest_unreadable" }), "unchecked"], ["registry", "no answer", check("registry.installs"), "unchecked"],
+
+  ["brain", "not set up", check("brain.config", { state: "skipped", reason: "not_configured" }), "fine"], ["brain", "no repository", check("brain.config", { state: "unavailable", reason: "no_accessible_checkout" }), "fine"],
+  ["brain", "broken file", check("brain.config", bad("invalid_configuration")), "needs"], ["brain", "no answer about the checkout", check("brain.config"), "unchecked"], ["brain", "no guidance yet", check("brain.render", { state: "skipped", reason: "no_managed_block" }), "fine"],
+  ["brain", "no such project", section("brain", { state: "ok", entries: 1, project: { slug: "x", exists: false } }), "needs"], ["brain", "ok without a count", section("brain", { state: "ok" }), "unchecked"],
+  ["approvals", "waiting", section("approvals", { state: "ok", waiting: 2, items: [] }), "needs"], ["approvals", "ok without a count", section("approvals", { state: "ok", items: [] }), "unchecked"],
+  ["todo", "for the person", section("todo", { state: "ok", decisions: 1, all: false, items: [] }), "needs"], ["todo", "for the workspace", section("todo", { state: "ok", decisions: 1, all: true, items: [] }), "fine"],
+  ["todo", "ok without a count", section("todo", { state: "ok", items: [] }), "unchecked"], ["spend", "ok without an amount", section("spending", { state: "ok", budgets: [] }), "unchecked"],
+  // A section that did not come, did not answer, is out of reach for this person, or that hepos does not have yet.
+  ...["spend", "approvals", "todo", "brain"].flatMap(row => elsewhere.map((state, i) => [row, state ?? "missing from the answer", section(row === "spend" ? "spending" : row, state && { state }), ["unchecked", "unchecked", "unavailable", "unavailable"][i]])),
+];
+
+const says = (row, health) => ({ needs: "1 thing needs you", checking: "Checking…", unchecked: `Not checked: ${labels[row]}`, unavailable: "Nothing needs you", fine: "Nothing needs you" })[health];
+for (const harness of Object.keys(targets)) {
+  test(`a healthy start ends in "Nothing needs you" in ${harness}`, () => {
+    const { headline, tone, items } = describe(healthy(harness));
+    assert.deepEqual([headline, tone, items.filter(item => item.health !== "fine")], ["Nothing needs you", "ok", []]);
+  });
+  test(`every row stands where the table says, and the headline follows, in ${harness}`, () => {
+    for (const [row, known, change, health] of table) {
+      const state = healthy(harness);
+      change(state);
+      // Spending proves Claude Code's Gateway. Without it, something else has to.
+      if (row === "spend" && harness === "claude-code") state.live.gateway.state = "ready";
+      const { headline, items } = describe(state), item = items.find(i => i.id === row), others = items.filter(i => i.id !== row && !["fine", "unavailable"].includes(i.health));
+      assert.equal(item?.health, health, `${row}, ${known}`);
+      if (others.length === 0) assert.equal(headline, says(row, health), `${row}, ${known}`);
+      else assert.notEqual(headline, "Nothing needs you", `${row}, ${known}`);
+      if (health !== "needs") assert.ok(!["warn", "bad"].includes(item.tone), `${row}, ${known}: no alarm on a row that needs nothing`);
+      if (health !== "fine") assert.notEqual(item.tone, "ok", `${row}, ${known}: not green`);
+    }
+  });
+  test(`what is wrong comes before what is unknown, and nothing is fine while hep still answers, in ${harness}`, () => {
+    const state = healthy(harness);
+    mcp({ state: "unknown" })(state); section("approvals", undefined)(state);
+    assert.equal(describe(state).headline, "Not checked: Approvals, hepm");
+    mcp({ state: "failed" })(state);
+    assert.equal(describe(state).headline, "1 thing needs you");
+    for (const part of ["report", "overview"]) assert.equal(describe({ ...healthy(harness), [part]: undefined }).headline, "Checking…");
+  });
+}
+test("a new row that does not say where it stands is named as not checked", () => {
+  const row = { id: "new", label: "New row", value: "All good", tone: "ok", group: "connections", detail: "" };
+  assert.equal(describe({ ...healthy("omp"), extra: row }).headline, "Not checked: New row");
+  assert.equal(describe({ ...healthy("omp"), extra: { ...row, health: "splendid" } }).headline, "Not checked: New row");
+});

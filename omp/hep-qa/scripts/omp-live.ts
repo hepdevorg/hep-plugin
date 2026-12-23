@@ -1,8 +1,8 @@
 // What this omp session knows about hepos, and the steps it lets the panel take. omp has no way to
 // run its own slash commands from an extension, so the panel calls what /mcp test, /mcp reauth and
 // /login call. Every one of those is looked up when used: an omp without it keeps the command.
-import { spawn } from "node:child_process";
-import type { Can, Gateway, Live, Mcp } from "./hub.ts";
+import { openBrowser } from "./browser.ts";
+import { mcpFailure, type Can, type Gateway, type Live, type Mcp } from "./hub.ts";
 import type { Actions } from "./panel.ts";
 import { sessionUsage, type SessionRecords } from "./session-usage.ts";
 
@@ -59,24 +59,11 @@ const managers = (): Promise<{ MCPManager?: { instance?(): Manager | undefined }
 const reauth = (): Promise<Reauth | undefined> => import("@oh-my-pi/pi-coding-agent/mcp/oauth-reauth").catch(() => undefined);
 // @ts-ignore: resolved by omp at run time
 const opener = (): Promise<{ openPath?(url: string): void } | undefined> => import("@oh-my-pi/pi-coding-agent/utils/open").catch(() => undefined);
-// omp's own opener does not tell when it failed, and hep's extension and hep itself open nothing where
-// nobody would see it. So this follows hep's rules: not over SSH, on Linux only with a screen, and a
-// browser that did not refuse within two seconds counts as open.
-async function browse(address: string): Promise<boolean> {
-  const { env, platform } = process;
-  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return false;
-  if (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY && !env.WSL_DISTRO_NAME) return false;
-  if (platform === "win32") {
-    const open = (await opener())?.openPath;
-    open?.(address);
-    return open !== undefined;
-  }
-  const { promise, resolve } = Promise.withResolvers<boolean>();
-  const child = spawn(platform === "darwin" ? "open" : "xdg-open", [address], { stdio: "ignore", detached: true });
-  const timer = setTimeout(() => resolve(true), 2000);
-  child.on("error", () => resolve(false)).on("exit", code => resolve(code === 0)).unref();
-  return promise.finally(() => clearTimeout(timer));
-}
+const browse = (address: string) => openBrowser(address, async () => {
+  const open = (await opener())?.openPath;
+  open?.(address);
+  return open !== undefined;
+});
 // omp's own way to its terminal: what an extension writes there itself is dropped.
 // @ts-ignore: resolved by omp at run time
 const clipboard = (): Promise<{ copyToClipboard?(text: string, options: { terminalOnly: boolean; passthrough: boolean }): Promise<void> } | undefined> => import("@oh-my-pi/pi-coding-agent/utils/clipboard").catch(() => undefined);
@@ -88,14 +75,6 @@ const names = (): Promise<{ providerDisplayName?(id: string): string } | undefin
 async function setting(host: Host, id: string): Promise<unknown> {
   const scope = host.pi?.settings;
   return scope ? (await registry())?.lookup(id)?.get(scope) : undefined;
-}
-
-// omp's error can quote a response with its headers. Only the kind of failure leaves here.
-function failure(error: string | undefined): Mcp {
-  const status = /\bHTTP (\d{3})\b/.exec(error ?? "")?.[1];
-  if (status === "401" || /log in again/.test(error ?? "")) return { state: "signed_out" };
-  return { state: "failed", why: error === undefined ? "Not connected" : status === "403" ? "This account has no access" : status?.startsWith("5") || status === "429" ? "hepm is not answering" :
-    /time(?:d )?out/i.test(error ?? "") ? "hepm took too long to answer" : "Could not reach hepm" };
 }
 
 export function ompActions(host: Host, provider: string, server: string, url: string): Actions<OmpContext> {
@@ -130,7 +109,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
     const seen = manager.describeServer(server);
     if (seen?.status === "connected") return { state: "connected", ...(tools() ?? { tools: seen.tools.length }) };
     if (seen?.status === "connecting") return { state: "connecting", pending: manager.waitForConnection?.(server).then(() => {}, () => {}) };
-    return failure(seen?.error);
+    return mcpFailure(seen?.error);
   }
 
   async function gateway(ctx: OmpContext): Promise<Gateway> {
@@ -180,7 +159,7 @@ export function ompActions(host: Host, provider: string, server: string, url: st
       // omp gives no way to stop a reconnect. After Esc its result is only no longer waited for.
       const error = await manager.restartServer(server).then(() => undefined, (e: Error) => e.message);
       const after = await mcp();
-      return after.state === "connected" ? after : failure(error);
+      return after.state === "connected" ? after : mcpFailure(error);
     },
     async signInMcp(ctx, signal, opened) {
       const oauth = await reauth();

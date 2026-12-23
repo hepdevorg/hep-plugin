@@ -14,8 +14,8 @@ export interface Address {
   words: string;
   copied: boolean;
   copy(): void;
-  // Where it stands now: below the panel, or in it where there is no room below.
-  shown?: "below" | "inside";
+  // Where it stands now: below the panel, alone in the window, or nowhere because there was no room.
+  shown?: "below" | "alone" | "nowhere";
 }
 // One step over the panel: a question, a list to pick from, facts, or work under way.
 export interface Page {
@@ -78,10 +78,11 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     while (cells(line()) > width && kept.length > 1) kept.splice(-2, 1);
     return kept.flatMap(([key, does], i): Line => [...(i ? [["   "] as Span] : []), [key, undefined, true], [" "], muted(does)]);
   };
-  const aid = ({ address }: Page) => !address ? "" : address.shown ? "Open the address below." : address.words;
+  const aid = ({ address }: Page) => !address ? "" : address.shown === "below" ? "Open the address below."
+    : address.shown === "nowhere" ? address.copied ? "Press c to copy the address, or make this window larger to see it." : "Make this window larger to see the address." : address.words;
   // Esc comes last and never goes. Next to go is copying, which the panel did by itself.
   const keys = ({ address }: Page, ...own: [string, string][]): [string, string][] =>
-    [...(address ? [["a", address.shown ? "Hide address" : "Show address"], ...(address.copied ? [["c", "Copy again"]] : [])] as [string, string][] : []), ...own];
+    [...(address ? [["a", address.shown === "below" ? "Hide address" : "Show address"], ...(address.copied ? [["c", "Copy again"]] : [])] as [string, string][] : []), ...own];
   // One row: its shape, signpost and name, then what it says.
   const row = (item: Item, active: boolean, width: number, name: number, line?: Line): Row => {
     const room = width - 4 - name;
@@ -162,8 +163,11 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
   const hints = (active: Item | undefined, width: number) =>
     footer([["↑↓", "Move"], ["⏎", active?.action ?? "Details"], ...(active?.action && active.id !== "spend" ? [["→", "Details"] as [string, string]] : []), ["r", "Refresh"], ["Esc", "Close"]], width);
   const fold = (items: Item[], width: number): Line => {
-    const words = items.map(i => i.label);
-    return [["  "], mark("ok"), [" "], muted(fit(`${words.join(", ")}: nothing to do`, width - 4, cells))];
+    const names = (list: Item[], what: string) => list.length ? [`${list.map(i => i.label).join(", ")}: ${what}`] : [];
+    const busy = items.filter(i => i.health === "checking"), fine = items.filter(i => i.health === "fine" || i.health === "unavailable"), unknown = items.filter(i => !busy.includes(i) && !fine.includes(i));
+    // What nobody checked comes first: a narrow screen cuts the end.
+    const words = [...names(unknown, "not checked"), ...names(busy, "checking"), ...names(fine, "nothing to do")].join(" · ");
+    return [["  "], mark(unknown.length ? "off" : busy.length ? "busy" : "ok"), [" "], muted(fit(words, width - 4, cells))];
   };
 
   // scroll is the first fact to show; the answer holds the one shown and the last there is.

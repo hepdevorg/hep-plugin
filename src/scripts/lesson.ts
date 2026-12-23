@@ -166,7 +166,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
   const named = (ctx: LessonContext, { provider, id }: Model) => `${provider}/${written(id, slugs(ctx)) ?? id}`;
   const skill = `/skill:${plugin}-brain`;
   const fallback = (value: string, detail: string, next: string): Row => ({
-    id: "lesson", group: "glance", label: "Lesson", tone: "off", value, detail, action: "Use the skill", command: skill,
+    id: "lesson", health: "fine", group: "glance", label: "Lesson", tone: "off", value, detail, action: "Use the skill", command: skill,
     facts: [next, `${skill} · Or ask the agent to capture the lesson.`],
   });
 
@@ -191,10 +191,10 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
     const model = ctx.models.current();
     if (!model) return fallback("No model selected", "Choose a model with /switch first.", "Models: /switch");
     if (!ctx.sessionManager.getBranch().some(entry => entry.type === "message")) {
-      return { id: "lesson", group: "glance", label: "Lesson", tone: "off", value: "Nothing to save yet", detail: "Once this session has fixed something, save the lesson here." };
+      return { id: "lesson", health: "fine", group: "glance", label: "Lesson", tone: "off", value: "Nothing to save yet", detail: "Once this session has fixed something, save the lesson here." };
     }
     return {
-      id: "lesson", group: "glance", label: "Lesson", tone: "note", value: "Save what this session fixed", action: "Draft",
+      id: "lesson", health: "fine", group: "glance", label: "Lesson", tone: "note", value: "Save what this session fixed", action: "Draft",
       detail: "One model turn drafts it. You edit it before anything is saved.",
       facts: [`Model: ${named(ctx, model)}`, "Then you pick who can read it. Nothing is sent until you confirm."],
     };
@@ -314,7 +314,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
         return { code: code === wrongWorkspace && args[0] === "compare" ? "moved" : code, stdout };
       };
       const own: Row = {
-        id: "lesson", group: "glance", label: "Lesson", tone: "ok", value: title, detail: "", facts: [path, ...fields.slice(1).map(field => `${field}: ${lesson[field]}`)],
+        id: "lesson", health: "fine", group: "glance", label: "Lesson", tone: "ok", value: title, detail: "", facts: [path, ...fields.slice(1).map(field => `${field}: ${lesson[field]}`)],
       };
       const input = {
         path, document, operation_id: operation, session_id: ctx.sessionManager.getSessionId(), harness: "omp",
@@ -372,7 +372,7 @@ export function saveLesson(plugin: string, environment: "prod" | "qa",
               if (answer !== again) return stopped;
               if (page) continue comparing;
             } else if (code === "moved" || code === wrongWorkspace || await choose("Brain did not confirm the save\nIt may be saved. Trying again cannot save it twice.", [again], "Stop · It may be saved") !== again) {
-              return { receipt: { ...own, value: "Not confirmed", tone: "warn",
+              return { receipt: { ...own, value: "Not confirmed", health: "needs", tone: "warn",
                 detail: `${code === "moved" || code === wrongWorkspace ? "The workspace changed. " : ""}It may be saved in ${at}. Search there before saving it again.` } };
             }
           }

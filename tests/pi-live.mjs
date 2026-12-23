@@ -33,26 +33,28 @@ async function session(t) {
   };
   return {
     host, ctx, agent, project,
-    read: (conflict = false) => piActions(host, provider, server, url, conflict).live(ctx),
+    read: (conflict = false) => piActions(host, provider, server, url, conflict, "qa").live(ctx),
     config: (dir, servers) => writeFile(join(dir, "mcp.json"), "\uFEFF" + JSON.stringify({ mcpServers: servers })),
   };
 }
 
 const mcp = async read => (await read()).mcp;
 
-test("listed tools are counted by how the agent reaches them, and never called a connection", async (t) => {
+test("listed tools are counted by how the agent reaches them, and are there only after a connection in this session", async (t) => {
   const { read, host } = await session(t);
-  assert.deepEqual(await mcp(read), { state: "unknown", why: "1 tools listed, not tested" });
+  const { since, ...seen } = await mcp(read);
+  assert.deepEqual(seen, { state: "connected", tools: 1, hidden: 0 });
+  assert.ok(Math.abs(Date.now() - since) < 5000);
   host.getActiveTools = () => [];
   assert.equal((await mcp(read)).state, "off");
   host.getActiveTools = () => ["tool_search"];
   host.getAllTools = () => [{ ...tool, exposure: "deferred" }];
-  assert.match((await mcp(read)).why, /1 tools listed/);
+  assert.equal((await mcp(read)).tools, 1);
   host.getAllTools = () => [{ ...tool, exposure: "hidden" }];
   host.getActiveTools = () => [tool.name, "codemode"];
   assert.match((await mcp(read)).why, /hides/);
   host.getAllTools = () => [{ ...tool, exposure: "direct" }];
-  assert.match((await mcp(read)).why, /1 tools listed/);
+  assert.equal((await mcp(read)).tools, 1);
   host.getMcpServers = () => [{ name: server, config: { url, enabled: false } }];
   assert.equal((await mcp(read)).state, "off");
 });
@@ -80,16 +82,17 @@ test("Pi reload waits for its own namespace and catalog, not other servers or a 
   ctx.modelRegistry = {
     getProvider: () => ({}), getProviderAuthStatus: () => ({ configured: true }), getAll: () => rows,
     async refresh({ providers }) {
+      setImmediate(() => { pending.shift(); ready.resolve(); });
       assert.deepEqual(providers, [provider]);
       rows.push(ctx.model);
-      setImmediate(() => { pending.shift(); ready.resolve(); });
+      return { aborted: false, errors: new Map() };
     },
   };
   const controller = new AbortController();
-  const result = await piActions(host, provider, server, url, false).live(ctx, controller.signal);
+  const result = await piActions(host, provider, server, url, false, "qa").live(ctx, controller.signal);
   assert.equal(result.gateway.count, 1);
   assert.equal(result.gateway.ours, true);
-  assert.equal(result.mcp.state, "unknown");
+  assert.equal(result.mcp.state, "connected");
 });
 
 test("Pi reload can be canceled during a stalled namespace without reading the old session", async t => {
@@ -99,7 +102,7 @@ test("Pi reload can be canceled during a stalled namespace without reading the o
     setImmediate(() => controller.abort());
     return [{ namespace, ready: Promise.withResolvers().promise }];
   };
-  await assert.rejects(piActions(host, provider, server, url, false).live(ctx, controller.signal), { name: "AbortError" });
+  await assert.rejects(piActions(host, provider, server, url, false, "qa").live(ctx, controller.signal), { name: "AbortError" });
 });
 
 test("file namespace overrides win over apparently active tools only in trusted projects", async (t) => {
@@ -107,7 +110,7 @@ test("file namespace overrides win over apparently active tools only in trusted 
   await config(project, { hepm_qa: { url } });
   assert.equal((await mcp(read)).state, "other");
   ctx.isProjectTrusted = () => false;
-  assert.equal((await mcp(read)).state, "unknown");
+  assert.equal((await mcp(read)).state, "connected");
   await config(agent, { [server]: { url: "https://private.example.org", headers: { Authorization: "secret" } } });
   assert.deepEqual(await mcp(read), { state: "other" });
   await writeFile(join(agent, "mcp.json"), "secret malformed content");
@@ -117,7 +120,7 @@ test("file namespace overrides win over apparently active tools only in trusted 
 test("a partial project disable overrides only a user-level server, not a registration", async (t) => {
   const { read, config, project, agent } = await session(t);
   await config(project, { [server]: { enabled: false } });
-  assert.equal((await mcp(read)).state, "unknown");
+  assert.equal((await mcp(read)).state, "connected");
   await config(agent, { [server]: { url } });
   assert.deepEqual(await mcp(read), { state: "off", why: "mcp.json turns it off." });
 });
@@ -140,7 +143,7 @@ test("provider, credential, catalog and current model vary independently without
     getProviderAuthStatus: (id) => ({ configured: id === provider, label: "secret" }),
     getAll: () => [prod, qa],
   };
-  assert.deepEqual(await gateway(), { id: "other-model", slugs: ["qa-model"], model: "other-model", provider: "hep", ours: false, count: 1, gone: false, state: "ready" });
+  assert.deepEqual(await gateway(), { id: "other-model", slugs: ["qa-model"], model: "other-model", provider: "hep", ours: false, count: 1, gone: false, state: "unchecked", why: undefined }, "a stored sign-in that nobody tried is not a working one");
   ctx.model = { provider, id: "removed" };
   assert.equal((await gateway()).gone, true);
   ctx.model = qa;

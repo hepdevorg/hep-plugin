@@ -100,7 +100,7 @@ The Gateway extension goes into Pi's agent directory (`$PI_CODING_AGENT_DIR`, or
 hep install gateway --harness pi --env qa --yes
 ```
 
-Reload a changed extension with `/reload` when Pi is idle. Use `/login` and select `hep-qa-infra` for
+Reload a changed extension with `/reload` when Pi is idle. Use `/login hep-qa-infra` for
 login mode, then `/model`. Keep `hep-qa` separate from `hep` (same Git package identity).
 
 ## Optional Registry skills

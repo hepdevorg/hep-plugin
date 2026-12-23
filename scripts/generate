@@ -265,6 +265,8 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     kiro => "power-$plugin-hepm", antigravity => "${plugin}_hepm",
     copilot => $hepm_name, cursor => $hepm_name, hermes => $hepm_name, openclaw => $hepm_name,
   }->{$harness};
+  # Pi names a tool mcp__<server>__<tool>.
+  ($vars{hepm_tools} = $hepm_name) =~ tr{-}{_} if $harness eq 'pi';
   $vars{hepm_sign_in} = {
     'claude-code' => "run `/mcp`, select `$vars{hepm}` and choose Authenticate",
     omp => "run `/mcp reauth $vars{hepm}` in omp",
@@ -492,7 +494,7 @@ sub generate_plugin { # generate_plugin <output root> <harness> <env>
     my ($module, $file) = $harness eq 'opencode' ? ('opencode.ts', 'server.ts') : ('extension.ts', "$plugin.ts");
     spew("$out/$file", render(slurp("$src/$module"), \%vars, \%conditions, \%skills, "src/$module"));
     if ($harness eq 'omp' || $harness eq 'pi') {
-      for my $part (qw(brain-setup checkout clipboard diagnostics hep-tools hub ink panel panel-layout panel-state panel-steps panel-view report session-usage spend-view), $harness eq 'omp' ? 'lesson' : (), "$harness-live") {
+      for my $part (qw(brain-setup browser checkout clipboard diagnostics hep-tools hub ink panel panel-layout panel-state panel-steps panel-view report session-usage spend-view), $harness eq 'omp' ? 'lesson' : (), "$harness-live") {
         spew("$out/scripts/$part.ts", slurp("$src/scripts/$part.ts"));
       }
     }

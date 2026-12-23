@@ -169,6 +169,7 @@ export default function hepSessionStart(host: HostAPI): void {
     return { messages: messages.toSpliced(index + 1, 0, reference) };
   });
 
+  const titled = (notes: string) => notes.startsWith("hepos") ? notes : `hepos: ${notes}`;
   // Notices are for the person at this start, not instructions for a later model turn.
   let session = 0;
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
@@ -217,7 +218,7 @@ export default function hepSessionStart(host: HostAPI): void {
     const notes = result.stdout.trim();
     // omp's notices keep a color inside their own. Pi's put the rest of the line back to the default.
     const ink = ctx.ui.theme ? inks(ctx.ui.theme) : (s: string) => s;
-    if (notes) ctx.ui.notify(ink(`hepos: ${notes}`), "info");
+    if (notes) ctx.ui.notify(ink(titled(notes)), "info");
   };
   host.on("session_start", start);
   host.on("session_switch", start);

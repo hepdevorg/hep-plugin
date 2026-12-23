@@ -101,11 +101,13 @@ spending, Brain setup, approvals and workspaces holds here too. In Claude Code:
   Code's own `/mcp` can sign in for the rest of that session. A plugin cannot list MCP servers or reconnect
   one, so *Manage* opens Claude Code's `/mcp`.
 - **No browser:** while a sign-in waits, its address is already in your clipboard, so you can paste it in
-  any browser. `c` copies it again and `a` shows it below the panel, where a mouse selection over its lines is
-  the whole address. In a small window it moves into the panel, or the panel asks for a larger window. What
-  omp's section says about the clipboard holds here too.
+  any browser. `c` copies it again and `a` shows it: below the panel, or alone in the window where there is
+  no room below, and Esc brings the panel back. A mouse selection in Claude Code gives the whole address.
+  What omp's section says about the clipboard holds here too.
 - **Gateway:** *Set up* lists the files, asks, and runs `hep install gateway`. The running session uses it
   without a restart. You choose the model in Claude Code's own `/model`, which the panel opens.
+  Claude Code does not say whether the Gateway answers, so the panel counts it as fine only after hep heard from
+  it with the same sign-in or key.
 - **Workspace:** Claude Code's Gateway uses hep's sign-in, so it follows a switch within ten minutes, unless it
   uses a workspace key.
 - **Brain:** the details say whether your own settings let the agent read Brain without asking, and
@@ -152,6 +154,10 @@ terminal that delivers the chord. Arrow keys move, Enter does what the row offer
 `r` reads everything again and Esc goes back or stops the step under way. Opening it and `r` only read:
 they never reconnect an MCP server, and the other rows stay usable meanwhile.
 
+The headline says "Nothing needs you" only when nothing known is wrong and everything that matters has an answer. Otherwise
+it counts what needs you, or names what nobody could check. Something you may not see, turned off or did
+not set up is no alarm; its row says so.
+
 - **It does the step itself where omp lets it.** It asks first when a step opens your browser to sign in,
   writes files, spends a model turn, shares something, reconnects hepm or changes a setting other terminals
   use. Every question starts on Cancel. On an omp without the needed API it puts the command in the prompt
@@ -159,7 +165,7 @@ they never reconnect an MCP server, and the other rows stay usable meanwhile.
 - **No browser:** after you agree to a sign-in, or when a page you chose cannot open, the panel puts the
   address in your clipboard and says so. It uses this computer's own program (`pbcopy`, `wl-copy`, `xclip`,
   `xsel`, or `clip.exe` under WSL). Over SSH or without one it asks your terminal to copy; a terminal does not
-  confirm that, so the panel says "sent". `c` copies again. `a` shows the address alone on the screen, so
+  confirm that, so the panel says "sent". Inside tmux, tmux knows whether you are there over SSH. `c` copies again. `a` shows the address alone on the screen, so
   that you can select it in one piece. Opening or refreshing the panel never touches the clipboard.
 - **hepm:** signing in uses omp's own OAuth and brings the tools into the running session. The panel does
   this only for the server name and address the plugin ships. *Reconnect* and *Try again* restart the
@@ -216,21 +222,41 @@ Pi (1.5.2 or later) installs the repository itself as a Pi package; its root `pa
 pi install git:github.com/hepdevorg/hep-plugin
 ```
 
-The install follows `main`: `pi update --extensions` moves it to the latest commit, which
-is what you run when the plugin tells you a release is out. Use `/mcp` in Pi (the standalone
-`pi mcp` command does not load extensions) and `/mcp login hepm` if needed. Use `/skill:hep-setup`
-for the Gateway, Registry skills or Brain. After an extension change use `/reload` when idle,
-then `/login` for the `hep` provider and `/model` for selection. As in omp, hep's Gateway
-extension lists the models live, so there is no Model refresh.
+The install follows `main`. When the plugin says that a new version is out, run
+`pi update --extensions` in a terminal and restart Pi.
 
-Run `/hep` (`/hep-qa` on QA) for the same panel as omp. Pi gives extensions no way to test an MCP server
-or to sign in, so those two rows put `/mcp` or `/login` in the prompt; the Lesson row is omp's only. To
-reload Pi, press → on the Gateway row. After confirmation, an idle session reloads
-its extensions, refreshes the configured Gateway provider and waits up to five seconds for
-the catalog and hepm tools before showing the new session. If hepm takes longer, the row
-updates when discovery finishes. Check `/mcp` in the running session for disabled servers,
-file overrides, and authentication. Registry installs
-skills only, through hep's terminal picker.
+Run `/hep` (`/hep-qa` on QA) for the same panel as omp, without the Lesson row. Opening it makes no
+model request. It asks Pi to list your hepos models, which shows whether the Gateway sign-in works.
+With a workspace key, hep tries the key instead. Whatever nobody could check, the panel names instead of saying
+that nothing needs you. From there you can:
+
+- **hepm:** sign in or connect again. After your yes the panel runs Pi's own `/mcp login hepm` or
+  `/mcp reconnect hepm`, and only while Pi is idle. Pi does not tell extensions when a connection drops
+  later, so the row says when hepm last answered, and an hour later it counts as not checked. If you
+  reconnect while hepm has tools, Pi reports the result in its chat.
+- **Gateway:** set up hepos models, reload Pi and choose a model for this session. Pi gives extensions no
+  Gateway sign-in: the panel puts `/login hep` (`/login hep-qa-infra` on QA) in the prompt, and you press
+  Enter. With a workspace key it needs no sign-in. To use a hepos model in new sessions too, run `/model` and press Ctrl+S on it.
+- **Approvals, Decisions, Brain and Spend:** open their pages in your browser. Where none opens, the
+  address goes to your clipboard and `a` shows it.
+
+A reload waits up to five seconds for the models and hepm. If hepm takes longer, its row updates when
+it connects. In a terminal, `pi mcp` does not see hepm, because it loads no extensions. hepm in your own
+`mcp.json` takes precedence over the plugin's. Registry installs skills only, through hep's terminal
+picker. `/skill:hep-setup` does the same setup in the chat, with your model.
+
+To remove everything, first sign out inside Pi with `/mcp logout hepm` and `/logout` (choose hepos
+Gateway). Then quit Pi and run in a terminal:
+
+```sh
+hep uninstall gateway --harness pi --env prod
+hep uninstall registry --harness pi --env prod
+pi remove git:github.com/hepdevorg/hep-plugin
+```
+
+Skip what you never installed. On QA use `/mcp logout hepm-qa`, `--env qa` and
+`pi remove git:github.com/hepdevorg/hep-plugin@pi-qa`.
+`pi remove` alone leaves the Gateway extension and both sign-ins, so hepos models keep working.
 
 ### OpenCode
 
