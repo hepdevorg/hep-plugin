@@ -86,12 +86,13 @@ the requested access: `mcp` for registered servers, `mcp.read` and `mcp.write` f
 Never request Admin. If absent and approved, have the owner run in a private terminal:
 
 ```sh
-openclaw mcp add hepm --url https://gw.mcp.hep.dev/ --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --no-probe
+openclaw mcp add hepm --url https://gw.mcp.hep.dev/ --auth oauth --oauth-scope 'mcp mcp.read mcp.write' --transport streamable-http --no-probe
 openclaw mcp login hepm
 ```
 
 For an existing matching entry use only the login step when needed. Verify with
-`openclaw mcp doctor hepm`. Check exposure in the intended agent, not just the configuration.
+`openclaw mcp probe hepm`, which connects. `openclaw mcp doctor` reads only the settings. Check exposure
+in the intended agent, not just the configuration.
 Choose the intended workspace on the consent screen, then start a fresh session.
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
@@ -110,11 +111,16 @@ in a private terminal. Choose **one** credential source: a scoped `HEPOS_GATEWAY
 privately to the runtime, or explicit use of the CLI sign-in on a trusted single-owner machine.
 Never run a token helper, print secrets, or paste credentials into chat or project files.
 Use `openclaw hep doctor` for model-free checks. Do not send private commands to
-`openclaw tui --local` or an agent as chat messages: a model may receive them.
+`openclaw tui --local` or an agent as chat messages: a model may receive them. That chat has no `/skill`
+either: there the owner types `$hep-setup` or `$hep-doctor`.
 For CLI sign-in have the owner run
 `openclaw models auth login --provider hep --method hep-login --agent main`
 in a private interactive terminal. Replace `main` with the intended agent throughout. Check
 `openclaw models list --all --provider hep --refresh --agent main`.
+`--agent` alone does not keep keys for two workspaces apart: an agent can use the main agent's key. The owner
+names each agent's key and pins it, for an agent `two` with
+`openclaw models auth paste-api-key --provider hep --agent two --profile-id hep:two`, then
+`openclaw models auth order set --provider hep --agent two hep:two`.
 Use `/model hep/<full-model-id>` for the current session.
 Preserve the full model ID including slashes. Listing does not prove inference. Test a turn only
 with permission to incur a charge. If a CLI lacks support, offer an upgrade or a scoped key; never

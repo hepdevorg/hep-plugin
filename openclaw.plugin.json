@@ -1,7 +1,7 @@
 {
   "id": "hep",
   "name": "hepos (prod)",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "hepos Gateway models, workspace tools and skills for prod.",
   "categories": ["developer-tools"],
   "activation": { "onStartup": true },
