@@ -3,13 +3,19 @@ import { open } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import type { Gateway, Live, Mcp } from "./hub.ts";
+import type { Actions } from "./panel.ts";
+import { sessionUsage, type SessionRecords } from "./session-usage.ts";
+
 interface Model {
   provider: string;
   id: string;
+  name?: string;
 }
 
-interface Context {
+export interface PiContext {
   cwd: string;
+  sessionManager?: SessionRecords;
   isProjectTrusted?(): boolean;
   model?: Model;
   modelRegistry?: {
@@ -39,32 +45,26 @@ interface Host {
   getPendingNamespaces?(): readonly { namespace: Namespace; ready: Promise<void> }[];
   getAllTools?(): readonly { name: string; exposure: string; namespace?: Namespace }[];
   getActiveTools?(): readonly string[];
+  setModel?(model: Model): Promise<boolean>;
 }
 
-function gateway(ctx: Context, provider: string) {
-  const registry = ctx.modelRegistry;
-  const selected = ctx.model;
-  const gatewaySelected = selected?.provider === provider;
-  const gatewayLoaded = !!registry?.getProvider(provider);
-  let catalogSize = 0;
+function gateway(ctx: PiContext, provider: string): Gateway {
+  const registry = ctx.modelRegistry, selected = ctx.model;
+  const ours = selected?.provider === provider;
+  const slugs: string[] = [];
   let listed = false;
   for (const model of registry?.getAll() ?? []) {
     if (model.provider !== provider) continue;
-    catalogSize++;
+    slugs.push(model.id);
     if (model.id === selected?.id) listed = true;
   }
-  const model = !registry ? "Catalog unknown" : !gatewayLoaded ? "Provider not loaded"
-    : gatewaySelected && !listed ? "Selection not listed" : !catalogSize ? "No models listed"
-    : gatewaySelected ? "Gateway selected" : `${catalogSize} listed`;
-  const selection = gatewaySelected ? "Gateway selected" : selected ? "Other provider selected" : "No model selected";
   // This is Pi's credential snapshot, not a request for a key, token refresh or grant check.
   const auth = registry?.getProviderAuthStatus(provider);
-  const credential = !auth ? "Credential unknown" : auth.configured ? "Credential configured"
-    : auth.source === "stored" ? "Stored credential unresolved" : "No credential configured";
-  const catalog = registry ? `${catalogSize} listed` : "Catalog unknown";
-  const modelDetail = `${selection}. ${catalog}. ${credential}. Grant/turn unverified.`;
-  const gatewayAction = gatewayLoaded && auth && !auth.configured ? "login" as const : undefined;
-  return { model, modelDetail, gatewaySelected, gatewayLoaded, catalogSize, gatewayAction };
+  const count = slugs.length;
+  return {
+    id: selected?.id, slugs, model: selected && (selected.name || selected.id), provider: selected?.provider, ours, count, gone: ours && count > 0 && !listed,
+    state: !registry?.getProvider(provider) ? "missing" : auth && !auth.configured ? auth.source === "stored" ? "expired" : "signed_out" : count ? "ready" : "unreachable",
+  };
 }
 
 function normalized(name: string) {
@@ -94,7 +94,7 @@ async function fileEntry(directory: string, server: string) {
   }
 }
 
-async function override(ctx: Context, server: string) {
+async function override(ctx: PiContext, server: string) {
   const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
   const global = await fileEntry(dir.replace(/^~(?=\/|$)/, () => homedir()), server);
   if (!ctx.isProjectTrusted?.()) return global;
@@ -108,70 +108,39 @@ async function override(ctx: Context, server: string) {
   return { name: global.name, config: { ...global.config, ...config } };
 }
 
-function status(mcp: string, mcpDetail: string, state?: "ready" | "blocked") {
-  return { mcp, mcpDetail, mcpReady: state === "ready", mcpBlocked: state === "blocked" };
-}
-
-async function hepm(host: Host, ctx: Context, server: string, url: string, conflict: boolean) {
-  if (process.argv.includes("--no-mcp")) {
-    return { ...status("MCP disabled", "This session started with --no-mcp. Start Pi without it to use hepm.", "blocked"), mcpDisabled: true };
-  }
-  if (conflict) {
-    return status("Namespace conflict", "Another extension owns this namespace. Review /mcp before signing in.", "blocked");
-  }
+async function hepm(host: Host, ctx: PiContext, server: string, url: string, conflict: boolean): Promise<Mcp> {
+  if (process.argv.includes("--no-mcp")) return { state: "off", why: "This session started with --no-mcp. Start Pi without it to use hepm." };
+  if (conflict) return { state: "other" };
   const file = await override(ctx, server).catch(() => null);
-  if (file === null) {
-    return status("Config uncertain", "Cannot rule out an mcp.json override. Check the source in /mcp.", "blocked");
-  }
+  // An mcp.json that cannot be read may still redirect the name.
+  if (file === null) return { state: "other" };
   const name = normalized(server);
   const entry = file ?? host.getMcpServers?.().find((entry) => normalized(entry.name) === name);
-  if (!entry) return status("Not registered", "Check /mcp for the server and its source in this session.", "blocked");
+  if (!entry) return { state: "off", why: "Pi has not registered it in this session." };
   const config = entry.config;
-  if (config?.enabled === false) {
-    return status("Server disabled", file ? "Disabled in mcp.json. Review the file override in /mcp." : "Review the server in /mcp.", "blocked");
-  }
-  if (entry.name !== server || config?.url !== url || config.auth || config.headers || config.oauth) {
-    return status(file ? "File override" : "Namespace conflict",
-      "The server name, endpoint or auth may differ. Inspect /mcp before signing in.", "blocked");
-  }
+  if (config?.enabled === false) return { state: "off", why: file ? "mcp.json turns it off." : "Pi has it turned off." };
+  if (entry.name !== server || config?.url !== url || config.auth || config.headers || config.oauth) return { state: "other" };
   const namespace = `mcp__${name}`;
   const matches = (ns: Namespace) => ns.name === namespace && (!ns.aliases || ns.aliases.includes(server));
-  const source = file ? "mcp.json override. " : "";
   const pending = host.getPendingNamespaces?.().find(entry => matches(entry.namespace));
-  if (pending) {
-    return { ...status("Connecting", `${source}Pi is discovering tools. Check /mcp after discovery finishes.`),
-      mcpPending: pending.ready };
-  }
-  // A tool can stay registered after a disconnect. Hidden also covers tools
-  // withdrawn by a server or disabled for this session. Only /mcp knows why.
+  if (pending) return { state: "connecting", pending: pending.ready };
+  // A tool can stay registered after a disconnect, so Pi's list is not proof of a connection.
   const active = host.getActiveTools?.();
-  let hidden = false;
-  let inactive = false;
+  let tools = 0, hidden = 0;
   for (const tool of host.getAllTools?.() ?? []) {
     if (!tool.namespace || !matches(tool.namespace) || !tool.name.startsWith(`${namespace}__`)) continue;
-    if (tool.exposure === "hidden") {
-      hidden = true;
-      continue;
-    }
     const indirect = tool.exposure === "codemode" || tool.exposure === "deferred";
-    const route = active?.includes(tool.name) ? "Active tools"
-      : indirect && active?.includes("codemode") ? "Tools via Code Mode"
-      : indirect && active?.includes("tool_search") ? "Tools via search" : undefined;
-    if (route) return status(route, `${source}Tools discovered. Connection and workspace unverified. See /mcp.`, "ready");
-    inactive = true;
+    if (tool.exposure !== "hidden" && (active?.includes(tool.name) || (indirect && (active?.includes("codemode") || active?.includes("tool_search"))))) tools++;
+    else hidden++;
   }
-  if (inactive && active) {
-    return status("Tools inactive", `${source}Review active tools, Code Mode and tool search in /mcp.`, "blocked");
-  }
-  if (hidden || config.exposure === "hidden") {
-    return status("Hidden or disabled", `${source}Review server state and tool exposure in /mcp.`, "blocked");
-  }
-  return status("Registered", `${source}Check /mcp for discovery, sign-in or disabled tools. Grant unknown.`);
+  if (tools) return { state: "unknown", why: `${tools} tools listed, not tested` };
+  if (hidden || config.exposure === "hidden") return { state: "off", why: "Pi hides its tools in this session." };
+  return { state: "unknown" };
 }
 
 // Pi registers the provider before restoring its catalog and exposes a separate
 // readiness promise for each MCP namespace. Only the confirmed reload waits.
-async function settleReload(host: Host, ctx: Context, provider: string, server: string, conflict: boolean, reload: AbortSignal) {
+async function settleReload(host: Host, ctx: PiContext, provider: string, server: string, conflict: boolean, reload: AbortSignal) {
   reload.throwIfAborted();
   const signal = AbortSignal.any([reload, AbortSignal.timeout(5000)]);
   const registry = ctx.modelRegistry;
@@ -188,9 +157,20 @@ async function settleReload(host: Host, ctx: Context, provider: string, server: 
   reload.throwIfAborted();
 }
 
-export async function readLive(host: Host, ctx: Context, provider: string, server: string, url: string, conflict: boolean,
-  reload?: AbortSignal) {
-  if (reload) await settleReload(host, ctx, provider, server, conflict, reload);
-  const mcp = await hepm(host, ctx, server, url, conflict);
-  return { ...mcp, ...gateway(ctx, provider) };
+export function piActions(host: Host, provider: string, server: string, url: string, conflict: boolean): Actions<PiContext> {
+  return {
+    async live(ctx, reload): Promise<Live> {
+      if (reload) await settleReload(host, ctx, provider, server, conflict, reload);
+      return { mcp: await hepm(host, ctx, server, url, conflict), gateway: gateway(ctx, provider) };
+    },
+    // Pi gives extensions no MCP test and no sign-in, so those rows prepare its commands.
+    can: ctx => ({ mcp: false, gatewayRefresh: ctx.modelRegistry?.refresh !== undefined, gatewaySignIn: false, models: host.setModel !== undefined }),
+    async refreshModels(ctx, signal) { await ctx.modelRegistry?.refresh?.({ providers: [provider], signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) }).catch(() => {}); },
+    session: ctx => sessionUsage(ctx.sessionManager, provider),
+    models: ctx => (ctx.modelRegistry?.getAll() ?? []).filter(m => m.provider === provider).map(m => ({ id: m.id, name: m.name || m.id })),
+    async useModel(ctx, id) {
+      const model = ctx.modelRegistry?.getAll().find(m => m.provider === provider && m.id === id);
+      return model !== undefined && await host.setModel!(model);
+    },
+  };
 }

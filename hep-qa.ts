@@ -5,9 +5,9 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
+import { piActions, type PiContext } from "./scripts/pi-live.ts";
 import { registerPanel, type PanelContext, type PanelHost } from "./scripts/panel.ts";
-import { readLive } from "./scripts/pi-live.ts";
-type LiveContext = PanelContext & SessionContext & Parameters<typeof readLive>[1];
+type LiveContext = PanelContext & SessionContext & PiContext;
 
 interface ExecResult {
   stdout: string;
@@ -20,7 +20,9 @@ interface SessionContext {
   sessionManager: { getBranch(): readonly { type: string }[] };
   cwd: string;
   agent?: { kind: string };
-  ui: { notify(message: string, level: "info" | "warning" | "error"): void };
+  ui: {
+    notify(message: string, level: "info" | "warning" | "error"): void;
+  };
 }
 
 interface Message {
@@ -36,7 +38,7 @@ interface AgentStart {
   systemPromptOptions: { sections: Record<string, string> };
 }
 
-type LiveHost = Parameters<typeof readLive>[0];
+type LiveHost = Parameters<typeof piActions>[0];
 interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_shutdown", handler: () => void): void;
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
@@ -51,11 +53,9 @@ const script = fileURLToPath(new URL("./scripts/session-start", import.meta.url)
 const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
 const dataDir = join(stateHome, "hep-plugin", "pi-hep-qa");
 
-// The Brain line, as src/scripts/brain-line words it for the other harnesses. It comes last in a long
-// system prompt of headed rules, of which omp's send the agent straight to the files a request
-// names and to execute nothing for a question. So it has a heading, says MUST and that recall only
-// reads, and shares the first batch with those files.
-function brainLine(cwd: string): string | undefined {
+// The checkout's Brain project. Without .brain.yaml there is none; an unreadable file or an invalid
+// slug leaves it out.
+function brainConfig(cwd: string): { project?: string } | undefined {
   let root = cwd;
   while (!existsSync(join(root, ".git"))) {
     if (root === dirname(root)) return;
@@ -64,16 +64,26 @@ function brainLine(cwd: string): string | undefined {
   const file = join(root, ".brain.yaml");
   if (!existsSync(file)) return;
   // The repository's own text: take nothing from it but a valid project slug.
-  let project: string | undefined;
   try {
     const stat = statSync(file);
     if (stat.isFile() && stat.size <= 16 * 1024) {
       const row = /^project:.*$/m.exec(readFileSync(file, "utf8"))?.[0] ?? "";
-      project = /^project:\s*(["']?)([a-z0-9][a-z0-9-]{0,62})\1\s*(?:\s#.*)?$/.exec(row)?.[2];
+      return { project: /^project:\s*(["']?)([a-z0-9][a-z0-9-]{0,62})\1\s*(?:\s#.*)?$/.exec(row)?.[2] };
     }
   } catch {
-    // Unreadable: the line goes without a project.
+    // Unreadable.
   }
+  return {};
+}
+
+// The Brain line, as src/scripts/brain-line words it for the other harnesses. It comes last in a long
+// system prompt of headed rules, of which omp's send the agent straight to the files a request
+// names and to execute nothing for a question. So it has a heading, says MUST and that recall only
+// reads, and shares the first batch with those files.
+function brainLine(cwd: string): string | undefined {
+  const config = brainConfig(cwd);
+  if (!config) return;
+  const { project } = config;
   const hep = (process.env.PATH ?? "").split(delimiter).some((directory) => directory && existsSync(join(directory, "hep"))) ? "hep"
     : existsSync(join(homedir(), ".local", "bin", "hep")) ? "~/.local/bin/hep" : undefined;
   return `# hepos Brain (qa)
@@ -166,11 +176,12 @@ export default function hepSessionStart(host: HostAPI): void {
   const key = Symbol.for("hep-qa.pi.reload");
   const runtime = globalThis as typeof globalThis & { [key]?: WeakSet<object> };
   const reloads = runtime[key] ??= new WeakSet<object>();
-  const observe = (ctx: LiveContext, reload?: AbortSignal) =>
-    readLive(host, ctx, "hep-qa-infra", "hepm-qa", "https://gw.mcp.qa.hep.dev/", conflict ?? false, reload);
-  const panel = registerPanel(host, "hep-qa", {
+  const panel = registerPanel<LiveContext>(host, "hep-qa", {
     harness: "pi", environment: "qa", server: "hepm-qa", provider: "hep-qa-infra",
-  }, observe, measure, ctx => reloads.add(ctx.sessionManager));
+  }, piActions(host, "hep-qa-infra", "hepm-qa", "https://gw.mcp.qa.hep.dev/", conflict ?? false), measure, {
+    beforeReload: ctx => reloads.add(ctx.sessionManager),
+    project: cwd => brainConfig(cwd)?.project,
+  });
   host.on("session_shutdown", () => { ++session; panel.reset(); });
   const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();
