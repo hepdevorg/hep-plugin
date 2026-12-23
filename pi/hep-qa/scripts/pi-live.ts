@@ -28,6 +28,8 @@ export interface PiContext {
     getProvider(provider: string): unknown;
     getProviderAuthStatus(provider: string): { configured: boolean; source?: string };
     getAll(): readonly Model[];
+    // What an extension registered. hep's lists the models; a provider with a key has nothing to list with.
+    getRegisteredProviderConfig?(provider: string): { refreshModels?: unknown } | undefined;
     refresh?(options: { providers: string[]; signal: AbortSignal }): Promise<{ aborted: boolean; errors: ReadonlyMap<string, Error> }>;
   };
 }
@@ -63,8 +65,9 @@ type Tried = Pick<Gateway, "state" | "why">;
 function failure(error: Error): Tried {
   const said = `${error.message} ${error.cause instanceof Error ? error.cause.message : ""}`, status = /\bHTTP (\d{3})\b/.exec(said)?.[1];
   if (status === "401" || /sign-in has ended|sign in again/.test(said)) return { state: "expired" };
+  if (/time(?:d )?out/i.test(said)) return late;
   if (status === "403") return { state: "failed", why: "this account may not list its models" };
-  if (status?.startsWith("5") || status === "429" || /could not (?:reach|read)|time(?:d )?out|fetch failed|ECONN|ENOTFOUND/i.test(said)) return { state: "unreachable" };
+  if (status?.startsWith("5") || status === "429" || /could not (?:reach|read)|fetch failed|ECONN|ENOTFOUND/i.test(said)) return { state: "unreachable" };
   return { state: "failed", why: "hepos gave an answer that Pi could not use" };
 }
 
@@ -95,6 +98,7 @@ function gateway(ctx: PiContext, provider: string, tried: Tried | undefined, sel
     ...(!registry?.getProvider(provider) ? { state: "missing" } : auth && !auth.configured ? { state: auth.source === "stored" ? "expired" : "signed_out" } : stored()),
   };
 }
+const limit = 10_000, late: Tried = { state: "unchecked", why: "hepos did not answer in time. Press r to try again." };
 const testable = (ctx: PiContext) => ctx.modelRegistry?.refresh !== undefined && process.env.PI_OFFLINE === undefined;
 
 function normalized(name: string) {
@@ -227,23 +231,26 @@ export function piActions(host: Host, provider: string, server: string, url: str
   function list({ modelRegistry: registry, cwd }: PiContext): Promise<Tried> {
     const attempt = async (last: boolean): Promise<Tried> => {
       const started = Date.now();
-      const { aborted, errors } = await registry!.refresh!({ providers: [provider], signal: AbortSignal.timeout(10_000) });
-      if (aborted) return { state: "unreachable" };
+      const { aborted, errors } = await registry!.refresh!({ providers: [provider], signal: AbortSignal.timeout(limit) });
+      if (aborted) return late;
       if (errors.has(provider)) return failure(errors.get(provider)!);
-      // Pi says the same nothing after a new list, after a refresh that another one replaced, and with a key, for which
-      // it lists nothing. hep's extension notes each list that it got.
-      const { checks } = await diagnose({ harness: "pi", environment }, cwd, AbortSignal.timeout(5000)), note = checks.get("gateway.catalog");
-      const fresh = note?.age_seconds !== undefined && note.age_seconds * 1000 <= Date.now() - started + 1000;
-      if (fresh && (note.reason === "reported_models_listed" || note.reason === "reported_empty_catalog")) return { state: "ready" };
-      return note?.source === "extension_report" && !last ? attempt(true) : { state: "unchecked" };
+      // Pi says the same nothing after a new list and after a refresh that another one replaced. hep's extension notes
+      // each list, so an older note or a failure means the latter. A doctor that does not answer takes nothing back.
+      const { checks } = await diagnose({ harness: "pi", environment }, cwd, AbortSignal.timeout(2000)), note = checks.get("gateway.catalog");
+      if (note?.age_seconds === undefined || (note.reason !== "reported_catalog_failure" && note.age_seconds * 1000 <= Date.now() - started + 1000)) return { state: "ready" };
+      return last ? { state: "unchecked" } : attempt(true);
     };
+    if (registry?.getRegisteredProviderConfig?.(provider)?.refreshModels === undefined) return Promise.resolve({ state: "unchecked" });
     return listing ??= attempt(false).catch(failure).finally(() => { listing = undefined; });
   }
   async function refreshModels(ctx: PiContext, signal: AbortSignal) {
     if (!testable(ctx)) return;
     const { promise, resolve } = Promise.withResolvers<undefined>(), stop = () => resolve(undefined);
     signal.addEventListener("abort", stop, { once: true });
-    const result = await Promise.race([list(ctx), promise]);
+    // The list goes on. The person does not wait for it any longer.
+    const timer = setTimeout(() => given(late), limit), { promise: waited, resolve: given } = Promise.withResolvers<Tried>();
+    const result = await Promise.race([list(ctx), promise, waited]);
+    clearTimeout(timer);
     signal.removeEventListener("abort", stop);
     if (!result || signal.aborted) return;
     tried = result;
@@ -254,12 +261,12 @@ export function piActions(host: Host, provider: string, server: string, url: str
   // confirmed reload waits for both.
   async function settle(ctx: PiContext, reload: AbortSignal) {
     reload.throwIfAborted();
-    const limit = AbortSignal.any([reload, AbortSignal.timeout(5000)]), { pending } = watch();
+    const enough = AbortSignal.any([reload, AbortSignal.timeout(5000)]), { pending } = watch();
     const { promise, resolve } = Promise.withResolvers<void>(), stop = () => resolve();
-    limit.addEventListener("abort", stop, { once: true });
+    enough.addEventListener("abort", stop, { once: true });
     const { modelRegistry: registry } = ctx;
     await Promise.race([Promise.allSettled([registry?.getProvider(provider) && registry.getProviderAuthStatus(provider).configured && refreshModels(ctx, reload), pending]), promise]);
-    limit.removeEventListener("abort", stop);
+    enough.removeEventListener("abort", stop);
     reload.throwIfAborted();
   }
   const live = async (ctx: PiContext): Promise<Live> => ({ mcp: await hepm(host, ctx, server, url, conflict, watch), gateway: gateway(ctx, provider, tried, picked.get(ctx)) });

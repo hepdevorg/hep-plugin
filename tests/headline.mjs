@@ -1,7 +1,8 @@
 // The headline's rule, as a table over every row, what can be known about it, and the three harnesses.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describe } from "../src/scripts/hub.ts";
+import { describe, gatewayStates, mcpStates, patience, readOverview, sectionStates } from "../src/scripts/hub.ts";
+import { facts } from "../src/scripts/report.ts";
 
 const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", beta = "99999999-1111-2222-3333-bbbbbbbbbbbb", hour = 3_600_000, now = 100 * hour;
 const ok = (reason, more) => ({ state: "ok", reason, ...more }), bad = (reason, more) => ({ state: "failed", reason, ...more });
@@ -24,6 +25,7 @@ const healthy = harness => ({
 const labels = { spend: "Spend", approvals: "Approvals", todo: "Decisions", brain: "Brain", workspace: "Workspace", gateway: "Gateway", hepm: "hepm", registry: "Registry" };
 const mcp = value => s => { s.live.mcp = value; }, gateway = value => s => { Object.assign(s.live.gateway, value); }, check = (id, value) => s => { value ? s.report.checks.set(id, value) : s.report.checks.delete(id); };
 const section = (id, value) => s => { s.overview[id] = value; }, probe = value => s => { gateway({ state: "unchecked" })(s); s.overview.spending = { state: "unsupported" }; check("gateway.session", value)(s); check("gateway.catalog", value)(s); };
+const budgets = (...list) => section("spending", { state: "ok", today: 1, month: 2, budgets: list.map(b => ({ name: "x", least: false, ...b })) });
 const elsewhere = [undefined, "unavailable", "signed_out", "unsupported"];
 const differs = state => ({ state, reason: state === "ok" ? "authenticated" : "last_catalog_workspace", workspace_id: beta });
 
@@ -41,7 +43,7 @@ const table = [
   ["gateway", "in use, nobody tried", probe(undefined), "unchecked"], ["gateway", "a stored key", probe(ok("key_present")), "unchecked"], ["gateway", "being tried", s => { probe(ok("key_present"))(s); s.probing = true; }, "checking"],
   ["gateway", "tried, models listed", probe(ok("models_listed")), "fine"], ["gateway", "tried, no models", probe(ok("empty")), "needs"], ["gateway", "tried, refused", probe(bad("credential_refused")), "needs"],
   ["gateway", "tried, no key", probe(bad("missing_key")), "needs"], ["gateway", "tried, denied", probe(bad("permission_denied")), "needs"], ["gateway", "tried, no answer", probe({ state: "unavailable", reason: "service_unreachable" }), "needs"],
-  ["gateway", "tried too late", probe({ state: "unavailable", reason: "probe_timeout" }), "needs"], ["gateway", "nothing to try with", probe({ state: "unavailable", reason: "no_cached_access" }), "unchecked"],
+  ["gateway", "tried too late", probe({ state: "unavailable", reason: "probe_timeout" }), "unchecked"], ["gateway", "nothing to try with", probe({ state: "unavailable", reason: "no_cached_access" }), "unchecked"],
 
   ...["ok", "unknown", "stale"].map(state => ["workspace", `the Gateway in another one, ${state}`, check("gateway.workspace", differs(state)), "fine"]),
   ["workspace", "switching", s => { s.switching = true; }, "checking"], ["workspace", "signed out", check("cli.session", bad("signed_out")), "needs"],
@@ -55,9 +57,18 @@ const table = [
   ["brain", "not set up", check("brain.config", { state: "skipped", reason: "not_configured" }), "fine"], ["brain", "no repository", check("brain.config", { state: "unavailable", reason: "no_accessible_checkout" }), "fine"],
   ["brain", "broken file", check("brain.config", bad("invalid_configuration")), "needs"], ["brain", "no answer about the checkout", check("brain.config"), "unchecked"], ["brain", "no guidance yet", check("brain.render", { state: "skipped", reason: "no_managed_block" }), "fine"],
   ["brain", "no such project", section("brain", { state: "ok", entries: 1, project: { slug: "x", exists: false } }), "needs"], ["brain", "ok without a count", section("brain", { state: "ok" }), "unchecked"],
+  ["brain", "a project hep could not look up", section("brain", { state: "ok", entries: 1, project: { slug: "x" } }), "unchecked"],
   ["approvals", "waiting", section("approvals", { state: "ok", waiting: 2, items: [] }), "needs"], ["approvals", "ok without a count", section("approvals", { state: "ok", items: [] }), "unchecked"],
   ["todo", "for the person", section("todo", { state: "ok", decisions: 1, all: false, items: [] }), "needs"], ["todo", "for the workspace", section("todo", { state: "ok", decisions: 1, all: true, items: [] }), "fine"],
   ["todo", "ok without a count", section("todo", { state: "ok", items: [] }), "unchecked"], ["spend", "ok without an amount", section("spending", { state: "ok", budgets: [] }), "unchecked"],
+  ["spend", "only requests without a price", section("spending", { state: "ok", budgets: [], unpriced: 3 }), "fine"], ["spend", "some requests without a price", section("spending", { state: "ok", budgets: [], month: 2, unpriced: 3 }), "fine"],
+  ["spend", "an own budget with unknown use", budgets({ own: true, limit: 100 }), "fine"], ["spend", "a shared budget at 99%", budgets({ own: false, used: 99 }), "fine"],
+  ["spend", "a shared budget used up", budgets({ own: false, used: 100 }, { own: true, used: 45 }), "fine", "A shared budget is used up"],
+  ["spend", "an own budget used up", budgets({ own: false, used: 100 }, { own: true, used: 100 }), "fine", "Your limit is reached"], ["spend", "close to an own budget", budgets({ own: true, used: 80 }), "fine", "Close to your limit"],
+  // The person changed what hep wrote. With an answer over it that is a fact on the row.
+  ["gateway", "changed settings, no answer", s => { probe({ state: "skipped", reason: "configuration_unconfirmed" })(s); check("gateway.config", bad("configuration_changed"))(s); }, "unchecked"],
+  ["gateway", "changed settings, spending answers", s => { gateway({ state: "unchecked" })(s); check("gateway.config", bad("configuration_changed"))(s); check("gateway.session", { state: "skipped", reason: "configuration_unconfirmed" })(s); }, "fine"],
+  ["gateway", "changed settings, models listed", s => { gateway({ state: "ready" })(s); check("gateway.config", bad("configuration_changed"))(s); }, "fine"],
   // A section that did not come, did not answer, is out of reach for this person, or that hepos does not have yet.
   ...["spend", "approvals", "todo", "brain"].flatMap(row => elsewhere.map((state, i) => [row, state ?? "missing from the answer", section(row === "spend" ? "spending" : row, state && { state }), ["unchecked", "unchecked", "unavailable", "unavailable"][i]])),
 ];
@@ -69,16 +80,16 @@ for (const harness of Object.keys(targets)) {
     assert.deepEqual([headline, tone, items.filter(item => item.health !== "fine")], ["Nothing needs you", "ok", []]);
   });
   test(`every row stands where the table says, and the headline follows, in ${harness}`, () => {
-    for (const [row, known, change, health] of table) {
+    for (const [row, known, change, health, own] of table) {
       const state = healthy(harness);
       change(state);
       // Spending proves Claude Code's Gateway. Without it, something else has to.
       if (row === "spend" && harness === "claude-code") state.live.gateway.state = "ready";
       const { headline, items } = describe(state), item = items.find(i => i.id === row), others = items.filter(i => i.id !== row && !["fine", "unavailable"].includes(i.health));
       assert.equal(item?.health, health, `${row}, ${known}`);
-      if (others.length === 0) assert.equal(headline, says(row, health), `${row}, ${known}`);
+      if (others.length === 0) assert.equal(headline, own ?? says(row, health), `${row}, ${known}`);
       else assert.notEqual(headline, "Nothing needs you", `${row}, ${known}`);
-      if (health !== "needs") assert.ok(!["warn", "bad"].includes(item.tone), `${row}, ${known}: no alarm on a row that needs nothing`);
+      if (health !== "needs" && !own) assert.ok(!["warn", "bad"].includes(item.tone), `${row}, ${known}: no alarm on a row that needs nothing`);
       if (health !== "fine") assert.notEqual(item.tone, "ok", `${row}, ${known}: not green`);
     }
   });
@@ -91,6 +102,87 @@ for (const harness of Object.keys(targets)) {
     for (const part of ["report", "overview"]) assert.equal(describe({ ...healthy(harness), [part]: undefined }).headline, "Checking…");
   });
 }
+
+// Every fact that report.ts takes from hep, and where it puts a row: [row, health], alone in a state that shows it. A
+// new reason without a decision here fails. A string says why no row uses the check.
+const native = "only the running harness knows it, and live says it";
+const gone = s => { s.overview.workspace = undefined; }, unset = gateway({ state: "missing", ours: false }), tries = probe(undefined);
+const decisions = {
+  "cli.session": { setup: gone, row: "workspace", credential_present: "unchecked", credential_unreadable: "needs", signed_out: "needs" },
+  "cli.workspace": { setup: gone, row: "workspace", probe_not_requested: "unchecked", no_cli_session: "unchecked", no_cached_access: "unchecked", session_changed: "unchecked", probe_timeout: "unchecked", credential_refused: "needs", permission_denied: "needs",
+    workspace_unconfirmed: "unchecked", service_unreachable: "unchecked", unsupported_by_service: "unchecked", authenticated: "unchecked", invalid_origin: "unchecked", ambiguous_workspace: "unchecked" },
+  "cli.product.gateway": "the overview says what this person may use", "cli.product.hepm": "the overview says what this person may use", "cli.product.registry": "the overview says what this person may use", "cli.product.brain": "the overview says what this person may use",
+  "plugin.registration": "the panel runs, so the plugin does", "plugin.loaded": native,
+  "gateway.config": { setup: unset, row: "gateway", manifest_unreadable: "unchecked", install_incomplete: "needs", different_config_root: "fine", configuration_changed: "fine", not_installed: "fine", configured: "needs" },
+  "gateway.provider": native, "gateway.selection": native, "gateway.turn": "hep never asks a model",
+  "gateway.session": "gateway.catalog says the same or more", "gateway.comparison": "gateway.workspace says which one",
+  "gateway.workspace": { row: "workspace", last_catalog_workspace: "fine", authenticated: "fine", rest: "fine" },
+  "gateway.catalog": { setup: tries, row: "gateway", models_listed: "fine", empty: "needs", missing_key: "needs", invalid_key: "needs", credential_refused: "needs", no_cli_session: "needs", permission_denied: "needs", catalog_refused: "needs", service_unreachable: "needs",
+    probe_timeout: "unchecked", probe_not_requested: "unchecked", no_cached_access: "unchecked", session_changed: "unchecked", workspace_unconfirmed: "unchecked", unsupported_by_service: "unchecked", requires_running_harness: "unchecked",
+    configuration_unconfirmed: "unchecked", unknown_auth_mode: "unchecked", credential_unreadable: "unchecked", key_changed: "unchecked", invalid_report: "unchecked", no_report: "unchecked", invalid_report_time: "unchecked",
+    reported_catalog_failure: "unchecked", reported_models_listed: "unchecked", reported_empty_catalog: "unchecked", no_signed_in_report: "unchecked", awaiting_catalog_report: "unchecked" },
+  "hepm.stdio": native, "hepm.registration": native, "hepm.session": native, "hepm.workspace": native, "hepm.discovery": native, "hepm.read": native,
+  "registry.installs": { row: "registry", manifest_unreadable: "unchecked", install_incomplete: "needs", empty: "fine", installed: "fine" }, "registry.loaded": native,
+  "brain.config": { row: "brain", no_accessible_checkout: "fine", checkout_unreadable: "unchecked", not_configured: "fine", invalid_configuration: "needs", configured: "fine" },
+  "brain.render": { row: "brain", configuration_unconfirmed: "unchecked", output_unreadable: "unchecked", invalid_managed_block: "needs", no_managed_block: "fine", managed_block_present: "fine" },
+  "brain.access": "asking before a read is the person's choice", "brain.loaded": native,
+};
+test("every reason hep can give has a decision, and the row follows it", () => {
+  assert.deepEqual(Object.keys(decisions).sort(), Object.keys(facts).sort());
+  for (const [id, list] of Object.entries(facts)) {
+    const { row, setup, rest, ...by } = decisions[id];
+    if (row === undefined) continue;
+    const reasons = new Set(list.map(([, reason]) => reason));
+    for (const [state, reason, source] of list) {
+      assert.ok(by[reason] ?? rest, `${id}: ${reason} has no decision`);
+      for (const harness of Object.keys(targets)) {
+        const now = healthy(harness);
+        setup?.(now);
+        now.report.checks.set(id, { state, reason, source });
+        const { headline, items } = describe(now), item = items.find(i => i.id === row), health = by[reason] ?? rest;
+        assert.equal(item.health, health, `${id}: ${state} ${reason} in ${harness}`);
+        assert.equal(headline === "Nothing needs you", health === "fine", `${id}: ${state} ${reason} in ${harness}, ${headline}`);
+      }
+    }
+    assert.deepEqual(Object.keys(by).filter(reason => !reasons.has(reason)), [], `${id}: decisions for reasons that hep cannot give`);
+  }
+});
+test("the table above has every row, and every state that a harness or a section can have", () => {
+  const rows = describe(healthy("omp")).items.map(item => item.id), changed = table.map(([row, , change]) => { const state = healthy("omp"); change(state); return { row, state }; });
+  assert.deepEqual([...new Set([...rows, "todo"])].filter(id => !table.some(([row]) => row === id)), []);
+  const seen = pick => new Set(changed.map(({ row, state }) => pick(row, state)));
+  assert.deepEqual(mcpStates.filter(state => !seen((row, s) => row === "hepm" && s.live.mcp.state).has(state)), []);
+  assert.deepEqual(gatewayStates.filter(state => !seen((row, s) => row === "gateway" && s.live.gateway.state).has(state)), []);
+  for (const [row, id] of [["spend", "spending"], ["approvals", "approvals"], ["todo", "todo"], ["brain", "brain"]]) {
+    assert.deepEqual(sectionStates.filter(state => !seen((r, s) => r === row && s.overview?.[id]?.state).has(state)), [], row);
+  }
+});
+test("nobody waits for ever: what still has no answer after twelve seconds is named", () => {
+  const state = healthy("pi");
+  mcp({ state: "connecting" })(state); gateway({ state: "pending" })(state);
+  assert.equal(describe({ ...state, since: now - patience + 1 }).headline, "Checking…");
+  assert.equal(describe({ ...state, since: now - patience }).headline, "Not checked: Gateway, hepm");
+  assert.notEqual(describe({ ...healthy("pi"), overview: undefined, since: now - patience }).headline, "Checking…");
+});
+test("an answer of hep keeps what it leaves open: a project it could not look up, an own budget without a share", () => {
+  const { brain, spending } = readOverview(JSON.stringify({ schema: "hep.overview/v1", env: "prod", brain: { state: "ok", entries: 1, project: { slug: "x" } },
+    spending: { state: "ok", budgets: [{ name: "Yours", kind: "own", period: "month", limit_usd: "100", unpriced_requests: 3 }, { name: "Shared", kind: "shared" }] } }), "prod", 0);
+  assert.deepEqual(brain.project, { slug: "x", exists: undefined });
+  assert.deepEqual(spending.budgets.map(b => [b.own, b.used, b.limit]), [[true, undefined, 100]]);
+  const state = healthy("omp"); state.overview.spending = spending;
+  assert.equal(describe(state).items[0].spending.budgets[0].text.at(-2), "use not known of $100.00");
+});
+test("changed settings say so, with the command that puts them back", () => {
+  for (const harness of Object.keys(targets)) {
+    const state = healthy(harness);
+    gateway({ state: "unchecked" })(state); check("gateway.session", { state: "skipped", reason: "configuration_unconfirmed" })(state); check("gateway.config", bad("configuration_changed"))(state);
+    const row = () => describe(state).items.find(i => i.id === "gateway");
+    assert.match(row().detail, /settings changed since hep installed them/);
+    assert.match(row().facts.join("\n"), new RegExp(`hep install gateway --harness ${harness} --env prod.* --force`));
+    state.overview.spending = { state: "unsupported" };
+    assert.match(row().detail, /--force/);
+  }
+});
 test("a new row that does not say where it stands is named as not checked", () => {
   const row = { id: "new", label: "New row", value: "All good", tone: "ok", group: "connections", detail: "" };
   assert.equal(describe({ ...healthy("omp"), extra: row }).headline, "Not checked: New row");

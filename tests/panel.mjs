@@ -124,9 +124,9 @@ test("an older hep shows the panel without the overview and still checks the wor
   f.press("esc"); await done;
 });
 
-const checked = { status: "ok", checks: new Map([["brain.config", { state: "ok", reason: "configured" }], ["registry.installs", { state: "ok", reason: "empty" }]]) };
+const checked = { status: "ok", checks: new Map([["brain.config", { state: "ok", reason: "configured" }], ["brain.render", { state: "ok", reason: "managed_block_present" }], ["registry.installs", { state: "ok", reason: "empty" }]]) };
 const hub = (more = {}, state = {}) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: checked, overview: readOverview(JSON.stringify(overview(more)), "qa", 0), ...state });
-const spending = (used, more) => ({ spending: { state: "ok", today_usd: "1.23", month_usd: "45.6", budgets: [{ name: "Shared", kind: "shared", period: "week", used_percent: 100 }, { name: "Yours", kind: "own", period: "month", used_percent: used, limit_usd: "100", resets_at: "2027-01-01T00:00:00Z" }], ...more } });
+const spending = (used, more, shared = 60) => ({ spending: { state: "ok", today_usd: "1.23", month_usd: "45.6", budgets: [{ name: "Shared", kind: "shared", period: "week", used_percent: shared }, { name: "Yours", kind: "own", period: "month", used_percent: used, limit_usd: "100", resets_at: "2027-01-01T00:00:00Z" }], ...more } });
 
 test("spending is always the first row, and focus starts on what needs the person", async t => {
   assert.deepEqual([hub().items[0].id, hub().start], ["spend", "approvals"]);
@@ -148,8 +148,13 @@ test("near and over the budget the spending itself warns, without counting as a 
   for (const used of [80, 99]) assert.deepEqual(says(used), ["warn", "warn", "Close to your monthly limit"]);
   for (const used of [100, 130]) assert.deepEqual(says(used), ["bad", "bad", "Your monthly limit is reached"]);
   assert.equal(hub(spending(100)).headline, "1 thing needs you", "a repair still comes first");
-  // A shared budget at 100% is not this person's limit.
-  assert.equal(hub({ ...spending(10), ...quiet }).headline, "Nothing needs you");
+  // At a shared limit requests can be refused too. The person's own limit comes first.
+  const shared = hub({ ...spending(10, {}, 100), ...quiet });
+  assert.deepEqual([shared.items[0].tone, shared.headline, shared.start], ["warn", "A shared budget is used up", "spend"]);
+  assert.match(shared.items[0].value, /A shared budget is used up$/);
+  assert.equal(shared.items[0].spending.budgets[0].label, "Shared budget");
+  assert.equal(hub({ ...spending(100, {}, 100), ...quiet }).headline, "Your monthly limit is reached");
+  assert.equal(hub({ ...spending(10, {}, 99), ...quiet }).headline, "Nothing needs you");
 });
 
 test("without spending the block keeps its place, says why and shows no amount, but still this session", () => {

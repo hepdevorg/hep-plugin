@@ -5,7 +5,8 @@ import { fit, type Cells } from "./panel-state.ts";
 
 // What two payers paid, side by side. Nothing here adds them up. An absent amount was not used or not told.
 export interface Costs { hepos?: string; byok?: string; workspace?: boolean }
-export interface Budget { label: string; percent: number; text: string[] }
+// Without a percentage nobody knows how much of it is used.
+export interface Budget { label: string; percent?: number; text: string[] }
 export interface Spending {
   // The month the amounts are of, and since when if hepos knows only a part of it.
   month: string;
@@ -50,8 +51,8 @@ export function summary({ today, total, partial, budgets: [budget] }: Spending, 
     lines.push(line);
   }
   if (budget) {
-    const words = budget.text.find(s => label + 12 + cells(s) <= room) ?? budget.text.at(-1)!;
-    lines.push([["Budget".padEnd(label), "quiet"], [bar(budget.percent), tone === "ok" ? "hepos" : tone], [`  ${words}`, tone === "ok" ? undefined : tone, tone !== "ok"]]);
+    const { percent } = budget, left = budget.label.split(" ")[0]!, words = budget.text.find(s => label + (percent === undefined ? 0 : 12) + cells(s) <= room) ?? budget.text.at(-1)!;
+    lines.push([[left.padEnd(label), "quiet"], ...(percent === undefined ? [] : [[`${bar(percent)}  `, tone === "ok" ? "hepos" : tone]] as Line), [words, tone === "ok" ? undefined : tone, tone !== "ok"]]);
   }
   if (session) lines.push([["Session".padEnd(label), "quiet"], [session.find(s => label + cells(s) <= room) ?? session.at(-1)!, "quiet"]]);
   return lines;
@@ -96,7 +97,7 @@ export function table({ today, total, models, budgets, notes }: Spending, tone: 
   const labels = widest(budgets.map(b => b.label), cells);
   for (const [i, b] of budgets.entries()) {
     const words = b.text.find(s => labels + 14 + cells(s) <= room) ?? b.text.at(-1)!, role = i ? "ok" : tone;
-    lines.push([[start(b.label, labels + 2, cells), "quiet"], [bar(b.percent), role === "ok" ? "hepos" : role], [`  ${words}`, role === "ok" ? undefined : role]]);
+    lines.push([[start(b.label, labels + 2, cells), "quiet"], ...(b.percent === undefined ? [] : [[`${bar(b.percent)}  `, role === "ok" ? "hepos" : role]] as Line), [words, role === "ok" ? undefined : role]]);
   }
   const said = [...notes, ...(models.some(m => m.workspace) ? [`${mark}the workspace's key`] : [])];
   if (said.length) lines.push([]);

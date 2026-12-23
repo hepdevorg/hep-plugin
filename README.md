@@ -156,7 +156,8 @@ they never reconnect an MCP server, and the other rows stay usable meanwhile.
 
 The headline says "Nothing needs you" only when nothing known is wrong and everything that matters has an answer. Otherwise
 it counts what needs you, or names what nobody could check. Something you may not see, turned off or did
-not set up is no alarm; its row says so.
+not set up is no alarm; its row says so. A budget that is used up, also a shared one, is named there too. What has
+not answered after 12 seconds counts as not checked.
 
 - **It does the step itself where omp lets it.** It asks first when a step opens your browser to sign in,
   writes files, spends a model turn, shares something, reconnects hepm or changes a setting other terminals

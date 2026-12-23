@@ -35,7 +35,7 @@ function pi(t, { error, reload = false, checks = "", installed = true, connectio
     approvals: { state: "ok", waiting: 0, items: [], url: "https://approvals.hep.dev/" }, todo: { state: "unsupported" } };
   program("hep", `case "$1 $2" in
 "overview "*) echo '${JSON.stringify(overview)}';;
-"doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"pi","environment":"prod","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}'"$(case " $* " in *--probe*) cat ${root}/probe;; *) cat ${root}/checks; [ -f ${root}/listed ] && echo ',{"id":"gateway.catalog","state":"unknown","reason":"'$(cat ${root}/listed)'","source":"extension_report","age_seconds":'$(($(date +%s) - $(date -r ${root}/listed +%s)))'}';; esac)"']}'; echo "$@" >> ${root}/log;;
+"doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"pi","environment":"prod","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}'"$(case " $* " in *--probe*) cat ${root}/probe;; *) cat ${root}/checks; [ -f ${root}/listed ] && echo ',{"id":"gateway.catalog","state":"unknown","reason":"'$(cat ${root}/listed)'","source":"extension_report","age_seconds":'$(($(date +%s) - $(date -r ${root}/listed +%s)))'}';; esac)"']}'; echo "$@" >> ${root}/log;;
 "install gateway") echo '{"files":["~/.pi/x"]}';;
 esac`);
   const put = (name, text) => writeFileSync(join(root, name), text);
@@ -73,7 +73,7 @@ esac`);
   const ctx = {
     cwd, hasUI: true, mode: "tui", isIdle: () => state.idle, model: models[0], ...(reload ? { async reload() { state.reloads++; } } : {}),
     modelRegistry: {
-      getProvider: id => installed && id === provider ? {} : undefined, getProviderAuthStatus: () => ({ configured: true, source: "stored" }), getAll: () => installed ? models : [],
+      getProvider: id => installed && id === provider ? {} : undefined, getProviderAuthStatus: () => ({ configured: true, source: "stored" }), getRegisteredProviderConfig: () => state.keyed ? { } : { refreshModels() {} }, getAll: () => installed ? models : [],
       // hep's extension notes each list. With a key there is no extension, and Pi says nothing.
       async refresh() { state.listings++; if (!state.quiet) put("listed", state.error ? "reported_catalog_failure" : "reported_models_listed"); return { aborted: false, errors: new Map(state.error ? [[provider, new Error(state.error)]] : []) }; },
     },
@@ -217,7 +217,7 @@ const keyed = `,{"id":"gateway.session","state":"ok","reason":"key_present","sou
 const tried = (state, reason) => ["session", "catalog"].map(id => `,{"id":"gateway.${id}","state":"${state}","reason":"${reason}","source":"gateway"}`).join("");
 test("a Gateway key, for which Pi lists nothing, counts only after hep tried it", async t => {
   const f = pi(t, { connection: "", checks: keyed });
-  f.state.quiet = true;
+  f.state.keyed = true;
   f.put("probe", tried("failed", "credential_refused"));
   const done = f.open();
   await f.until(/1 thing needs you[^]*✕ Gateway +[^\n]*⏎ Try again/);
@@ -240,6 +240,19 @@ test("a refresh that another one replaced is no result: the panel asks once more
   assert.equal(f.state.listings, 2);
   f.state.quiet = false; f.press("r");
   await f.until(/Nothing needs you/);
+  f.press("esc"); await done;
+});
+
+test("a doctor without an answer takes back no list that Pi just got, and changed settings do not either", async t => {
+  const f = pi(t, { connection: "", checks: `,{"id":"gateway.config","state":"failed","reason":"configuration_changed","source":"settings"},{"id":"gateway.session","state":"skipped","reason":"configuration_unconfirmed","source":"manifest"}` });
+  f.state.quiet = true;
+  let done = f.open();
+  await f.until(/Nothing needs you[^]*● Gateway/);
+  await f.focus("Gateway"); assert.match(f.shown().replace(/\n +/g, " "), /settings changed since hep installed them/);
+  f.press("esc"); await done;
+  f.program("hep", "exec sleep 9");
+  done = f.open();
+  await f.until(/● Gateway/);
   f.press("esc"); await done;
 });
 

@@ -1,7 +1,7 @@
 // The panel in a Node.js harness, omp or Pi: hep as a child process, files and Git on this computer, and the
 // harness's own overlay to draw in.
 import { execFile, spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { checkout } from "./checkout.ts";
 import { asksTmux, clipboardTools, remote, type Copied } from "./clipboard.ts";
 import { askHep, brainWorkspace, brainWorkspaceId, diagnose, guardsWorkspace, runHep, startHep } from "./diagnostics.ts";
@@ -11,6 +11,9 @@ import { view, type Custom } from "./panel-view.ts";
 
 export type { Actions, Control, Extras, Lesson, PanelHost, Saved } from "./panel-steps.ts";
 export interface PanelContext extends Context { ui: Context["ui"] & { custom?: Custom } }
+
+// A long wait only ends "Checking…". It must not keep the harness from quitting.
+const delay = (ms: number) => sleep(ms, undefined, { ref: ms < 10_000 });
 
 async function copy(text: string, signal: AbortSignal, terminalCopy?: (text: string) => Promise<boolean>): Promise<Copied | undefined> {
   const { env, platform, stdout } = process;

@@ -80,7 +80,7 @@ test("Pi reload waits for its own namespace and catalog, not other servers or a 
   const rows = [];
   ctx.model = { provider, id: "current" };
   ctx.modelRegistry = {
-    getProvider: () => ({}), getProviderAuthStatus: () => ({ configured: true }), getAll: () => rows,
+    getProvider: () => ({}), getRegisteredProviderConfig: () => ({ refreshModels() {} }), getProviderAuthStatus: () => ({ configured: true }), getAll: () => rows,
     async refresh({ providers }) {
       setImmediate(() => { pending.shift(); ready.resolve(); });
       assert.deepEqual(providers, [provider]);
