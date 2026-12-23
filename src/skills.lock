@@ -1,6 +1,6 @@
 # Built-in skills vendored into skills/ by scripts/vendor-skills; run it to change this file.
 repository https://github.com/hepdevorg/skills
-commit 1a1b6dc279712f841c36ec9fc72aeee8cdbab5df
+commit 2779066f71f1955a34f04ccd68efa1298a06a28d
 skill hepos-approvals
 skill hepos-brain
 skill hepos-gateway
