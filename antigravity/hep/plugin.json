@@ -19,7 +19,7 @@
   "license": "MIT",
   "repository": "https://github.com/hepdevorg/hep-plugin",
   "suggestedPrompts": [
-    "Set hepos up in Antigravity with /hep-setup",
-    "Check my hepos setup with /hep-doctor"
+    "Set hepos up in Antigravity with /hep:hep-setup",
+    "Check my hepos setup with /hep:hep-doctor"
   ]
 }

@@ -88,7 +88,7 @@ Selecting a different provider is valid. `sign_in.models.ok` can attest to a cat
 
 `sign_in` in status is the provider's last report; check live `hep-qa-infra` separately. For a
 confirmed sign-in problem in login mode, use the native provider login in this session:
-`/connect`, select `hep-qa-infra`. Use `/models` for selection. A slow catalog is not an MCP failure.
+`/connect`, type `hep` and choose hepos Gateway (QA). Use `/models` for selection. A slow catalog is not an MCP failure.
 
 For Registry skills and agents, inspect `registry.packages` for this harness and scope. `pending` is
 incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.

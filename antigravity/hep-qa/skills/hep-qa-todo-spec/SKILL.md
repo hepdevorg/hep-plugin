@@ -6,10 +6,10 @@ description: Turn the current conversation into a spec and publish it as a plan 
 # Write the spec
 
 Synthesize what this conversation and the code already say; the interview is over. If a decision that shapes the
-work is still open, name it and stop: the person settles it, takes it to the `/hep-qa-todo-grill-me` skill, or
+work is still open, name it and stop: the person settles it, takes it to the `/hep-qa:hep-qa-todo-grill-me` skill, or
 tells you to go on, and then Further Notes lists it as open.
 
-Read the `/hep-qa-todo` skill first: it holds the commands and rules this one relies on.
+Read the `/hep-qa:hep-qa-todo` skill first: it holds the commands and rules this one relies on.
 
 1. **Explore** the repository if you have not. Use its glossary's words throughout and respect its decision
    records in the area you touch.
@@ -18,9 +18,9 @@ Read the `/hep-qa-todo` skill first: it holds the commands and rules this one re
 3. **Write** two files outside the repository. The spec, from the template below, becomes the plan's body. The acceptance criteria become
    its acceptance: one `- AC-<n>: <text>` line each, a behavior a verifier who never saw this conversation can
    prove or refute. Together they cover every user story in scope.
-4. **Publish** them as one plan, held until a person approves it: "Publish a plan" in `/hep-qa-todo`, step 1.
+4. **Publish** them as one plan, held until a person approves it: "Publish a plan" in `/hep-qa:hep-qa-todo`, step 1.
    Search for it first, by a word or two of its title: a spec that exists is updated, not published twice.
-5. **Report** the plan's `url` and offer the `/hep-qa-todo-tickets` skill. Approval comes after the
+5. **Report** the plan's `url` and offer the `/hep-qa:hep-qa-todo-tickets` skill. Approval comes after the
    breakdown, so one answer covers both.
 
 <spec-template>

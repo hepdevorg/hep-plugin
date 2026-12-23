@@ -1,6 +1,6 @@
 ---
 name: hep-qa-setup
-description: Set up or resume hepos in Antigravity. Use for native hepm sign-in alone, hep CLI recovery, workspace changes or optional Brain setup.
+description: Set up or resume hepos in Antigravity. Use for native hepm sign-in alone, hepos models in Antigravity CLI, hep CLI recovery, workspace changes or optional Brain setup.
 ---
 
 # Set up hepos in Antigravity
@@ -8,7 +8,7 @@ description: Set up or resume hepos in Antigravity. Use for native hepm sign-in 
 ## Choose the path and resume
 
 Use the invoking `hep-qa` plugin's `qa` environment, current configuration root and project.
-Use the `/hep-qa-doctor` skill's checks only for requested connections. Start at the
+Use the `/hep-qa:hep-qa-doctor` skill's checks only for requested connections. Start at the
 first incomplete step; preserve working connections and previous choices. If the goal is unclear, ask.
 
 - **hepm only:** go straight to Native hepm. Skip CLI checks, model changes and repository setup.
@@ -21,8 +21,12 @@ first incomplete step; preserve working connections and previous choices. If the
 
   On an older CLI use Doctor's scoped `hep status --json --env qa` fallback; unsupported checks
   stay unknown. Keep `--env qa` and any profile constraint even if that requires a newer hep.
-- Keep Antigravity's own models: hep has no Gateway install for Antigravity and
-  hep has no Registry install for Antigravity. CLI setup is optional for Brain or other hep commands.
+- Antigravity's own models stay as they are. Only Antigravity CLI can use hepos models, and only when the
+  user asks: see below. CLI setup of hep is optional for Brain or other hep commands.
+- hep has no Registry install for Antigravity, but
+  Antigravity CLI 1.5.16 or later
+  reads `~/.agents/skills`, where hep puts the Registry skills it installs for omp, Codex, OpenCode, Pi,
+  Copilot CLI or Cursor CLI. So those skills are available here too. Registry agents are not.
 
 ## Before any change
 
@@ -78,6 +82,7 @@ Check `hep-qa_hepm` (https://gw.mcp.qa.hep.dev/) in Antigravity using Doctor's n
 this remote server. Preserve disabled, conflicting, overridden or duplicate entries for review; never
 add a second server or widen permissions. If authentication is required, offer the native flow now:
 run `/plugin` in Antigravity CLI, expand `hep-qa` under Installed and choose Sign in (`/mcp` shows hepm under Plugins, `[Authed]` once it is); in the Antigravity App, open `hep-qa` under Plugins > Installed, which says Sign in required, and sign in. Choose the intended workspace there. If declined, mark skipped.
+To move hepm to another workspace: run `/plugin` in Antigravity CLI, expand `hep-qa` under Installed, choose Sign out, confirm with `y`, then choose Sign in, and choose the workspace there.
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
 Separate hidden or deferred tools from missing registration and denied access. On a connected grant,
@@ -85,14 +90,65 @@ with permission read `hepm://workspace/identity` via MCP `resources/read` as in 
 workspace alone does not prove a product read. A pending or unavailable connection need not block an
 independent CLI-only action.
 
+### Brain reads without a question for each
+
+Offer this once hepm is connected. Antigravity asks before each Brain read, and `agy -p` cannot ask, so it
+refuses it. The user can allow just the reads in `~/.gemini/antigravity-cli/settings.json`:
+
+```json
+{ "permissions": { "allow": ["mcp(hep-qa_hepm/brain_recall)", "command(hep brain recall)"] } }
+```
+
+The first rule is for hepm's tool, the second for the shell command that agents use without it. Say that
+the choice "always allow" in Antigravity's own question for that command is wider: it covers every command
+that starts with `hep`, also those that write or switch the workspace. The user edits the file and adds to
+the rules that are there; never do it for them.
+
 For hepm only, finish here.
+
+## hepos models in Antigravity CLI, only if requested
+
+Antigravity CLI can use hepos models with a workspace key. The Antigravity App and IDE cannot: they have
+no setting for another model service. hep has no installer for this, so the user changes Antigravity CLI's
+own settings. Never edit them yourself, and never ask for the key. Say first:
+
+- This was checked with Antigravity CLI 1.6.1 on hepos QA.
+- With this setting Antigravity CLI uses the key instead of a Google account. All its model requests,
+  Google's models included, then go through hepos and are charged there. Removing the setting undoes it.
+
+1. The user gets a workspace key with `gateway.read` and `gateway.execute` in hepos Accounts, under
+   Workspace, API keys (https://app.accounts.qa.hep.dev).
+2. They set two variables where they start `agy`. Other Gemini tools started from there use them too. The
+   last line waits for the key: paste it and press Enter. It is not shown.
+
+   ```sh
+   export GOOGLE_GEMINI_BASE_URL=https://gw.llm.qa.hep.dev GEMINI_API_KEY
+   read -rs GEMINI_API_KEY
+   ```
+
+3. They add this to `~/.gemini/antigravity-cli/settings.json`, with one entry for each model that is not
+   Google's. `modelName` is the model's full ID in the workspace, slashes included.
+
+   ```json
+   {
+     "modelProvider": "gemini",
+     "customModelsConfig": {
+       "customModels": {
+         "opus": { "modelName": "anthropic/claude-opus-5-5", "label": "Claude Opus (hepos)" }
+       }
+     }
+   }
+   ```
+
+4. They restart `agy` and choose the model in `/model`. A model works only if the workspace has it
+   enabled. The same holds for web search, which always uses `gemini-3.1-flash-lite`.
 
 ## Optional Brain and finish
 
 For an opted-in repository with `brain` access, check `git rev-parse --show-toplevel`. If the root has
-no `.brain.yaml`, use the `/hep-qa-brain-init` skill. Respect prior declines; don't change recall or
+no `.brain.yaml`, use the `/hep-qa:hep-qa-brain-init` skill. Respect prior declines; don't change recall or
 write a preference without permission.
 
 Recheck only changed connections in the same scope. Report what is verified, pending, skipped,
 canceled, denied, unsupported or failed and **one next action** for the first unresolved request.
-After a handoff, resume with `/hep-qa-setup` there; never repeat completed steps.
+After a handoff, resume with `/hep-qa:hep-qa-setup` there; never repeat completed steps.

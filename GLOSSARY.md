@@ -80,8 +80,8 @@ with `hep.brainRecall`.
 _Avoid_: auto-recall, memory injection
 
 **Panel**:
-What `/hep` opens in Claude Code, omp and Pi: the state of the person's hepos connections and, in omp and
-Pi, what waits for them, their spending and Brain. It makes no model request by itself.
+What `/hep` opens in Claude Code, omp and Pi: the person's hepos spending, what waits for
+them, Brain and their connections. It makes no model request by itself.
 _Avoid_: dashboard, doctor (the skill and the `hep doctor` command)
 
 **Lesson** (in omp's panel):
@@ -90,5 +90,6 @@ with a chosen audience and save to Brain.
 _Avoid_: auto-capture, memory, summary
 
 **Update notice**:
-A session-start message about a newer **Plugin** or `hep` release.
+A session-start message about a newer **Plugin** or `hep` release, said once per release (in omp
+and Pi once a day). The person sees it in omp, Pi, Claude Code and Codex; elsewhere the agent is asked to pass it on.
 _Avoid_: update alert, upgrade prompt

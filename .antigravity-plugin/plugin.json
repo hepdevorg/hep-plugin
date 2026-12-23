@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "hep",
+  "version": "0.6.0",
+  "description": "hepos in Antigravity: hepm's tools including Brain and built-in skills that teach the agent hepos, set up through the hep command.",
+  "author": {
+    "name": "hepdevorg",
+    "url": "https://github.com/hepdevorg"
+  },
+  "displayName": "hepos",
+  "homepage": "https://github.com/hepdevorg/hep-plugin#readme",
+  "keywords": [
+    "hepos",
+    "gateway",
+    "mcp",
+    "brain",
+    "registry"
+  ],
+  "license": "MIT",
+  "repository": "https://github.com/hepdevorg/hep-plugin",
+  "skills": [
+    "./antigravity/hep/skills"
+  ],
+  "suggestedPrompts": [
+    "Set hepos up in Antigravity with /hep:hep-setup",
+    "Check my hepos setup with /hep:hep-doctor"
+  ]
+}

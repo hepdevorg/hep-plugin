@@ -37,9 +37,19 @@ On **yes**, ask which Brain scopes the repository reads, as a multi-select:
 | team | `/teams/<slug>` | `.brain.local.yaml`, personal |
 | person | `/me` | `.brain.local.yaml`, personal |
 
-For the project, propose the repository's directory name as the slug (1-63 lowercase letters, digits or
-hyphens, starting with a letter or digit) and let the user change it. Ask for the slug of each division
-or team they pick.
+The project is one that Brain already has. Never guess it: list the ones this person can use with
+`hep brain scope tree --json --env qa`, where each `scopes[].path` under `/projects/` ends in a slug.
+Show them all and let the person choose. Put one first, and say why, only when its slug is the
+repository's directory name or its name at `origin`. If none fits, a new project has to be made in the
+Brain console before step 4; offer the directory name for it as a new name, not as an existing project. On
+exit 5 hep is signed out or has no Brain access: go to the sign-in in step 4. Take the slugs of divisions
+and teams from the same list.
+
+The person can also do steps 3 and 4 in one go: with hep 0.1.19 or later, `hep brain init --env qa` in
+their own terminal lists the projects, asks for the scopes, writes the files and syncs. Never run it without
+`--project` yourself: without a terminal it asks nothing and writes the project that is named like the
+directory, right or wrong. Afterwards check that `.brain.yaml` exists, because skipping also
+ends without an error.
 
 ## 4. Initialize and sync
 

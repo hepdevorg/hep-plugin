@@ -51,11 +51,12 @@ Look for the remote server `hepm` (https://gw.mcp.hep.dev/). Check registration,
 authentication, permission, tool visibility and a successful entitled read separately. Preserve any
 disabled, same-name, wrong-endpoint or stdio server; report a conflict for review rather than adding,
 removing or enabling one. Discovery in progress or OAuth awaiting completion is pending. If **this**
-connection explicitly needs authentication, the user's action is: check `/mcp verbose` and run `/mcp login hepm` in Codex (older versions: `codex mcp login hepm` in a terminal).
+connection explicitly needs authentication, the user's action is: check `/mcp verbose` and run `/mcp login hepm` in Codex (older versions: `codex mcp login hepm` in a terminal; over SSH or without a browser: `codex mcp login hepm --no-browser` in a terminal, which prints the address and asks for the one the browser ends on).
 
 Check `/plugins`, `/hooks` for hook review, and `/mcp verbose` before using a second terminal.
 Check for a `config.toml` override. A tool hidden or deferred on the first turn is not proof of a
-missing server. Separate ChatGPT login, Gateway authorization and MCP OAuth.
+missing server: hepm can still be connecting then, so go on and look again at the next step. Separate
+ChatGPT login, Gateway authorization and MCP OAuth.
 A matching `hepm.installs` entry in status is hep's separate stdio install, not native OAuth.
 
 ## 3. Prove the destination before suggesting a repair
@@ -91,6 +92,8 @@ Check `/status` and `/model` in `${CODEX_HOME:-$HOME/.codex}` with the intended 
 `sign_in.by` is `codex` (0.166+), startup with `codex --profile hep` (plain `codex` only if
 already the default) owns browser login. hep cannot see that grant; don't treat its false sign-in
 flag as a failure. Only `by: hep` (0.164–0.165) uses `hep login --env prod` for login mode.
+If Codex's own Gateway sign-in is for the wrong workspace, say that Codex cannot change it today:
+no command ends that sign-in, `codex logout` included.
 
 For Registry skills and agents, inspect `registry.packages` for this harness and scope. `pending` is
 incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.

@@ -21,8 +21,12 @@ first incomplete step; preserve working connections and previous choices. If the
 
   On an older CLI use Doctor's scoped `hep status --json --env qa` fallback; unsupported checks
   stay unknown. Keep `--env qa` and any profile constraint even if that requires a newer hep.
-- Keep Kiro's own models: hep has no Gateway install for Kiro and
-  hep has no Registry install for Kiro. CLI setup is optional for Brain or other hep commands.
+- Keep Kiro's own models: hep has no Gateway install for it. CLI setup is optional for Brain or other
+  hep commands.
+- hep has no Registry install for Kiro, but
+  Kiro CLI 3.7.1 or later
+  reads `~/.agents/skills`, where hep puts the Registry skills it installs for omp, Codex, OpenCode, Pi,
+  Copilot CLI or Cursor CLI. So those skills are available here too. Registry agents are not.
 
 ## Before any change
 
@@ -77,7 +81,8 @@ step pending. A canceled flow stays canceled until the user chooses to resume.
 Check `power-hep-qa-hepm` (https://gw.mcp.qa.hep.dev/) in Kiro using Doctor's native checks. The plugin supplies
 this remote server. Preserve disabled, conflicting, overridden or duplicate entries for review; never
 add a second server or widen permissions. If authentication is required, offer the native flow now:
-Kiro opens the browser sign-in itself when the power first connects `power-hep-qa-hepm`; `/mcp` in Kiro CLI (the MCP Servers view of the Kiro panel in Kiro IDE) shows whether it is connected. Choose the intended workspace there. If declined, mark skipped.
+in Kiro CLI press Ctrl+Y while it says that `power-hep-qa-hepm` requires OAuth, or run `/mcp` and press Enter on it, then open the address that Kiro prints and copies (it opens no browser itself); in Kiro IDE the MCP Servers view of the Kiro panel shows whether it is connected. Choose the intended workspace there. If declined, mark skipped.
+To move hepm to another workspace: run `/mcp` in Kiro CLI, press Ctrl+A on `power-hep-qa-hepm` and open the address it prints, and choose the workspace there.
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
 Separate hidden or deferred tools from missing registration and denied access. On a connected grant,

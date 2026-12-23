@@ -18,7 +18,9 @@ const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", beta = "99999999-1111-2222-
 const width = s => Array.from(s.replace(/\x1b\[[\d;]*m|\p{Mark}/gu, "").replace(/界|\p{Emoji_Presentation}/gu, "xx")).length;
 // Plain words unless a test asks for the emoji: they have to be complete without them.
 Object.assign(process.env, { LC_ALL: "C", TERM: "xterm-256color" });
-delete process.env.NO_COLOR;
+// Never this computer's clipboard or terminal: a test names the programs it wants.
+for (const name of ["NO_COLOR", "DISPLAY", "WAYLAND_DISPLAY", "WSL_DISTRO_NAME", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY", "ZELLIJ"]) delete process.env[name];
+Object.defineProperty(process.stdout, "isTTY", { value: false, writable: true });
 const session = { input: 182_000, cached: 142_000, output: 9400, cost: .42, hidden: false, models: [{ name: "claude-opus-5-5", ours: false, input: 182_000, cached: 142_000, output: 9400, cost: .42 }] };
 const overview = (more = {}) => ({
   schema: "hep.overview/v1", env: "qa", checked_at: "2026-12-22T20:00:00Z", workspace: { id: acme, name: "Acme" },
@@ -40,7 +42,7 @@ function fixture(t, { live = connected, actions = {}, target = omp, answer = ove
   const put = (name, text) => writeFileSync(join(cwd, name), text);
   put("current", acme);
   if (answer) put("overview", JSON.stringify(answer));
-  put("checks", checks || `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"}`);
+  put("checks", checks || `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"installed","source":"manifest"}`);
   writeFileSync(join(bin, "hep"), `#!/bin/sh
 d='${cwd}'; echo "$@" >> $d/log; current=$(cat $d/current)
 case "$1 $2" in
@@ -71,7 +73,7 @@ exit 0
     async custom(factory, { signal }) {
       const { promise, resolve, reject } = Promise.withResolvers();
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      component = factory({ requestRender() {}, size: () => size }, { fg: (_, s) => s, bg: (_, s) => s, bold: s => s }, {}, resolve);
+      component = factory({ requestRender() {}, size: () => size, ...more.terminal }, { fg: (_, s) => s, bg: (_, s) => s, bold: s => s }, {}, resolve);
       try { return await promise; } finally { component.dispose(); component = undefined; }
     },
   };
@@ -114,7 +116,7 @@ test("an older hep shows the panel without the overview and still checks the wor
   const f = fixture(t, { answer: null });
   const done = f.open();
   await f.until(/Workspace +Signed in/);
-  assert.match(f.shown(), /Spend +Update hep to see your spending/);
+  await f.until(/Spend +Update hep to see your spending/);
   assert.doesNotMatch(f.shown(), /Approvals|\$|Checking/);
   await f.focus("Workspace");
   f.press("enter");
@@ -122,8 +124,9 @@ test("an older hep shows the panel without the overview and still checks the wor
   f.press("esc"); await done;
 });
 
-const hub = (more = {}, state = {}) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: { status: "ok", checks: new Map() }, overview: readOverview(JSON.stringify(overview(more)), "qa", 0), ...state });
-const spending = (used, more) => ({ spending: { state: "ok", today_usd: "1.23", month_usd: "45.6", budgets: [{ name: "Shared", kind: "shared", period: "week", used_percent: 100 }, { name: "Yours", kind: "own", period: "month", used_percent: used, limit_usd: "100", resets_at: "2027-01-01T00:00:00Z" }], ...more } });
+const checked = { status: "ok", checks: new Map([["brain.config", { state: "ok", reason: "configured" }], ["brain.render", { state: "ok", reason: "managed_block_present" }], ["registry.installs", { state: "ok", reason: "empty" }]]) };
+const hub = (more = {}, state = {}) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: checked, overview: readOverview(JSON.stringify(overview(more)), "qa", 0), ...state });
+const spending = (used, more, shared = 60) => ({ spending: { state: "ok", today_usd: "1.23", month_usd: "45.6", budgets: [{ name: "Shared", kind: "shared", period: "week", used_percent: shared }, { name: "Yours", kind: "own", period: "month", used_percent: used, limit_usd: "100", resets_at: "2027-01-01T00:00:00Z" }], ...more } });
 
 test("spending is always the first row, and focus starts on what needs the person", async t => {
   assert.deepEqual([hub().items[0].id, hub().start], ["spend", "approvals"]);
@@ -145,8 +148,13 @@ test("near and over the budget the spending itself warns, without counting as a 
   for (const used of [80, 99]) assert.deepEqual(says(used), ["warn", "warn", "Close to your monthly limit"]);
   for (const used of [100, 130]) assert.deepEqual(says(used), ["bad", "bad", "Your monthly limit is reached"]);
   assert.equal(hub(spending(100)).headline, "1 thing needs you", "a repair still comes first");
-  // A shared budget at 100% is not this person's limit.
-  assert.equal(hub({ ...spending(10), ...quiet }).headline, "Nothing needs you");
+  // At a shared limit requests can be refused too. The person's own limit comes first.
+  const shared = hub({ ...spending(10, {}, 100), ...quiet });
+  assert.deepEqual([shared.items[0].tone, shared.headline, shared.start], ["warn", "A shared budget is used up", "spend"]);
+  assert.match(shared.items[0].value, /A shared budget is used up$/);
+  assert.equal(shared.items[0].spending.budgets[0].label, "Shared budget");
+  assert.equal(hub({ ...spending(100, {}, 100), ...quiet }).headline, "Your monthly limit is reached");
+  assert.equal(hub({ ...spending(10, {}, 99), ...quiet }).headline, "Nothing needs you");
 });
 
 test("without spending the block keeps its place, says why and shows no amount, but still this session", () => {
@@ -182,6 +190,25 @@ test("this session is counted by model from the harness's records and kept apart
   assert.equal(spend.value, "Month: charged by hepos $45.60");
   assert.equal(sessionUsage({ getEntries: () => [] }, "hep"), undefined);
   assert.equal(sessionUsage(undefined, "hep"), undefined);
+});
+
+test("what nobody checked is named, in the headline and when the connections are folded, and never counts as fine", async t => {
+  const calm = { approvals: { state: "ok", waiting: 0 } }, says = (more, state) => { const { headline, tone } = hub({ ...calm, ...more }, state); return [headline, tone]; };
+  assert.deepEqual(says(), ["Nothing needs you", "ok"]);
+  assert.deepEqual(says({}, { live: { ...connected, mcp: { state: "unknown" } } }), ["Not checked: hepm", "off"]);
+  assert.deepEqual(says({}, { live: { mcp: { state: "unknown" }, gateway: { ...connected.gateway, state: "unchecked" } } }), ["Not checked: Gateway, hepm", "off"]);
+  assert.deepEqual(says({}, { live: { ...connected, mcp: { state: "connecting" } } }), ["Checking…", "busy"]);
+  assert.deepEqual(says({ approvals: { state: "unavailable" } }), ["Not checked: Approvals", "off"]);
+  assert.deepEqual(says({ spending: { state: "unavailable" } }), ["Not checked: Spend", "off"]);
+  assert.deepEqual(says({}, { report: { status: "ok", checks: new Map() } }), ["Not checked: Brain, Registry", "off"]);
+  // Turned off by the person, or not there yet: nothing to check.
+  assert.deepEqual(says({ todo: { state: "unsupported" } }, { live: { ...connected, mcp: { state: "off" } } }), ["Nothing needs you", "ok"]);
+  const f = fixture(t, { live: { ...connected, mcp: { state: "unknown" } } }), done = f.open();
+  await f.until(/Workspace +Acme/);
+  f.size(48, 14);
+  assert.match(f.shown(), /· hepm: not checked/);
+  assert.doesNotMatch(f.shown(), /hepm[^·\n]*: nothing to do/);
+  f.press("esc"); await done;
 });
 
 test("a section that was not read says so and never shows a number", () => {
@@ -319,11 +346,11 @@ test("choosing a hepos model switches this session after a pick, not before", as
   const f = fixture(t, { actions: { models: () => [{ id: "opus", name: "Claude Opus" }, { id: "gpt", name: "GPT" }], useModel: async (_, id) => { used.push(id); return true; } } });
   const done = f.open();
   await f.focus("Gateway"); f.press("enter");
-  await f.until(/› +Keep this session's model/);
+  await f.until(/› +Keep claude-opus-5-5/);
   f.press("g", "p", "t"); await f.until(/› +GPT/);
   assert.doesNotMatch(f.shown(), /Claude Opus|Keep/);
   assert.deepEqual(used, []);
-  f.press("enter"); await f.until(/now uses that model/);
+  f.press("enter"); await f.until(/now uses GPT/);
   assert.deepEqual(used, ["gpt"]);
   f.press("esc"); await done;
 });
@@ -338,7 +365,7 @@ test("one approval of several opens the chosen page and only that", async t => {
   f.press("esc"); await done;
 });
 
-for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.0.0.2 22", 0]]) test(`hep signs in from the panel ${where}: ${pages} pages, and always the address and the code`, async t => {
+for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.0.0.2 22", 0]]) test(`hep signs in from the panel ${where}: ${pages} pages, and always the code and a way without that browser`, async t => {
   const before = process.env.SSH_CONNECTION;
   process.env.SSH_CONNECTION = ssh;
   t.after(() => { if (before === undefined) delete process.env.SSH_CONNECTION; else process.env.SSH_CONNECTION = before; });
@@ -347,7 +374,8 @@ for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.
   await f.until(/Workspace +Signed out/);
   f.press("enter"); await f.until(/Sign hep in to hepos\?/);
   assert.doesNotMatch(f.log(), /login/);
-  f.yes(); await f.until(/Confirm the code ABCD-EFGH[^]*https:\/\/id\.qa\.hep\.dev\/device/);
+  f.yes(); await f.until(/Confirm the code ABCD-EFGH[^]*Nothing opened\? Show the address and open it yourself\./);
+  assert.doesNotMatch(f.shown(), /https:/);
   f.put("approve", ""); await f.until(/hep is signed in/);
   assert.deepEqual([f.pages(), f.opened], [pages, []]);
   f.press("esc"); await done;
@@ -409,6 +437,27 @@ test("once a switch starts, nothing read from the old workspace stays on screen"
   f.press("esc"); await done;
 });
 
+test("the time that a switch takes does not count against the answers that come after it", async t => {
+  const f = fixture(t), { now } = Date;
+  t.after(() => { Date.now = now; });
+  f.put("stuck", ""); f.put("slow", "");
+  const done = f.open("workspace");
+  await f.until(/Acme +⏎ Switch/); f.press("enter");
+  await f.until(/Beta/); f.press("enter"); await f.until(/› +Cancel/); f.press("up", "enter");
+  await f.until(/Switching to Beta/);
+  for (let i = 0; i < 100 && !/workspaces use/.test(f.log()); i++) await sleep(10);
+  await sleep(100);
+  f.press("esc");
+  await f.until(/Finishing the switch/);
+  assert.match(f.shown(), /Checking…/);
+  // As if hep took this long to end it.
+  Date.now = () => now() + 20_000;
+  for (let i = 0; i < 300 && /Finishing the switch/.test(f.shown()); i++) await sleep(5);
+  assert.match(f.shown(), /◌ Checking…/);
+  assert.doesNotMatch(f.shown(), /Not checked:/);
+  f.press("esc"); await done;
+});
+
 const bare = '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"skipped","reason":"not_configured","source":"checkout"}';
 test("Brain setup suggests the repository's project, names the files, asks once and lists what to commit", async t => {
   const f = fixture(t, { checks: bare, project: undefined });
@@ -425,6 +474,7 @@ test("Brain setup suggests the repository's project, names the files, asks once 
   assert.match(f.shown(), /CLAUDE\.local\.md: guidance only for you/);
   f.yes();
   await f.until(/Brain is set up with repo/);
+  assert.match(f.shown().replace(/\n +/g, " "), /ask for it with \/skill:hep-qa-brain-init/);
   assert.match(f.shown(), /Review and commit:\n *\.brain\.yaml\n *\.gitignore\n *AGENTS\.md\n\n? *\n? *Only on this computer, Git ignores it:\n *CLAUDE\.local\.md/);
   assert.match(f.log(), /brain api GET \/v1\/workspace --json --env qa\nbrain init --project repo --env qa\nbrain api GET \/v1\/workspace --json --env qa\nbrain sync --env qa/);
   f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
@@ -620,18 +670,194 @@ test("the Gateway's device code stays beside its address", async t => {
     signInGateway: (_, signal, opened) => { opened("https://id.qa.hep.dev/device?user_code=WXYZ-1234", "Enter code WXYZ-1234 at https://id.qa.hep.dev/device to sign in to hepos QA"); return new Promise(() => {}); } } });
   const done = f.open();
   await f.focus("Gateway"); f.press("enter"); await f.until(/Sign in to the Gateway\?/); f.yes();
-  await f.until(/Confirm the code WXYZ-1234 in your browser[^]*https:\/\/id\.qa\.hep\.dev\/device/);
+  await f.until(/Confirm the code WXYZ-1234 in your browser[^]*Nothing opened\?[^]*a Show address/);
   f.press("esc"); await f.until(/canceled/); f.press("esc"); await done;
 });
 
-test("where no browser opens, the address is shown instead of a claim", async t => {
+test("where no browser opens, the panel offers the address instead of a claim", async t => {
   const f = fixture(t, { actions: { openPage: async () => false } });
   const done = f.open();
   await f.until(/› ◆ Approvals/); f.press("enter"); await f.until(/Second/); f.press("enter");
-  await f.until(/No browser could be opened from here[^]*https:\/\/approvals\.qa\.hep\.dev\/a/);
+  await f.until(/No browser could be opened from here[^]*Show the address and open it yourself[^]*a Show address/);
   f.press("esc"); await f.until(/At a glance/);
   assert.doesNotMatch(f.shown(), /Open(ed|ing)/);
   f.press("esc"); await done;
+});
+
+// A sign-in whose address is ready, with the clipboard programs of the test.
+async function signingIn(t, { env = {}, programs = {}, url = "https://hepm.example/authorize?state=private&x=" + "y".repeat(200), ...more } = {}) {
+  let finish;
+  const f = fixture(t, { live: { ...connected, mcp: { state: "signed_out" } }, ...more,
+    actions: { signInMcp: (_, signal, opened) => { opened(url); return new Promise(resolve => { finish = resolve; }); }, ...more.actions } });
+  for (const [name, script] of Object.entries(programs)) f.bin(name, `#!/bin/sh\necho "${name} $*" >> $d/clip\n${script}\n`);
+  for (const [name, value] of Object.entries(env)) { process.env[name] = value; t.after(() => { delete process.env[name]; }); }
+  const done = f.open();
+  await f.focus("hepm");
+  f.press("enter"); await f.until(/Sign in to hepm\?/);
+  assert.equal(f.has("clip"), false, "nothing is copied before a yes");
+  f.yes(); await f.until(/Finish the sign-in in your browser/);
+  return { ...f, url, done, finish: () => finish({ state: "connected", tools: 3 }), clip: () => f.has("clip") ? readFileSync(join(f.ctx.cwd, "..", "clip"), "utf8") : "" };
+}
+
+test("the address of a sign-in is in the clipboard, not on the screen", async t => {
+  const f = await signingIn(t, { env: { DISPLAY: ":77" }, programs: { xclip: "cat > $d/copy; sleep 3 & exit 0" } });
+  assert.match(text(await f.until(/Nothing opened\?/)).replace(/\s+/g, " "), /Nothing opened\? The address is in your clipboard: paste it in a browser\./);
+  assert.match(f.shown(), /a Show address   c Copy again   Esc Cancel/);
+  assert.doesNotMatch(f.shown(), /https:|private/);
+  const copied = () => readFileSync(join(f.ctx.cwd, "..", "copy"), "utf8");
+  assert.equal(copied(), f.url);
+  assert.equal(f.clip(), "xclip -selection clipboard\n", "the address is no argument");
+  f.put("copy", "something else"); f.press("c");
+  await f.until(/Copied again\. Paste it in a browser\./);
+  assert.equal(copied(), f.url);
+  f.finish(); await f.until(/3 tools ready/);
+  f.press("r"); await sleep(100);
+  assert.equal(f.clip().split("\n").length, 3, "a refresh copies nothing");
+  assert.deepEqual([f.notices, f.status, f.prompt], [[], [], ""]);
+  f.press("esc"); await f.done;
+});
+
+test("each computer has its own clipboard program, and a broken one is no copy", async t => {
+  const ok = "cat > $d/copy";
+  for (const [env, programs, used] of [
+    [{ WSL_DISTRO_NAME: "Ubuntu", DISPLAY: ":0" }, { "clip.exe": ok, xclip: ok }, "clip.exe "],
+    [{ WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" }, { "wl-copy": ok, xclip: ok }, "wl-copy "],
+    [{ DISPLAY: ":0" }, { xclip: "exit 1", xsel: ok }, "xclip -selection clipboard\nxsel --clipboard --input"],
+  ]) await t.test(used, async t => {
+    const f = await signingIn(t, { env, programs });
+    await f.until(/in your clipboard/);
+    assert.equal(f.clip().trim(), used.trim());
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  });
+  await t.test("none that works", async t => {
+    const f = await signingIn(t, { env: { DISPLAY: ":0" }, programs: { xclip: "exit 1" } });
+    assert.match(await f.until(/Nothing opened\? Show the address and open it yourself\./), /a Show address   Esc Cancel/);
+    assert.doesNotMatch(f.shown(), /clipboard|Copy/);
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  });
+});
+
+test("Esc keeps the clipboard as it is, whatever address comes later", async t => {
+  const url = "https://id/authorize?private", signedOut = '{"id":"cli.session","state":"failed","reason":"signed_out","source":"credential_store"}';
+  process.env.DISPLAY = ":77";
+  t.after(() => { delete process.env.DISPLAY; });
+  for (const [row, question, more] of [
+    ["hepm", /Sign in to hepm\?/, { live: { ...connected, mcp: { state: "signed_out" } } }],
+    ["Gateway", /Sign in to the Gateway\?/, { live: { ...connected, gateway: { ...connected.gateway, state: "expired" } } }],
+    ["Workspace", /Sign hep in to hepos\?/, { answer: overview({ workspace: undefined }), checks: signedOut }],
+  ]) await t.test(row, async t => {
+    let late;
+    const wait = (_, signal, opened) => { late = () => opened(url); return new Promise(() => {}); };
+    const f = fixture(t, { ...more, actions: { can: () => ({ mcp: true, gatewayRefresh: false, gatewaySignIn: true, models: true }), signInMcp: wait, signInGateway: wait } });
+    f.bin("xclip", "#!/bin/sh\ncat > $d/copy\n");
+    // A hep that says its address only as it stops.
+    if (row === "Workspace") f.bin("hep", readFileSync(join(f.ctx.cwd, "..", "bin", "hep"), "utf8").replace('"login "*)', `"login "*) trap 'printf "open\\n  ${url}\\nand confirm the code ABCD-EFGH.\\n" >&2; echo > $d/said; exit 1' TERM; echo > $d/ready; sleep 5 & wait;;\n"never "*)`));
+    const done = f.open();
+    if (row === "Workspace") await f.until(/Workspace +Signed out/);
+    await f.focus(row); f.press("enter"); await f.until(question); f.yes();
+    await f.until(/Asking hepm|Starting the sign-in/);
+    for (let i = 0; row === "Workspace" && i < 200 && !f.has("ready"); i++) await sleep(10);
+    f.press("esc"); await f.until(/canceled/);
+    late?.();
+    for (let i = 0; row === "Workspace" && i < 200 && !f.has("said"); i++) await sleep(10);
+    assert.equal(f.has("said"), row === "Workspace");
+    await sleep(100);
+    assert.equal(f.has("copy"), false);
+    f.press("esc"); await done;
+  });
+});
+
+test("a clipboard program that hangs holds nothing up, and Esc stops the next one", async t => {
+  const f = await signingIn(t, { env: { DISPLAY: ":0" }, programs: { xclip: "trap '' TERM; sleep 9", xsel: "cat > $d/copy" } });
+  const started = Date.now();
+  await sleep(1500);
+  assert.doesNotMatch(f.shown(), /Nothing opened/);
+  for (let i = 0; i < 250 && !/Nothing opened/.test(f.shown()); i++) await sleep(10);
+  assert.match(f.shown(), /in your clipboard/);
+  assert.ok(Date.now() - started < 4000, "the limit, not the program's end");
+  f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  const again = await signingIn(t, { env: { DISPLAY: ":0" }, programs: { xclip: "sleep 0.5; exit 1", xsel: "cat > $d/copy" } });
+  await sleep(100);
+  again.press("esc"); await again.until(/canceled/);
+  await sleep(700);
+  assert.equal(again.clip(), "xclip -selection clipboard\n");
+  again.press("esc"); await again.done;
+});
+
+test("inside tmux only tmux knows where the person sits", async t => {
+  const { stdout } = process, write = stdout.write;
+  t.after(() => { stdout.write = write; stdout.isTTY = false; });
+  stdout.isTTY = true;
+  stdout.write = (s, ...rest) => String(s).startsWith("\x1b]52") || write.call(stdout, s, ...rest);
+  for (const [what, env, tmux, says] of [
+    ["started here, used over SSH", { TMUX: "x" }, "echo 'SSH_CONNECTION=10.0.0.1 1 10.0.0.2 22'", /was sent to your terminal's/],
+    ["started over SSH, used here", { TMUX: "x", SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" }, "echo -SSH_CONNECTION", /is in your clipboard/],
+    ["it does not say", { TMUX: "x" }, "echo 'unknown variable: SSH_CONNECTION' >&2; exit 1", /was sent to your terminal's/],
+    ["another program of that kind", { ZELLIJ: "0" }, "exit 1", /was sent to your terminal's/],
+  ]) await t.test(what, async t => {
+    const f = await signingIn(t, { env: { DISPLAY: ":0", ...env }, programs: { xclip: "cat > $d/copy", tmux } });
+    assert.match((await f.until(/Nothing opened\?/)).replace(/\s+/g, " "), says);
+    assert.equal(f.has("copy"), /is in/.test(says.source));
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  });
+});
+
+test("a screen that omp or Pi cannot hand over leaves the panel as it was", async t => {
+  let started = 0;
+  for (const terminal of [{ suspend: async () => { throw new Error("private"); } }, { stop() { throw new Error("private"); }, start() { started++; } }]) {
+    const f = await signingIn(t, { terminal });
+    await f.until(/Nothing opened\?/);
+    f.press("a");
+    await f.until(/The address cannot be shown here\. Press c to copy it\./);
+    assert.doesNotMatch(f.shown(), /private/);
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  }
+  assert.equal(started, 1);
+});
+
+test("over SSH the terminal is asked to copy, and the panel does not claim that it did", async t => {
+  const wrote = [], { stdout } = process, write = stdout.write;
+  t.after(() => { stdout.write = write; stdout.isTTY = false; });
+  stdout.isTTY = true;
+  stdout.write = (s, ...rest) => { if (!String(s).startsWith("\x1b]52")) return write.call(stdout, s, ...rest); wrote.push(s); return true; };
+  const f = await signingIn(t, { env: { SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22", DISPLAY: ":10" }, programs: { xclip: "cat > $d/copy" } });
+  assert.match((await f.until(/Nothing opened\?/)).replace(/\s+/g, " "), /The address was sent to your terminal's clipboard: paste it in a browser\./);
+  assert.deepEqual(wrote, [`\x1b]52;c;${Buffer.from(f.url).toString("base64")}\x07`]);
+  assert.equal(f.clip(), "", "not the clipboard of the computer over there");
+  f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  // omp keeps its terminal for itself. Only its own function reaches it.
+  for (const [takes, says] of [[true, /was sent to your terminal's clipboard/], [false, /Show the address and open it yourself/]]) {
+    const texts = [];
+    const f = await signingIn(t, { env: { SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" }, actions: { terminalCopy: async text => { texts.push(text); return takes; } } });
+    assert.match((await f.until(/Nothing opened\?/)).replace(/\s+/g, " "), says);
+    assert.deepEqual([texts, wrote.length], [[f.url], 1]);
+    f.press("esc"); await f.until(/canceled/); f.press("esc"); await f.done;
+  }
+});
+
+test("a shows the address on a screen of its own, in one piece, and gives the panel back", async t => {
+  for (const host of ["omp", "Pi"]) await t.test(host, async t => {
+    let wrote = "", held = 0;
+    const { stdin, stdout } = process, write = stdout.write;
+    t.after(() => { stdout.write = write; });
+    stdout.write = (s, ...rest) => { if (!held) return write.call(stdout, s, ...rest); wrote += s; return true; };
+    const terminal = host === "omp" ? { async suspend(work) { held++; try { return await work(); } finally { held--; } } } : { stop() { held++; }, start() { held--; } };
+    const f = await signingIn(t, { terminal });
+    await f.until(/Nothing opened\?/);
+    f.press("a");
+    const alone = `\x1b[?1049h\x1b[2J\x1b[HFinish the sign-in in your browser\r\n\r\nOpen the address below.\r\n\r\n${f.url}\r\n\r\nEnter Back`;
+    assert.equal(wrote, alone);
+    stdin.emit("data", Buffer.from("\r"));
+    await sleep(5);
+    assert.deepEqual([wrote, held, stdin.listenerCount("data")], [`${alone}\x1b[?1049l`, 0, 0]);
+    assert.match(f.shown(), /Finish the sign-in/);
+    // A sign-in that finishes brings the panel back by itself.
+    f.press("a"); assert.equal(held, 1);
+    f.finish(); await sleep(20);
+    assert.deepEqual([held, stdin.listenerCount("data")], [0, 0]);
+    await f.until(/3 tools ready/);
+    f.press("esc"); await f.done;
+  });
 });
 
 // The question for a checkout whose guidance is out of date.
@@ -988,7 +1214,7 @@ test("Pi reloads only after a yes, from the Gateway's page", async t => {
   await f.focus("Gateway"); f.press("right");
   await f.until(/Reload Pi/);
   f.press("down"); await f.until(/› +Reload Pi/); f.press("enter");
-  await f.until(/Reload Pi extensions\?/);
+  await f.until(/Reload Pi\?/);
   assert.equal(reloads, 0);
   f.yes(); await done;
   assert.equal(reloads, 1);

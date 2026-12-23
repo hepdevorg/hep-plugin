@@ -29,9 +29,10 @@ idle. Use `hep login --replace` only to change accounts, or when a product asks 
    Run `hep workspaces use <id>` for the selected entry and verify the new `current` ID.
 
 The switch does not move harnesses that sign in to the Gateway themselves (omp, Pi, OpenCode, Codex
-0.166 and later): sign in there again, choosing the new workspace (`/login <provider>` in omp and Pi,
-`/connect` in OpenCode; the provider is `hep`, in QA `hep-qa-infra`). hepm's sign-in is bound to one
-workspace too. Before combining a CLI action with a harness result, compare the actual grant IDs
+0.166 and later). In omp, Pi and OpenCode sign in there again, choosing the new workspace
+(`/login <provider>` in omp and Pi, `/connect` in OpenCode; the provider is `hep`, in QA `hep-qa-infra`).
+Codex has no way to change it: no command ends its Gateway sign-in, `codex logout` included. Say so instead
+of offering a step. hepm's sign-in is bound to one workspace too; the hepos MCP skill says how to sign in again. Before combining a CLI action with a harness result, compare the actual grant IDs
 in the same environment (see the hepos MCP skill and the plugin's Doctor). A remembered browser
 choice, matching names or a cached model list prove nothing. If they disagree, pause the write
 and offer to reconnect just the affected service. If unknown, verify the destination separately.

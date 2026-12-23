@@ -6,6 +6,7 @@
           {
             "type": "command",
             "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/commit\" codex",
+            "statusMessage": "hep-qa: checking for a new commit",
             "timeout": 5
           }
         ],
@@ -18,6 +19,7 @@
           {
             "type": "command",
             "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/session-start\" codex",
+            "statusMessage": "hep-qa: checking the hepos setup and updates",
             "timeout": 5
           }
         ]
@@ -29,6 +31,7 @@
           {
             "type": "command",
             "command": "sh -c '[ ! -r \"$1\" ] || sh \"$@\" || :' sh \"${PLUGIN_ROOT}/scripts/subagent\" codex",
+            "statusMessage": "hep-qa: telling the subagent about hepos Brain",
             "timeout": 5
           }
         ]

@@ -62,6 +62,16 @@ wait_for_update() { # wait_for_update <data directory> [<completed checks>]
   return 1
 }
 
+wait_for_status() { # wait_for_status <data directory>: up to 6 s for the background `hep status` to end
+  n=0
+  while [ "$n" -lt 60 ]; do
+    case $(echo "$1"/status-*.lock) in *'*'*) return 0 ;; esac
+    sleep 0.1
+    n=$((n + 1))
+  done
+  return 1
+}
+
 # --- Fixtures ----------------------------------------------------------------
 
 # status_json <env> <gateway installs>: `hep status --json` as hep prints it:
@@ -105,6 +115,7 @@ if [ -e "$FAKE_HEP/hang" ]; then
   echo "$$" >> "$FAKE_HEP/hanging"
   exec sleep 6
 fi
+[ ! -e "$FAKE_HEP/slow" ] || sleep 2.5
 case $1 in
   status)
     env=prod
@@ -112,6 +123,7 @@ case $1 in
       [ "$1" = --env ] && env=$2
       shift
     done
+    [ ! -e "$FAKE_HEP/slow-$env" ] || sleep 2.5
     cat "$FAKE_HEP/status-$env.json" 2>/dev/null || exit 1
     ;;
   version) cat "$FAKE_HEP/version.json" 2>/dev/null || exit 1 ;;
@@ -132,35 +144,41 @@ set_manifest() { # set_manifest <field> <value>: in Claude Code's, Codex's, Curs
   [ -f "$manifest" ] || manifest=$case_dir/plugin/package.json
   sed "s#^\\(  \"$1\": \"\\)[^\"]*\"#\\1$2\"#" "$manifest" > "$case_dir/manifest" && mv "$case_dir/manifest" "$manifest"
 }
-run_hook() { # runs the hook; sets status, elapsed_ms and context (the additionalContext, or INVALID)
+run_hook() { run_hook_with FAKE_HEP="$case_dir/fake"; }
+run_hook_with() { # run_hook_with <env assignment>...: runs the hook; sets status, elapsed_ms and context (the additionalContext, or INVALID)
   started=$(now_ms)
   env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
-    CLAUDE_PLUGIN_ROOT="$case_dir/plugin" CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" \
+    CLAUDE_PLUGIN_ROOT="$case_dir/plugin" CLAUDE_PLUGIN_DATA="$case_dir/data" CLAUDE_PROJECT_DIR="$case_dir/project" "$@" \
     sh "$case_dir/plugin/scripts/session-start" < /dev/null > "$case_dir/out" 2> "$case_dir/err"
   status=$?
   elapsed_ms=$(($(now_ms) - started))
   read_context
 }
-run_codex_hook() { # runs the hook as Codex's hooks.json does, in the project, with Codex's plugin variables; sets status and context
+run_codex_hook() { # run_codex_hook [<stdin>]: runs the hook as Codex's hooks.json does, in the project, with Codex's plugin variables; sets status and context
+  printf '%s' "${1:-}" > "$case_dir/in"
   # shellcheck disable=SC2016 # the single-quoted script is for sh -c, which expands it
   env -i PATH="$case_dir/bin:$case_path" HOME="$case_dir/home" FAKE_HEP="$case_dir/fake" \
     PLUGIN_ROOT="$case_dir/plugin" PLUGIN_DATA="$case_dir/data" \
     CLAUDE_PLUGIN_ROOT="$case_dir/plugin" CLAUDE_PLUGIN_DATA="$case_dir/data" \
     sh -c 'cd "$1" && exec sh "$PLUGIN_ROOT/scripts/session-start" codex' sh "$case_dir/project" \
-    < /dev/null > "$case_dir/out" 2> "$case_dir/err"
+    < "$case_dir/in" > "$case_dir/out" 2> "$case_dir/err"
   status=$?
   read_context
 }
-read_context() { # context: the additionalContext of the SessionStart JSON object in $case_dir/out, or INVALID
+read_context() { # context: the additionalContext of the SessionStart JSON object in $case_dir/out, or INVALID; shown: its systemMessage, which the harness shows the person
+  shown=$("$python" -c 'import json, sys; text = sys.stdin.read(); print(json.loads(text).get("systemMessage", "") if text.strip() else "")' < "$case_dir/out")
   context=$("$python" - "$case_dir/out" <<'EOF'
 import json, sys
 text = open(sys.argv[1]).read()
 if not text.strip():
     sys.exit(0)
 try:
-    out = json.loads(text)["hookSpecificOutput"]
-    assert out["hookEventName"] == "SessionStart"
-    print(out["additionalContext"])
+    reply = json.loads(text)
+    assert reply and set(reply) <= {"hookSpecificOutput", "systemMessage"}
+    out = reply.get("hookSpecificOutput")
+    if out is not None:
+        assert out["hookEventName"] == "SessionStart"
+        print(out["additionalContext"])
 except Exception:
     print("INVALID")
     print("#   not a SessionStart JSON object: " + text, file=sys.stderr)
@@ -205,6 +223,14 @@ except Exception:
     print("#   not the SessionStart object " + harness + " takes: " + text, file=sys.stderr)
 EOF
 )
+}
+sign_in_ended() { # sign_in_ended <env> [<gateway installs>]: as hep v0.1.19 reports hep's sign-in when it has ended
+  status_json "$1" "${2:-}" | sed 's/"session":{[^}]*}[^}]*}/"session":{"error":"private diagnostic","signed_in":false}/' > "$case_dir/fake/status-$1.json"
+}
+sign_in_revoked() { # sign_in_revoked <env> [<gateway installs>]: the same, in hep's own words
+  sign_in_ended "$@"
+  sed "s/private diagnostic/the hepos sign-in for --env $1 ended or was revoked; run \`hep login --env $1\`/" "$case_dir/fake/status-$1.json" > "$case_dir/fake/ended" &&
+    mv "$case_dir/fake/ended" "$case_dir/fake/status-$1.json"
 }
 signed_in() { status_json "$1" '' > "$case_dir/fake/status-$1.json"; } # signed_in <env>: hep signed in, no Gateway install
 signed_out() { # signed_out <env> [<gateway installs>]: hep's session signed out
@@ -430,7 +456,7 @@ for (const agent of [undefined, { kind: "sub" }]) {
   assert.equal(base, "base");
   assert.deepEqual(rest, []);
   assert.match(line, /^# hepos Brain \((?:prod|qa)\)\nThis repository .*MUST recall them first.*needs no request/);
-  assert.ok(line.includes("`brain_recall`, project `shop`") && !line.includes("hep brain recall"), "no command without hep");
+  assert.ok(line.includes(omp ? "`brain_recall`, project `shop`" : `await tools.mcp__${plugin.replace("hep", "hepm").replace("-", "_")}__brain_recall({ query: "<keywords>", project: "shop" })`) && !line.includes("hep brain recall"), "no command without hep");
   assert.ok(line.includes(`${plugin}-brain skill`) && !line.includes("private-canary") && !line.includes(cwd));
 }
 fs.writeFileSync(`${bin}/hep`, "");

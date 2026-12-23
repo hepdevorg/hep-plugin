@@ -63,14 +63,15 @@ Run product tests on doubles. Use containers for contracts and behavior doubles 
 Run the same contract against the double and the real dependency. If they disagree, fix the double so the fast suite catches the same regressions.
 ```
 
-- Use either root file or both. Mandatory learnings need a standalone upfront rule. Keep each root section under 120 estimated tokens.
-- Reuse a relevant Markdown guide under `docs/`. Use lowercase slugs. Link from the short instruction; name the task that calls for it.
+- `AGENTS.md` and `LEARNINGS.md` are generated: Brain appends the short statement of every entry that names them. Write only your entry's own statement, as if the others weren't there. To change or remove a line, revise the entry it links to. Use either root file or both. Mandatory learnings need a standalone upfront rule. Keep each statement under 120 estimated tokens.
+- Every other file belongs to exactly one entry. Entries may share a folder, never a file: don't name a file another entry has, and never add your text to its guide. Search for the file name first. If the guide you need exists, revise the entry it belongs to; if your subject is separate, put a new file with its own name in the same folder.
+- Use lowercase slugs under `docs/`. Link from the short statement; name the task that calls for it.
 - Attach scripts (`.sh`, `.py`, `.js`, `.ts`, `.sql`) as source and PNG/JPEG images as single-line base64. Never run a reference just because it appears in a guide. Give distinct assets distinct paths.
 - Verify each relative link resolves within the item. One revision covers every destination.
 - Edit the vault source, not the checkout's generated blocks.
 
 ## Repository freshness
 
-Run `hep brain init --project <slug>` to select a readable project and the company. Edit `.brain.yaml` for committed selection and `.brain.local.yaml` for personal additions. The separate **Under evaluation: treat with caution; validate or rebut** section is subject to freshness checks too. Its absence does not prove there is no relevant guidance.
+Run `hep brain init --project <slug>` to select a readable project and the company; `hep brain scope tree` lists the projects under `/projects/`. Never guess a slug from the directory name. In the person's own terminal, `hep brain init` alone (hep 0.1.19 or later) asks which project it is. Edit `.brain.yaml` for committed selection and `.brain.local.yaml` for personal additions. The separate **Under evaluation: treat with caution; validate or rebut** section is subject to freshness checks too. Its absence does not prove there is no relevant guidance.
 
 `hep brain sync --check` compares committed output without changing the checkout; exit 4 means drift. Regenerate with `hep brain sync` in the same environment and review the managed diff. Keep personal output out of Git.

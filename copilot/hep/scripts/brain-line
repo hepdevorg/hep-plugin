@@ -1,6 +1,6 @@
 #!/bin/sh
-# Sourced by session-start and subagent. brain_line <repository> <env> sets line to the start of
-# the Brain line: when agents recall, and both ways to do it in words a small model can copy.
+# Sourced by session-start and subagent. brain_line <repository> <env> <harness> sets line to the
+# start of the Brain line: when agents recall, and both ways to do it in words a small model can copy.
 # It runs at every session and subagent start: one process, to skip an outsized file.
 brain_line() {
   # .brain.yaml is the repository's own text: take nothing from it but a valid project slug.
@@ -20,7 +20,25 @@ brain_line() {
   fi
   if command -v hep > /dev/null 2>&1; then brain_hep=hep; elif [ -x "$HOME/.local/bin/hep" ]; then brain_hep=\~/.local/bin/hep; else brain_hep=''; fi
 
-  line="This repository keeps its decisions and verified fixes in hepos Brain ($2). Before debugging, repeating an operation, choosing an approach or working in an unfamiliar area, its agents recall them first, also to answer a question; this needs no request. They call the tool brain_recall${brain_project:+ with project $brain_project}."
-  [ -z "$brain_hep" ] || line="$line Without that tool they run this in a shell, with a few search words of their own, letters, digits and spaces only: \`$brain_hep brain recall --env $2${brain_project:+ --project $brain_project} '<keywords>'\`."
+  if [ "$2" = qa ]; then brain_plugin=hep-qa brain_server=hepm-qa; else brain_plugin=hep brain_server=hepm; fi
+  how="They call the tool brain_recall${brain_project:+ with project $brain_project}."
+  without='Without that tool they'
+  case ${3:-} in
+    codex)
+      # hepm needs six requests before its tools exist, and Codex starts the first turn after a second
+      # at most. Codex's sandbox has no network unless the person allowed it.
+      how="$how hepm can still be connecting at a session's first step: when the tool is missing they go on and look for it again at the next step."
+      without='If it stays missing they ask for network access and'
+      ;;
+    opencode)
+      # OpenCode keeps MCP tools out of the tool list: they are JavaScript calls inside its tool execute.
+      how="Inside the tool \`execute\` they find brain_recall of the server $brain_server with \`search\` and call it there${brain_project:+, with project $brain_project}."
+      ;;
+    antigravity)
+      how="$how When it is missing, hepm may need the person's sign-in, and they say so once: /plugin in Antigravity CLI, expand $brain_plugin under Installed, Sign in."
+      ;;
+  esac
+  line="This repository keeps its decisions and verified fixes in hepos Brain ($2). Before debugging, repeating an operation, choosing an approach or working in an unfamiliar area, its agents recall them first, also to answer a question; this needs no request. $how"
+  [ -z "$brain_hep" ] || line="$line $without run this in a shell, with a few search words of their own, letters, digits and spaces only: \`$brain_hep brain recall --env $2${brain_project:+ --project $brain_project} '<keywords>'\`."
   line="$line With hep and hep-qa both loaded, only the environment this repository belongs to counts."
 }

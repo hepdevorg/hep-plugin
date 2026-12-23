@@ -31,7 +31,8 @@ function green(theme: Theme): (text: string) => string {
 }
 
 // The name in text, not in a path, an address or another name.
-const name = /(?<![\w./@-])(hep)(os)(?![\w/@-]|\.\w)/;
+// The text around it, and the os, in turns of three: before, hep, os.
+export const brandName = /(?<![\w./@-])(hep)(os)(?![\w/@-]|\.\w)/;
 
 export interface Ink {
   (text: string, role?: Role, strong?: boolean): string;
@@ -41,7 +42,10 @@ export interface Ink {
   // An emoji and its space, or nothing where the terminal may not draw one.
   sign(emoji: string): string;
 }
-export function inks(theme: Theme, env: NodeJS.ProcessEnv = process.env, platform = process.platform): Ink {
+type Env = Record<string, string | undefined>;
+// Claude Code loads this file too, and there is no process there: it passes both.
+const host = (globalThis as { process?: { env: Env; platform: string } }).process;
+export function inks(theme: Theme, env: Env = host?.env ?? {}, platform = host?.platform ?? ""): Ink {
   const color = !env.NO_COLOR && env.TERM !== "dumb";
   // Without a locale, macOS and Windows still use UTF-8, and Linux does not.
   const locale = env.LC_ALL || env.LC_CTYPE || env.LANG;
@@ -56,7 +60,7 @@ export function inks(theme: Theme, env: NodeJS.ProcessEnv = process.env, platfor
       return tint ? tint(thick) : thick;
     };
     const around = role === "hepos" ? os : role && ((s: string) => theme.fg(roles[role], s));
-    return text.split(name).map((s, i) => piece(s, i % 3 === 2 ? os : around)).join("");
+    return text.split(brandName).map((s, i) => piece(s, i % 3 === 2 ? os : around)).join("");
   };
   return Object.assign(ink, {
     line: (line: Line) => line.map(span => ink(...span)).join(""),

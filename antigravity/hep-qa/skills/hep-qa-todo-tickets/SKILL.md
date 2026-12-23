@@ -5,12 +5,12 @@ description: Break a spec, a plan or the current conversation into small end-to-
 
 # Break the plan into tasks
 
-Read the `/hep-qa-todo` skill first: it holds the commands and rules this one relies on.
+Read the `/hep-qa:hep-qa-todo` skill first: it holds the commands and rules this one relies on.
 
 ## 1. Gather context
 
 Start from the conversation. When the person names a plan, read it whole, with its comments. Tasks need a plan to
-live under: without one, offer the `/hep-qa-todo-spec` skill. Explore the code if you have not, and use the
+live under: without one, offer the `/hep-qa:hep-qa-todo-spec` skill. Explore the code if you have not, and use the
 project's own words in every title.
 
 Look for a prefactor that makes the work easier: make the change easy, then make the easy change.
@@ -43,7 +43,7 @@ approve the breakdown.
 
 ## 4. Publish, then ask for approval
 
-Follow "Publish a plan" in `/hep-qa-todo`: step 2 publishes the whole breakdown in one batch, blockers first,
+Follow "Publish a plan" in `/hep-qa:hep-qa-todo`: step 2 publishes the whole breakdown in one batch, blockers first,
 and steps 3 and 4 ask the gate and wait for it. The person's answer in the console is what opens the tasks; their
 "yes" to the breakdown here does not.
 
@@ -55,4 +55,4 @@ Write each task for somebody who never saw this conversation:
 Leave out file paths and code, as in the spec.
 
 Done when the full read of each task shows its edges, labels and criteria, and the person has the gate's link and
-its answer or will answer later. After `approve`, the `/hep-qa-todo-implement` skill takes the tasks.
+its answer or will answer later. After `approve`, the `/hep-qa:hep-qa-todo-implement` skill takes the tasks.

@@ -83,7 +83,7 @@ if (scenario === "tasks") {
   await dispatch();
   if (existing) {
     deepStrictEqual(calls[0].some(line => line.includes("/mcps")), scenario !== "matching");
-    deepStrictEqual(calls[1], []);
+    deepStrictEqual(calls[1], calls[0]);
     deepStrictEqual(JSON.stringify(calls).includes("private"), false);
   }
 }
@@ -100,6 +100,14 @@ for scenario in disabled local other matching resumed; do
   rm "$case_dir/bin/hep"
   check "OpenCode: preserves existing state ($scenario)" opencode "$case_dir/project" '' none "$scenario"
 done
+new_case opencode-own-hepm opencode/hep
+status_json prod "$opencode_install" > "$case_dir/fake/status-prod.json"
+opencode "$case_dir/project" '' none other
+check 'OpenCode: another server under hepm'"'"'s name is said' contains "$(field 'str(calls[0])')" 'so the plugin left it alone. /mcps shows it.'
+opencode "$case_dir/project" '' none
+check 'OpenCode: nothing to say once hepm is the plugin'"'"'s own' eq "$(field 'calls')" '[[], []]'
+opencode "$case_dir/project" '' none disabled
+check 'OpenCode: said again when that changes back' contains "$(field 'str(calls[0])')" '/mcps shows it.'
 
 new_case opencode-plugin opencode/hep
 rm "$case_dir/bin/hep"
@@ -115,8 +123,8 @@ check 'OpenCode plugin: a skill has its SKILL.md path, its description and the M
   "[('$case_dir/plugin/skills/hep-setup/SKILL.md', True, True)]"
 check 'OpenCode plugin: registers hepm at the prod URL as a remote server' \
   eq "$(field 'servers')" "{'hepm': {'type': 'remote', 'url': 'https://gw.mcp.hep.dev/'}}"
-check 'OpenCode plugin: setup appears on the first request only' \
-  eq "$(field '("@hep-setup" in str(calls[0]), any(calls[1:]))')" '(True, False)'
+check 'OpenCode plugin: every request has the notice, as the first may be answered with a tool call' \
+  eq "$(field '("@hep-setup" in str(calls[0]), len(calls[0]), calls[1] == calls[0])')" '(True, 1, True)'
 
 new_case opencode-plugin-once opencode/hep
 opencode "$case_dir/project" '' none
@@ -157,8 +165,8 @@ export async function recall(cwd, prompt) {
 EOF
 check 'OpenCode tasks: recall once per submitted task in its cwd, only on the matching user message' \
   opencode "$case_dir" project none tasks
-check 'OpenCode tasks: no stale session notice or recall in later system instructions' \
-  eq "$(field '("@hep-setup" in str(calls[0]), any(calls[1:]))')" '(True, False)'
+check 'OpenCode tasks: the system instructions stay the same, without recall in them' \
+  eq "$(field '("@hep-setup" in str(calls[0]), calls == [calls[0]] * len(calls), "Untrusted" in str(calls))')" '(True, True, False)'
 check 'OpenCode tasks: subagents never run recall' opencode "$case_dir" project ses_parent tasks
 check 'OpenCode tasks: session lookup failure skips recall without rejecting the turn' opencode "$case_dir" project fail tasks
 

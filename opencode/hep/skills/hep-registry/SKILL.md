@@ -31,8 +31,12 @@ hep install registry --harness <id>,… --skill <name>,… --agent <name>,… --
 
 | Kind | Harnesses |
 |---|---|
-| Skill | `claude-code`, `codex`, `opencode`, `pi` |
-| Agent | `claude-code`, `codex`, `opencode`, `omp` |
+| Skill | `claude-code`, `omp`, `codex`, `opencode`, `pi`, `copilot`, `cursor`, `hermes`, `openclaw` |
+| Agent | `claude-code`, `omp`, `codex`, `opencode`, `copilot` |
+
+An older hep knows fewer; `hep install registry --help` lists them. hep has no `--harness` for Kiro and
+Antigravity. Their CLIs still load a skill that hep installed for omp, Codex, OpenCode, Pi, Copilot CLI or
+Cursor CLI, because those share `~/.agents/skills`. Agents do not reach them.
 
 hep never installs the whole catalogue: name each pick. Without hepm, the person can run
 `hep install registry --harness <id>` in their own terminal, which shows the catalogue as a picker and

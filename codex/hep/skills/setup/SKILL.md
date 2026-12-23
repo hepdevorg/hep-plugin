@@ -77,13 +77,14 @@ step pending. A canceled flow stays canceled until the user chooses to resume.
 Check `hepm` (https://gw.mcp.hep.dev/) in Codex using Doctor's native checks. The plugin supplies
 this remote server. Preserve disabled, conflicting, overridden or duplicate entries for review; never
 add a second server or widen permissions. If authentication is required, offer the native flow now:
-check `/mcp verbose` and run `/mcp login hepm` in Codex (older versions: `codex mcp login hepm` in a terminal). Choose the intended workspace there. If declined, mark skipped.
+check `/mcp verbose` and run `/mcp login hepm` in Codex (older versions: `codex mcp login hepm` in a terminal; over SSH or without a browser: `codex mcp login hepm --no-browser` in a terminal, which prints the address and asks for the one the browser ends on). Choose the intended workspace there. If declined, mark skipped.
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
 Separate hidden or deferred tools from missing registration and denied access. On a connected grant,
 with permission read `hepm://workspace/identity` via MCP `resources/read` as in Doctor. A confirmed
 workspace alone does not prove a product read. A pending or unavailable connection need not block an
 independent CLI-only action.
+Codex can start a turn before hepm has connected: go on and look for its tools again at the next step.
 
 For hepm only, finish here.
 
@@ -105,6 +106,9 @@ hep install gateway --harness codex --env prod --yes
 Start Codex with the chosen profile or default after settings change. In login mode, `sign_in.by`
 `codex` (0.166+) means Codex handles Gateway browser login; `hep` (0.164–0.165) uses CLI sign-in.
 Check `/status` and `/model`. Review plugin hooks separately in `/hooks`.
+With 0.166+ say that Codex cannot change the Gateway's workspace or account afterwards: it has no
+command that ends this sign-in, and `codex logout` leaves it in place. Choose the right workspace at the
+first sign-in.
 
 ## Optional Registry skills and agents
 

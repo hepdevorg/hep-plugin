@@ -51,12 +51,16 @@ Look for the remote server `power-hep-hepm` (https://gw.mcp.hep.dev/). Check reg
 authentication, permission, tool visibility and a successful entitled read separately. Preserve any
 disabled, same-name, wrong-endpoint or stdio server; report a conflict for review rather than adding,
 removing or enabling one. Discovery in progress or OAuth awaiting completion is pending. If **this**
-connection explicitly needs authentication, the user's action is: Kiro opens the browser sign-in itself when the power first connects `power-hep-hepm`; `/mcp` in Kiro CLI (the MCP Servers view of the Kiro panel in Kiro IDE) shows whether it is connected.
+connection explicitly needs authentication, the user's action is: in Kiro CLI press Ctrl+Y while it says that `power-hep-hepm` requires OAuth, or run `/mcp` and press Enter on it, then open the address that Kiro prints and copies (it opens no browser itself); in Kiro IDE the MCP Servers view of the Kiro panel shows whether it is connected.
 
 Check the Powers panel or `/powers` for `hep`, activation, custom-agent inclusion and trust.
 An untrusted ACP workspace may skip a hook-bearing power; don't lower trust. Check `/mcp` in the CLI
 or MCP Servers in the IDE for hidden tools. If missing, use the IDE's Import power from a repository URL with `https://github.com/hepdevorg/hep-plugin/tree/main/kiro/hep` or, in the
-CLI, `kiro-cli powers install <clone>/kiro/hep`.
+CLI, `kiro-cli powers install <full path of a hep-plugin clone>/kiro/hep`.
+Kiro's own sandbox (`/sandbox`) can be the cause when only shell commands fail: in its strictest mode
+(`block`) they find neither `hep` nor the network. That is not a missing or signed-out hep; have the user
+run the check in their own terminal. Unattended runs need `kiro-cli chat --v3 --no-interactive`: without
+`--v3` Kiro loads no powers there.
 
 ## 3. Prove the destination before suggesting a repair
 
@@ -82,8 +86,10 @@ switch, reconnect, profile or root change; re-read in the new scope before proce
 
 ## 4. Check requested features
 
-Kiro keeps its own models. Gateway and Registry installation are unsupported, not broken.
+Kiro keeps its own models: a missing hepos Gateway is unsupported, not broken.
 
+hep installs no Registry skills for Kiro, but Kiro's CLI reads `~/.agents/skills`, where hep puts
+those it installs for omp, Codex, OpenCode, Pi, Copilot CLI or Cursor CLI. Registry agents do not reach it.
 
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
 `hep brain sync --check --env prod` there (exit 4: out of date). Rendered instructions may be
@@ -92,7 +98,7 @@ shadowed; don't claim they loaded. For opt-in use the `/hep-brain-init` skill.
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
 Compare 0.6.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
-If behind: Check for updates on the `hep` power in Kiro IDE's Powers panel, then Install updates (for a power installed from a clone: `git pull` in the clone, then `kiro-cli powers uninstall hep && kiro-cli powers install <clone>/kiro/hep`).
+If behind: for a power installed from a clone (always so in Kiro CLI) `git pull` in the clone, then `kiro-cli powers install <clone>/kiro/hep` in a terminal, which replaces the installed copy, then start a new session; for one that Kiro IDE imported, Check for updates on it in the Powers panel, then Install updates.
 
 ## Report
 

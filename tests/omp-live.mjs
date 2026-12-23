@@ -12,6 +12,7 @@ import register from "../omp/hep-qa/hep-qa.ts";
 const modules = {
   "mcp/manager": "export const MCPManager = { instance: () => globalThis.fakeOmp.manager };",
   "mcp/oauth-reauth": "export const { findMcpServerForAuth, reauthorizeMcpServer, reconnectMcpManagerServer } = globalThis.fakeOmp;",
+  "utils/clipboard": "export const copyToClipboard = globalThis.fakeOmp.copy && (async (...args) => { globalThis.fakeOmp.copy.push(args); });",
   "config/registry": "export const lookup = id => ({ get: () => globalThis.fakeOmp.settings?.[id] });",
 };
 registerHooks({
@@ -79,6 +80,14 @@ test("a 401 is a missing sign-in, and signing in brings the tools into this sess
   assert.deepEqual(pages(), ["https://id/authorize"]);
 });
 
+test("omp's own function asks the terminal to copy, and nothing is claimed without it", async t => {
+  const { actions } = omp(t);
+  assert.equal(await actions.terminalCopy("https://x/"), false);
+  const copy = globalThis.fakeOmp.copy = [];
+  assert.equal(await actions.terminalCopy("https://x/"), true);
+  assert.deepEqual(copy, [["https://x/", { terminalOnly: true, passthrough: true }]], "not the clipboard of a computer over SSH");
+});
+
 test("a browser is claimed only when one opened here", async t => {
   const { actions } = omp(t);
   const go = async (script, env = {}) => {
@@ -101,6 +110,18 @@ test("the Gateway's own words, with the device code, reach the panel", async () 
   const login = async (_, { onAuth }) => onAuth({ url: "https://id/device", instructions: "Enter code WXYZ-1234 at https://id/device" });
   await ompActions({}, provider, server, url).signInGateway({ modelRegistry: { authStorage: { oauth: { login } }, refreshProvider: async () => {} } }, signal, (...args) => said.push(args));
   assert.deepEqual(said, [["https://id/device", "Enter code WXYZ-1234 at https://id/device"]]);
+});
+
+test("an address that comes after Esc opens no browser, for hepm and for the Gateway", async t => {
+  const { actions, ctx } = omp(t), login = async (_, { onAuth }) => onAuth({ url: "https://id/device" });
+  const gateway = { modelRegistry: { authStorage: { oauth: { login } }, refreshProvider: async () => {} } };
+  await actions.signInMcp(ctx, AbortSignal.abort(), () => {});
+  await actions.signInGateway(gateway, AbortSignal.abort(), () => {});
+  // The same steps with nobody canceling do open it, so by then the others would have.
+  await actions.signInGateway(gateway, signal, () => {});
+  while (!pages().length) await sleep(5);
+  await sleep(50);
+  assert.deepEqual(pages(), ["https://id/device"]);
 });
 
 test("a canceled or refused sign-in connects nothing and quotes nothing", async t => {

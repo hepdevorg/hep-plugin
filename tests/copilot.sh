@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copilot CLI runs plugin hooks in the plugin directory, not the user's project.
-# shellcheck source=tests/lib
+# shellcheck source=tests/lib disable=SC2016 # backticks are Markdown
 . "$(dirname -- "$0")/lib"
 
 run_copilot_hook() { # run_copilot_hook [<source> [<session> [<hook> [<more JSON fields>]]]]
@@ -50,7 +50,7 @@ new_case copilot-signed-out copilot/hep
 signed_out prod "$copilot_install"
 run_copilot_hook
 check 'Copilot: a login Gateway without a sign-in asks for hep login' \
-  contains "$context" 'uses hep login, but hep is signed out (prod). Run hep login --env prod'
+  contains "$context" 'use hep'"'"'s sign-in, which has ended. To sign in again, run `hep login --env prod` in a terminal.'
 check 'Copilot: no Model refresh while signed out' eq "$(calls 'models-only')" 0
 
 new_case copilot-refresh copilot/hep-qa
@@ -70,7 +70,7 @@ new_case copilot-not-installed copilot/hep
 status_json prod '' > "$case_dir/fake/status-prod.json"
 run_copilot_hook
 check 'Copilot: a missing Gateway is an offer, not a failure' \
-  contains "$context" 'No hep Gateway install is recorded for GitHub Copilot CLI (prod). Use /hep:hep-setup if you want one.'
+  contains "$context" 'hepos models are not set up in GitHub Copilot CLI. They are optional: hepm'"'"'s tools work without them. /hep:hep-setup adds them.'
 
 new_case copilot-unknown copilot/hep
 run_copilot_hook

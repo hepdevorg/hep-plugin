@@ -1,0 +1,94 @@
+#!/bin/sh
+# apart [--mark <prefix>] [--leave] <command> [argument...]: runs a command where Claude Code cannot end it.
+# Claude Code ends what a plugin started, and every process below it, with SIGTERM and then SIGKILL within a second,
+# also on a reload and when it quits. hep may be storing a sign-in then. So the command runs in a session and a process
+# tree of its own. This script stays behind: it passes on the first signal to stop, no other, and ends with the
+# command's exit code. With --mark the file <prefix>-<process ID of the command> is there while it runs.
+# With --leave the command gets no signal, reads and writes nothing, and outlives this script: a browser.
+set -u
+
+# The other side. Its reader may be gone before the command has said everything: that must not end the command.
+if [ "${1:-}" = --inside ]; then
+  dir=$2 mark=$3 leave=$4 outside=$5
+  shift 5
+  drain() {
+    trap '' PIPE
+    cat 2> /dev/null
+    cat > /dev/null
+  }
+  start() {
+    HEP_APART_DIR=$dir HEP_APART_MARK=$mark sh -c '
+      echo $$ > "$HEP_APART_DIR/pid"
+      [ -z "$HEP_APART_MARK" ] || true > "$HEP_APART_MARK-$$"
+      [ ! -e "$HEP_APART_DIR/stop" ] || exit 143
+      unset HEP_APART_DIR HEP_APART_MARK
+      exec "$@"' sh "$@"
+    echo $? > "$dir/code"
+  }
+  exec 9<> "$dir/pipe"
+  if [ -n "$leave" ]; then
+    start "$@" < /dev/null > /dev/null 2>&1 9>&-
+  else
+    { start "$@" 2>&1 >&5 5>&- 9>&- | drain >&2 5>&- 9>&-; } 5>&1 | drain 9>&-
+  fi
+  [ -z "$mark" ] || rm -f "$mark-$(cat "$dir/pid")"
+  echo over >&9
+  kill -0 "$outside" 2> /dev/null || rm -rf "$dir"
+  exit
+fi
+
+mark='' leave=''
+while :; do
+  case ${1:-} in
+    --mark) mark=$2; shift 2 ;;
+    --leave) leave=1; shift ;;
+    *) break ;;
+  esac
+done
+if ! command -v "$1" > /dev/null 2>&1; then
+  [ "$1" = hep ] && [ -x "$HOME/.local/bin/hep" ] || exit 127
+  shift
+  set -- "$HOME/.local/bin/hep" "$@"
+fi
+
+# A signal can interrupt opening a file. bash 3.2, the sh of macOS, and busybox then give up on it, and on the whole
+# script where exec or : has the redirect. So nothing below opens a file that way, and each is tried again.
+told='' dir=''
+# Either this sees the process ID or the command, before it starts, sees the file.
+stop() {
+  [ -z "$told$leave" ] || return 0
+  told=1
+  [ -n "$dir" ] || return 0
+  until true > "$dir/stop"; do [ -d "$dir" ] || break; done 2> /dev/null
+  until read -r pid < "$dir/pid"; do [ -s "$dir/pid" ] || return 0; done 2> /dev/null
+  kill -TERM "$pid" 2> /dev/null
+}
+trap stop TERM HUP INT
+
+dir=$(mktemp -d) && mkfifo "$dir/pipe" && [ -z "$told" ] || { rm -rf "$dir"; exit 143; }
+
+# Runs with the pipe open for reading too, as the other side: the word that it is over waits in it, whoever is late.
+stay() {
+  # The subshell ends at once, so that the other side has no parent below Claude Code.
+  if command -v setsid > /dev/null 2>&1; then
+    (setsid sh "$0" --inside "$dir" "$mark" "$leave" $$ "$@" <&3 3<&- 8<&- &)
+  else
+    (set -m; sh "$0" --inside "$dir" "$mark" "$leave" $$ "$@" <&3 3<&- 8<&- &)
+  fi
+  until [ -s "$dir/code" ]; do
+    (read -r _ <&8) &
+    end=$!
+    while wait "$end"; status=$?; [ $status -gt 128 ] && kill -0 "$end" 2> /dev/null; do :; done
+    [ ! -s "$dir/code" ] || break
+    # It is over, but its code could not be stored.
+    [ $status -gt 128 ] || { rm -rf "$dir"; exit 126; }
+    # Without a code the wait was ended, not the command: everything below Claude Code is about to go.
+    stop
+  done
+  until read -r code < "$dir/code"; do :; done 2> /dev/null
+  rm -rf "$dir"
+  exit "$code"
+}
+# It comes back only when the pipe did not open.
+while [ -p "$dir/pipe" ]; do stay "$@" 3<&0 8<> "$dir/pipe"; done
+exit 126

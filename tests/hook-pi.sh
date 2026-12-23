@@ -19,6 +19,17 @@ run_pi_hook
 check 'Pi: Claude Code and omp Gateway installs are not Setup for Pi' \
   contains "$context" 'hepos models are not set up. Open /hep if'
 
+new_case pi-ended pi/hep
+sign_in_revoked prod "$pi_install,$claude_code_install"
+run_pi_hook
+# shellcheck disable=SC2016 # the backticks are text
+check 'Pi, hep sign-in ended: names it and the command that helps' \
+  eq "$context" 'hep'"'"'s sign-in has ended. To sign in again, run `hep login --env prod` in a terminal.'
+sign_in_ended prod "$pi_install,$claude_code_install"
+run_pi_hook
+check 'Pi, hep sign-in unreadable for another reason: still a failed check' \
+  contains "$context" 'hep could not check your setup.'
+
 new_case pi-set-up pi/hep
 pi_status prod "$pi_install"
 pi_status qa "$pi_install"
@@ -45,6 +56,6 @@ run_pi_hook
 check 'Pi: detached release check' wait_for_update "$case_dir/data"
 run_pi_hook
 check 'Pi Update notice: tells how Pi updates the package' \
-  contains "$context" 'A newer hep@hepos release, 9.0.0, is available; this session runs 0.1.0. Suggest that the user run pi update --extensions, then restart Pi.'
+  contains "$context" 'Version 9.0.0 of the hepos plugin is out; this session runs 0.1.0. To update, run pi update --extensions in a terminal, then restart Pi.'
 
 exit "$failed"
