@@ -10,14 +10,14 @@ pi_status() { # pi_status <env> <gateway installs>
 new_case pi-missing pi/hep
 rm "$case_dir/bin/hep"
 run_pi_hook
-check 'Pi, hep missing: one plain line offering /skill:hep-setup' \
-  contains "$context" 'hep is unavailable in Pi (prod). Use /skill:hep-setup'
+check 'Pi, hep missing: one plain line naming the panel' \
+  contains "$context" 'hep is not installed. Open /hep to see'
 
 new_case pi-other-harnesses pi/hep
 pi_status prod "$claude_code_install,$omp_install"
 run_pi_hook
 check 'Pi: Claude Code and omp Gateway installs are not Setup for Pi' \
-  contains "$context" 'No hep Gateway install is recorded for Pi (prod). Use /skill:hep-setup'
+  contains "$context" 'hepos models are not set up. Open /hep if'
 
 new_case pi-set-up pi/hep
 pi_status prod "$pi_install"
@@ -31,8 +31,8 @@ check 'Pi: never reads the other environment'"'"'s status' eq "$(calls '^status 
 new_case pi-qa pi/hep-qa
 pi_status qa "$omp_install"
 run_pi_hook
-check 'Pi hep-qa: Setup line names qa and /skill:hep-qa-setup' \
-  contains "$context" 'No hep Gateway install is recorded for Pi (qa). Use /skill:hep-qa-setup'
+check 'Pi hep-qa: Setup line names the QA panel' \
+  contains "$context" 'hepos models are not set up. Open /hep-qa if'
 
 new_case pi-update pi/hep
 pi_status prod "$pi_install"

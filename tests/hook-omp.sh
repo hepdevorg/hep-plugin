@@ -11,8 +11,8 @@ new_case omp-missing omp/hep
 rm "$case_dir/bin/hep"
 run_omp_hook
 check 'omp, hep missing: exits 0' eq "$status" 0
-check 'omp, hep missing: one plain line offering /skill:hep-setup' \
-  contains "$context" 'hep is unavailable in omp (prod). Use /skill:hep-setup'
+check 'omp, hep missing: one plain line naming the panel' \
+  contains "$context" 'hep is not installed. Open /hep to see'
 
 new_case omp-signed-out omp/hep
 status_json prod "$omp_install" | sed 's/"signed_in":true},"env"/"signed_in":false},"env"/' > "$case_dir/fake/status-prod.json"
@@ -23,23 +23,23 @@ new_case omp-claude-only omp/hep
 omp_status prod "$claude_code_install"
 run_omp_hook
 check 'omp: a Claude Code Gateway install alone is not Setup for omp' \
-  contains "$context" 'No hep Gateway install is recorded for omp (prod). Use /skill:hep-setup'
+  contains "$context" 'hepos models are not set up. Open /hep if'
 
 new_case omp-other-profile omp/hep
 omp_status prod "$omp_work_install"
 run_omp_hook
-check 'omp default profile: an install in the work profile is not Setup for it' contains "$context" 'No hep Gateway install is recorded for omp'
+check 'omp default profile: an install in the work profile is not Setup for it' contains "$context" 'hepos models are not set up'
 run_omp_hook OMP_PROFILE=work PI_PROFILE=work
 check 'omp work profile (OMP_PROFILE=work): its own install is Setup' eq "$context" ''
 run_omp_hook PI_PROFILE=work
 check 'omp: PI_PROFILE names the profile when OMP_PROFILE is unset, as hep reads it' eq "$context" ''
 run_omp_hook OMP_PROFILE= PI_PROFILE=work
-check 'omp: an empty OMP_PROFILE means the default profile, as hep reads it' contains "$context" 'No hep Gateway install is recorded for omp'
+check 'omp: an empty OMP_PROFILE means the default profile, as hep reads it' contains "$context" 'hepos models are not set up'
 
 new_case omp-unknown omp/hep
 run_omp_hook OMP_PROFILE=work
-check 'omp diagnostics target the named profile even in another terminal' \
-  contains "$context" 'hep doctor --harness omp --env prod --omp-profile work'
+check 'omp: a failed check says so and names the panel, not a terminal command' \
+  contains "$context" 'hep could not check your setup. Open /hep to see what works.'
 
 new_case omp-set-up omp/hep
 omp_status prod "$omp_install"
@@ -53,23 +53,23 @@ check 'omp: never reads the other environment'"'"'s status' eq "$(calls '^status
 new_case omp-qa omp/hep-qa
 omp_status qa "$claude_code_install"
 run_omp_hook
-check 'omp hep-qa: Setup line names qa and /skill:hep-qa-setup' \
-  contains "$context" 'No hep Gateway install is recorded for omp (qa). Use /skill:hep-qa-setup'
+check 'omp hep-qa: Setup line names the QA panel' \
+  contains "$context" 'hepos models are not set up. Open /hep-qa if'
 
 new_case omp-brain omp/hep
 omp_status prod "$omp_install"
 git init -q "$case_dir/project"
 project=$(cd "$case_dir/project" && pwd -P)
 run_omp_hook
-check 'omp Brain offer: uses /skill:hep-brain-init' contains "$context" 'Offer /skill:hep-brain-init'
+check 'omp Brain offer: names the panel' contains "$context" 'Open /hep brain'
 check 'omp Brain offer: omits the private repository path' lacks "$context" "$project"
 omp_status prod "$omp_work_install"
 run_omp_hook OMP_PROFILE=work
-check 'omp Brain offer: a new profile has no prior delivery' contains "$context" 'Offer /skill:hep-brain-init'
+check 'omp Brain offer: a new profile has no prior delivery' contains "$context" 'Open /hep brain'
 run_omp_hook OMP_PROFILE=work
 check 'omp Brain offer: only once per profile' eq "$context" ''
 run_omp_hook OMP_PROFILE=work PI_CODING_AGENT_DIR="$case_dir/other"
-check 'omp Brain offer: config roots are isolated' contains "$context" 'Offer /skill:hep-brain-init'
+check 'omp Brain offer: config roots are isolated' contains "$context" 'Open /hep brain'
 
 new_case omp-update omp/hep
 omp_status prod "$omp_install"
@@ -102,6 +102,6 @@ ln -s "$project" "$case_dir/project"
 run_omp_hook
 check 'omp: control characters (a repository path with an escape) never reach the output' lacks "$context" "$escape"
 check 'omp: even printable parts of a private path are not disclosed' lacks "$context" ']0;title'
-check 'omp: the actionable suggestion survives' contains "$context" 'Offer /skill:hep-brain-init'
+check 'omp: the actionable suggestion survives' contains "$context" 'Open /hep brain'
 
 exit "$failed"

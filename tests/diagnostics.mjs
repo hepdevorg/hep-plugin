@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { diagnose, runHep } from "../src/scripts/diagnostics.ts";
+import { diagnose, runHep, startHep } from "../src/scripts/diagnostics.ts";
 
 const omp = { harness: "omp", environment: "qa", profile: "work" };
 const pi = { harness: "pi", environment: "prod" };
@@ -176,4 +176,18 @@ test("a timeout or an abort returns at once and lets hep store a rotated sign-in
     assert.ok(existsSync(join(f.cwd, "stored")));
     rmSync(join(f.cwd, "stored"));
   }
+});
+
+test("hep gets one signal however often it is stopped, and one line is its whole answer", async (t) => {
+  const f = fixture(t);
+  f.install("trap 'echo x >> signals' TERM\necho first; echo second\nfor i in 1 2 3 4 5 6; do /bin/sleep 0.1; done");
+  const stop = new AbortController();
+  const started = startHep(["overview"], f.cwd, stop.signal, 200, undefined, { line: true });
+  assert.deepEqual(await started.result, { code: 0, stdout: "first" });
+  stop.abort();
+  await started.exited;
+  const late = startHep([], f.cwd, AbortSignal.any([AbortSignal.timeout(350)]), 200);
+  assert.equal((await late.result).code, -2);
+  await late.exited;
+  assert.equal(readFileSync(join(f.cwd, "signals"), "utf8"), "x\nx\n");
 });

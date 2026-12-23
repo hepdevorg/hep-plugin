@@ -1,204 +1,95 @@
-import { execFile, type ExecFileException } from "node:child_process";
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
+import { directory, hepCommands, text } from "./panel-state.ts";
+import { doctor, readReport, type Report, type Result, type Scope } from "./report.ts";
 
-export type Scope = { harness: "omp" | "pi"; environment: "prod" | "qa"; profile?: string };
+const limit = 512 * 1024;
 
-const run = promisify(execFile);
-
-// Only ENOENT permits a second attempt. A workspace switch may have succeeded
-// even if the caller saw a timeout, an interruption or an incomplete response.
-export async function runHep(args: string[], cwd: string, signal: AbortSignal, timeout: number): Promise<{ code: number; stdout: string }> {
-  // Aborting returns at once and sends SIGTERM, never SIGKILL: hep may still be storing
-  // a sign-in Accounts already rotated, and losing it ends the hepos session.
-  const stop = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
-  const options = { cwd, signal: stop, maxBuffer: 512 * 1024, encoding: "utf8" } as const;
-  let file = "hep";
-  while (!signal.aborted) {
-    try {
-      const result = run(file, args, options);
-      result.child.stdin?.end();
-      const { stdout } = await result;
-      if (!signal.aborted) return { code: 0, stdout };
-    } catch (error) {
-      if (signal.aborted) break;
-      const code = (error as ExecFileException).code;
-      if (code === "ENOENT" && file === "hep") {
-        file = join(homedir(), ".local", "bin", "hep");
-        continue;
-      }
-      return { code: typeof code === "number" ? code : code === "ENOENT" ? -1 : -2, stdout: "" };
-    }
-  }
-  return { code: 130, stdout: "" };
+// Aborting or running late settles the result at once and sends SIGTERM, never SIGKILL: hep may
+// still be storing a sign-in Accounts already rotated, and losing it ends the hepos session.
+// exited settles only when that process is gone, so a caller can wait before it reads what hep wrote.
+export function startHep(args: string[], cwd: string, signal: AbortSignal, timeout: number, input?: string,
+  { heard, line = false }: { heard?: (stderr: string) => void; line?: boolean } = {}): { result: Promise<Result>; exited: Promise<void> } {
+  const outcome = Promise.withResolvers<Result>(), ended = Promise.withResolvers<void>();
+  const settle = (code: number, stdout = "") => outcome.resolve(signal.aborted ? { code: 130, stdout: "" } : { code, stdout });
+  // Only ENOENT permits a second attempt. A workspace switch may have succeeded
+  // even if the caller saw a timeout, an interruption or an incomplete response.
+  const attempt = (file: string, last: boolean) => {
+    if (signal.aborted) { settle(130); ended.resolve(); return; }
+    const child = spawn(file, args, { cwd, stdio: "pipe", windowsHide: true });
+    let stdout = "", stopped = false, timer: NodeJS.Timeout | undefined;
+    // Exactly one signal: a second one would cut off a sign-in hep is still storing.
+    const stop = (code: number) => { settle(code); if (!stopped) child.kill("SIGTERM"); stopped = true; };
+    const abort = () => stop(130);
+    const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); };
+    signal.addEventListener("abort", abort, { once: true });
+    timer = setTimeout(() => stop(-2), timeout);
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      stdout += chunk;
+      // One line is the whole answer. hep may live on to store a renewed sign-in, and nobody waits for that.
+      if (line && stdout.includes("\n")) { settle(0, stdout.slice(0, stdout.indexOf("\n"))); clearTimeout(timer); }
+      else if (stdout.length > limit) stop(-2);
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => heard?.(chunk));
+    // hep can exit before it reads its input.
+    child.stdin.on("error", () => {}).end(input);
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      if (child.pid !== undefined) return;
+      finish();
+      if (error.code === "ENOENT" && !last) return attempt(join(homedir(), ".local", "bin", "hep"), true);
+      settle(error.code === "ENOENT" ? -1 : -2);
+      ended.resolve();
+    });
+    child.on("exit", () => { if (child.pid !== undefined) ended.resolve(); });
+    child.on("close", code => {
+      // A command that never started has its answer above.
+      if (child.pid === undefined) return;
+      finish();
+      if (code === 0) settle(0, stdout);
+      // Only a request on stdin has an answer in a refusal: the entries still to classify.
+      else settle(code ?? -2, input === undefined || code === null ? "" : stdout);
+    });
+  };
+  attempt("hep", false);
+  return { result: outcome.promise, exited: ended.promise };
 }
 
-// v1 facts are allowlisted together: e.g. a cached extension report cannot
-// claim that an authenticated probe succeeded, even with a valid UUID.
-const native = ["unavailable", "requires_running_harness", "harness"] as const;
-const unreadable = ["unavailable", "manifest_unreadable", "manifest"] as const;
-const incomplete = ["pending", "install_incomplete", "manifest"] as const;
-const config = [
-  unreadable, incomplete,
-  ["unavailable", "different_config_root", "manifest"],
-  ["failed", "configuration_changed", "settings"],
-] as const;
-const product = [
-  ["skipped", "workspace_unverified", "accounts"],
-  ["unknown", "product_not_reported", "accounts"],
-  ["ok", "enabled", "accounts"],
-  ["failed", "product_disabled", "accounts"],
-] as const;
-function connection(source: "accounts" | "gateway") {
-  return [
-    ["skipped", "probe_not_requested", source],
-    ["skipped", "no_cli_session", "credential_store"],
-    ["unavailable", "no_cached_access", "credential_store"],
-    ["stale", "session_changed", "credential_store"],
-    ["unavailable", "probe_timeout", source],
-    ["failed", "credential_refused", source],
-    ["failed", "permission_denied", source],
-    ["unknown", "workspace_unconfirmed", source],
-    ["unavailable", "service_unreachable", source],
-    ["unavailable", "unsupported_by_service", source],
-  ] as const;
-}
-const gateway = [
-  ...connection("gateway"), native,
-  ["skipped", "configuration_unconfirmed", "manifest"],
-  ["unavailable", "unknown_auth_mode", "manifest"],
-  ["failed", "missing_key", "credential_store"],
-  ["failed", "invalid_key", "credential_store"],
-  ["unavailable", "credential_unreadable", "credential_store"],
-  ["stale", "key_changed", "credential_store"],
-  ["unavailable", "invalid_report", "extension_report"],
-  ["unknown", "no_report", "extension_report"],
-  ["unknown", "invalid_report_time", "extension_report"],
-] as const;
-const authenticated = ["ok", "authenticated", "gateway"] as const;
-function history<T extends string>(reason: T) {
-  return [["unknown", reason, "extension_report"], ["stale", reason, "extension_report"]] as const;
+export async function runHep(args: string[], cwd: string, signal: AbortSignal, timeout: number, input?: string): Promise<Result> {
+  return startHep(args, cwd, signal, timeout, input).result;
 }
 
-const facts = {
-  "cli.session": [
-    ["ok", "credential_present", "credential_store"],
-    ["unavailable", "credential_unreadable", "credential_store"],
-    ["failed", "signed_out", "credential_store"],
-  ],
-  "cli.workspace": [
-    ...connection("accounts"), ["ok", "authenticated", "accounts"],
-    ["unavailable", "invalid_origin", "accounts"], ["unknown", "ambiguous_workspace", "accounts"],
-  ],
-  "cli.product.gateway": product,
-  "cli.product.hepm": product,
-  "cli.product.registry": product,
-  "cli.product.brain": product,
-  "plugin.registration": [native, unreadable],
-  "plugin.loaded": [native],
-  "gateway.config": [...config, ["failed", "not_installed", "manifest"], ["ok", "configured", "settings"]],
-  "gateway.provider": [native],
-  "gateway.selection": [native, ["unknown", "another_provider_configured", "settings"]],
-  "gateway.turn": [["skipped", "no_inference", "cli"]],
-  "gateway.session": [
-    ...gateway, authenticated, ...history("reported_signed_in"), ...history("reported_signed_out"),
-    ["ok", "key_present", "credential_store"], ["ok", "uses_cli_session", "credential_store"],
-  ],
-  "gateway.workspace": [...gateway, authenticated, ...history("last_catalog_workspace")],
-  "gateway.catalog": [
-    ...gateway, ...history("reported_catalog_failure"), ...history("reported_models_listed"), ...history("reported_empty_catalog"),
-    ["skipped", "no_signed_in_report", "extension_report"], ["pending", "awaiting_catalog_report", "extension_report"],
-    ["failed", "catalog_refused", "gateway"], ["ok", "empty", "gateway"], ["ok", "models_listed", "gateway"],
-  ],
-  "gateway.comparison": [
-    ["unknown", "insufficient_evidence", "comparison"], ["ok", "match", "comparison"], ["failed", "workspace_mismatch", "comparison"],
-  ],
-  "hepm.stdio": [...config, ["skipped", "not_installed", "manifest"], ["ok", "stdio_configured", "settings"]],
-  "hepm.registration": [native],
-  "hepm.session": [native],
-  "hepm.workspace": [native],
-  "hepm.discovery": [native],
-  "hepm.read": [native],
-  "registry.installs": [unreadable, incomplete, ["ok", "empty", "manifest"], ["ok", "installed", "manifest"]],
-  "registry.loaded": [native],
-  "brain.config": [
-    ["unavailable", "no_accessible_checkout", "checkout"], ["unavailable", "checkout_unreadable", "checkout"],
-    ["skipped", "not_configured", "checkout"], ["failed", "invalid_configuration", "checkout"], ["ok", "configured", "checkout"],
-  ],
-  "brain.render": [
-    ["skipped", "configuration_unconfirmed", "checkout"], ["unavailable", "output_unreadable", "checkout"],
-    ["failed", "invalid_managed_block", "checkout"], ["skipped", "no_managed_block", "checkout"], ["ok", "managed_block_present", "checkout"],
-  ],
-  "brain.loaded": [native],
-} as const;
-
-type Fact = (typeof facts)[keyof typeof facts][number];
-export type Check = { state: Fact[0]; reason: Fact[1]; source: Fact[2]; workspace_id?: string; age_seconds?: number };
-export type Report = { status: "ok" | "missing" | "unsupported" | "incompatible" | "failed" | "cancelled"; checks: Map<string, Check> };
-
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const timestamp = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
-
-function readCheck(id: keyof typeof facts, row: Record<string, unknown>, probe: boolean): Check | undefined {
-  const fact = facts[id].find(([state, reason, source]) => row.state === state && row.reason === reason && row.source === source);
-  if (!fact) return;
-  const [state, reason, source] = fact;
-  if (id === "cli.workspace" && probe === (reason === "probe_not_requested")) return;
-  if (source === "gateway" && probe === (reason === "probe_not_requested")) return;
-  const check: Check = { state, reason, source };
-  const { age_seconds, workspace_id } = row;
-  if (reason.startsWith("reported_") || reason === "last_catalog_workspace") {
-    if (typeof age_seconds !== "number" || !Number.isSafeInteger(age_seconds) || age_seconds < 0 ||
-        (state === "stale") !== (age_seconds >= 3600)) return;
-    check.age_seconds = age_seconds;
-  } else if (age_seconds !== undefined) return;
-  if (reason === "last_catalog_workspace" || (reason === "authenticated" && id !== "gateway.session")) {
-    if (typeof workspace_id !== "string" || !uuid.test(workspace_id) || workspace_id === "00000000-0000-0000-0000-000000000000") return;
-    check.workspace_id = workspace_id.toLowerCase();
-  } else if (workspace_id !== undefined) return;
-  return check;
+// With hep's own last sentence on stderr, for a failure only hep can explain.
+export type Said = { code: number; said: string };
+export async function askHep(args: string[], cwd: string, signal: AbortSignal, timeout: number): Promise<Said> {
+  let heard = "";
+  const { code } = await startHep(args, cwd, signal, timeout, undefined, { heard: chunk => { heard = (heard + chunk).slice(-4096); } }).result;
+  const last = heard.split("\n").map(line => text(line)).filter(line => line && !line.startsWith("hep: warning:")).at(-1) ?? "";
+  return { code, said: last.replace(/^hep: (?:error: )?/, "").slice(0, 300) };
 }
 
-function parse(stdout: string, scope: Scope, probe: boolean, started: number): Map<string, Check> | undefined {
-  let report;
+// The workspace hep's Brain commands act in. HEP_BRAIN_API_KEY or a stored key comes before hep's
+// sign-in there, so the workspace of the sign-in can be another one.
+export async function brainWorkspaceId(env: "prod" | "qa", cwd: string, signal: AbortSignal): Promise<string | undefined> {
+  const { code, stdout } = await runHep(["brain", "api", "GET", "/v1/workspace", "--json", "--env", env], cwd, signal, 10_000);
+  if (code !== 0) return;
   try {
-    report = JSON.parse(stdout);
-  } catch {
-    return;
-  }
-  if (report?.schema_version !== 1 || report.harness !== scope.harness || report.environment !== scope.environment ||
-      report.profile !== scope.profile || !Array.isArray(report.checks) || !report.checks.length) return;
-  const at = report.observed_at;
-  if (typeof at !== "string" || !timestamp.test(at)) return;
-  const observed = Date.parse(at);
-  if (!Number.isFinite(observed) || new Date(at.slice(0, 10)).getUTCDate() !== Number(at.slice(8, 10))) return;
-  // The CLI stamps the report before probing. Allow second-resolution clocks.
-  if (probe && (observed < started - 1000 || observed > Date.now() + 1000)) return;
-
-  const checks = new Map<string, Check>();
-  for (const row of report.checks) {
-    const id = row?.id;
-    if (typeof id !== "string" || checks.has(id)) return;
-    // A newer hep adds checks within v1. They are no evidence here, and never void the ones known.
-    if (!Object.hasOwn(facts, id)) continue;
-    const check = readCheck(id as keyof typeof facts, row, probe);
-    if (!check) return;
-    checks.set(id, check);
-  }
-  if (!checks.size) return;
-  const cli = checks.get("cli.workspace");
-  for (const [id, check] of checks) {
-    if (id.startsWith("cli.product.") && (cli?.state === "ok") !== (check.reason !== "workspace_unverified")) return;
-  }
-  const gateway = checks.get("gateway.workspace");
-  const comparison = checks.get("gateway.comparison");
-  if (comparison) {
-    const expected = cli?.state !== "ok" || gateway?.state !== "ok" ? "insufficient_evidence"
-      : cli.workspace_id === gateway.workspace_id ? "match" : "workspace_mismatch";
-    if (comparison.reason !== expected) return;
-  }
-  return checks;
+    const id = JSON.parse(stdout)?.id;
+    return typeof id === "string" && id ? id : undefined;
+  } catch {}
+}
+// hep brain takes the workspace it must act in, and refuses any other with exit code 10. An older hep has no such flag.
+export const wrongWorkspace = 10;
+export async function guardsWorkspace(cwd: string, signal: AbortSignal): Promise<boolean> {
+  return (await runHep(["brain", "sync", "--help"], cwd, signal, 5000)).stdout.includes("--workspace");
+}
+export async function brainWorkspace(env: "prod" | "qa", cwd: string, signal: AbortSignal): Promise<{ id: string; name: string } | undefined> {
+  const id = await brainWorkspaceId(env, cwd, signal);
+  if (!id) return;
+  const { args, timeout } = hepCommands.list(env);
+  const { code, stdout } = await runHep(args, cwd, signal, timeout);
+  const entry = code === 0 ? directory(stdout, env)?.find(w => w.id === id) : undefined;
+  return { id, name: entry?.name ?? text(id) };
 }
 
 export async function diagnose(scope: Scope, cwd: string, signal: AbortSignal, probe = false): Promise<Report> {
@@ -207,21 +98,15 @@ export async function diagnose(scope: Scope, cwd: string, signal: AbortSignal, p
   if ((harness !== "omp" && harness !== "pi") || (environment !== "prod" && environment !== "qa")) {
     return { status: "failed", checks: new Map() };
   }
-  const args = ["doctor", "--harness", harness, "--env", environment, "--json"];
   let profile = scope.profile;
   if (harness === "omp") {
     profile = (profile ?? process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(profile) || profile.endsWith(".") || profile === "all" ||
         /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/.test(profile)) return { status: "failed", checks: new Map() };
-    args.push("--omp-profile", profile);
   } else if (profile !== undefined) return { status: "failed", checks: new Map() };
-  if (probe) args.push("--probe");
+  const target = { harness, environment, profile };
+  const { args, timeout } = doctor(target, probe);
   const started = Date.now();
-  const { code, stdout } = await runHep(args, cwd, signal, probe ? 5000 : 2000);
-  if (code === 130 || signal.aborted) return { status: "cancelled", checks: new Map() };
-  if (code === -1) return { status: "missing", checks: new Map() };
-  if (code === 2) return { status: "unsupported", checks: new Map() };
-  if (code !== 0) return { status: "failed", checks: new Map() };
-  const checks = parse(stdout, { harness, environment, profile }, probe, started);
-  return checks ? { status: "ok", checks } : { status: "incompatible", checks: new Map() };
+  const result = await runHep(args, cwd, signal, timeout);
+  return readReport(signal.aborted ? { code: 130, stdout: "" } : result, target, probe, started);
 }

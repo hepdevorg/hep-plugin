@@ -1,187 +1,1013 @@
+// The omp and Pi panel as a person drives it: a fake hep, fake harness steps, and the real screen.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { describe, readOverview } from "../src/scripts/hub.ts";
+import { inks, signs } from "../src/scripts/ink.ts";
 import { registerPanel } from "../src/scripts/panel.ts";
-import { directory, summarize } from "../src/scripts/panel-state.ts";
+import { text } from "../src/scripts/panel-state.ts";
 import { view } from "../src/scripts/panel-view.ts";
+import { sessionUsage } from "../src/scripts/session-usage.ts";
 
-const target = { harness: "omp", profile: "work", provider: "hep-qa-infra", server: "hep-qa:hepm", environment: "qa" };
-const live = { model: "Catalog pending", modelDetail: "No model selected.", gatewayLoaded: true, catalogSize: 0,
-  mcp: "No tools listed yet", mcpDetail: "Pending.", mcpReady: false };
-const a = "99999999-1111-2222-3333-444444444444", b = "99999999-1111-2222-3333-555555555555";
-const spaces = [{ id: a, current: true, name: "Studio" }, { id: b, current: false, name: "Studio" }];
-const theme = { fg: (_, s) => s, bold: s => s };
-const terminal = { requestRender() {}, size: () => ({ rows: 16 }) };
-const width = s => Array.from(s.replace(/\p{Mark}/gu, "").replace(/界/g, "xx")).length;
-
-test("duplicate names, hostile labels and conflicting grants never turn into an install", () => {
-  const hostile = [{ ...spaces[0], name: "\x1b[31m世界\n\u202e" + "界e\u0301".repeat(40) }, spaces[1]];
-  const result = directory(JSON.stringify({ env: "qa", workspaces: hostile }), "qa");
-  assert.doesNotMatch(result[0].name, /[\n\x1b\u202e]/);
-  assert.equal(directory(JSON.stringify({ env: "prod", workspaces: spaces }), "qa"), undefined);
-  const checks = new Map([["cli.workspace", { state: "ok", workspace_id: a, reason: "authenticated" }],
-    ["gateway.workspace", { state: "ok", workspace_id: b, reason: "authenticated" }]]);
-  const screen = summarize(target, { status: "ok", checks }, live, result);
-  assert.match(screen.rows[2].value, /Different workspace/);
-  assert.doesNotMatch(JSON.stringify(screen.rows), /hep install|brain sync/);
-  const focus = { index: 2 };
-  const panel = view(screen, focus, width, new AbortController().signal)(terminal, theme, {}, assert.fail);
-  for (const size of [48, 80, 120, 48]) {
-    const lines = panel.render(size);
-    assert.ok(lines.every(line => width(line) <= size));
-    assert.ok(lines.some(line => line.includes("> Gateway")));
-    assert.match(lines.join("\n"), /44444444/);
-  }
-  panel.handleInput("\r");
-  assert.match(panel.render(80).join("\n"), /55555555/);
-  panel.handleInput("\x1b");
-  assert.match(panel.render(80).join("\n"), /> Gateway/);
+const omp = { harness: "omp", profile: "fallback", provider: "hep-qa-infra", server: "hep-qa:hepm", environment: "qa" };
+const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", beta = "99999999-1111-2222-3333-bbbbbbbbbbbb";
+const width = s => Array.from(s.replace(/\x1b\[[\d;]*m|\p{Mark}/gu, "").replace(/界|\p{Emoji_Presentation}/gu, "xx")).length;
+// Plain words unless a test asks for the emoji: they have to be complete without them.
+Object.assign(process.env, { LC_ALL: "C", TERM: "xterm-256color" });
+delete process.env.NO_COLOR;
+const session = { input: 182_000, cached: 142_000, output: 9400, cost: .42, hidden: false, models: [{ name: "claude-opus-5-5", ours: false, input: 182_000, cached: 142_000, output: 9400, cost: .42 }] };
+const overview = (more = {}) => ({
+  schema: "hep.overview/v1", env: "qa", checked_at: "2026-12-22T20:00:00Z", workspace: { id: acme, name: "Acme" },
+  spending: { state: "ok", month_usd: "45.6", budgets: [{ name: "Yours", kind: "own", period: "month", used_percent: 45, limit_usd: "100.00", resets_at: "2027-01-01T00:00:00Z" }], url: "https://gateway.qa.hep.dev/s" },
+  approvals: { state: "ok", waiting: 2, more: false, items: [{ id: "a", title: "First", url: "https://approvals.qa.hep.dev/a" }, { id: "b", title: "Second", url: "https://approvals.qa.hep.dev/b" }] },
+  brain: { state: "ok", entries: 128, changed_7d: 12, needs_attention: 4, project: { slug: "launch", exists: true } },
+  todo: { state: "unsupported" }, ...more,
 });
+const connected = { mcp: { state: "connected", tools: 14 }, gateway: { model: "claude-opus-5-5", provider: "Anthropic", ours: false, count: 23, state: "ready" } };
 
-function fixture(t, inputs, harness = target, observe = async () => live) {
-  const cwd = mkdtempSync(join(tmpdir(), "hep-panel-"));
+// One open panel with its keyboard. hep's answers come from files the test writes.
+function fixture(t, { live = connected, actions = {}, target = omp, answer = overview(), checks = "", repo = true, project = "launch", lesson, ...more } = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), "hep-panel-")), bin = join(cwd, "bin"), root = join(cwd, "repo");
+  mkdirSync(bin); mkdirSync(root);
   const path = process.env.PATH;
-  process.env.PATH = cwd;
-  t.after(() => { process.env.PATH = path; rmSync(cwd, { recursive: true, force: true }); });
-  writeFileSync(join(cwd, "hep"), `#!/bin/sh
-echo "$@" >> log
-if [ "$1" = doctor ]; then
-  workspace=''
-  case " $* " in *" --probe "*)
-    if [ ! -f renewed ]; then
-      workspace=',{"id":"cli.workspace","state":"unavailable","reason":"no_cached_access","source":"credential_store"}'
-    else
-      id=${a}
-      if [ -f switched ]; then id=${b}; fi
-      workspace=',{"id":"cli.workspace","state":"ok","reason":"authenticated","source":"accounts","workspace_id":"'$id'"}'
-    fi;;
-  esac
-  echo '{"schema_version":1,"observed_at":"'$(/bin/date -u +%FT%TZ)'","harness":"${harness.harness}",${harness.profile ? '"profile":"work",' : ''}"environment":"qa","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"}'"$workspace"']}'
-elif [ "$2" = list ]; then
-  : > renewed
-  if [ -f switched ]; then echo '${JSON.stringify({env: "qa", workspaces: spaces.map(w => ({ ...w, current: !w.current }))})}'; else echo '${JSON.stringify({ env: "qa", workspaces: spaces })}'; fi
-elif [ "$2" = use ]; then : > switched; fi\n`, { mode: 0o700 });
-  let cmd, status, draft = "unsent text";
-  const screens = [], notices = [], confirmations = [];
-  const host = { registerCommand(_, config) { cmd = config; } };
-  const { reset } = registerPanel(host, "hep-qa", harness, observe, async () => width);
+  process.env.PATH = `${bin}:/usr/bin:/bin`;
+  t.after(() => { process.env.PATH = path; rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); });
+  if (repo) execFileSync("git", ["init", "-q", root]);
+  const put = (name, text) => writeFileSync(join(cwd, name), text);
+  put("current", acme);
+  if (answer) put("overview", JSON.stringify(answer));
+  put("checks", checks || `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"}`);
+  writeFileSync(join(bin, "hep"), `#!/bin/sh
+d='${cwd}'; echo "$@" >> $d/log; current=$(cat $d/current)
+case "$1 $2" in
+"overview "*) [ -f $d/slow ] && sleep 2; [ -f $d/overview ] || exit $(cat $d/overviewcode 2>/dev/null || echo 2); cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
+"doctor "*) probe=''; case " $* " in *" --probe "*) probe=',{"id":"cli.workspace","state":"ok","reason":"authenticated","source":"accounts","workspace_id":"'$current'"}';; esac
+ echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"${target.harness}",${target.profile ? `"profile":"${target.profile}",` : ""}"environment":"qa","checks":['"$(cat $d/checks)$probe"']}';;
+"workspaces list") for w in ${acme}:Acme ${beta}:Beta; do id=\${w%%:*}; now=false; [ $id = $current ] && now=true; list="$list\${list:+,}{\\"id\\":\\"$id\\",\\"name\\":\\"\${w#*:}\\",\\"current\\":$now}"; done; echo "{\\"env\\":\\"qa\\",\\"workspaces\\":[$list]}";;
+"workspaces use") if [ -f $d/stuck ]; then trap 'sleep 0.6; echo '$3' > $d/current; exit 1' TERM; sleep 9 & wait; fi; echo $3 > $d/current;;
+"login "*) printf 'To sign hep in to hepos (QA), open\\n  https://id.qa.hep.dev/device\\nand confirm the code ABCD-EFGH. Waiting…\\n' >&2
+ case " $* " in *" --no-browser "*) ;; *) [ -n "$SSH_CONNECTION" ] || { echo page >> $d/pages; echo 'hep opened that page in your browser.' >&2; };; esac
+ while [ ! -f $d/approve ]; do sleep .05; done;;
+"brain scope") [ -f $d/refused ] && exit 5; echo '{"scopes":[{"path":"/company"},{"path":"/projects/accounts"},{"path":"/projects/repo"},{"path":"/projects/BAD SLUG"},{"path":"/teams/core"}]}';;
+"brain api") [ -f $d/refused ] && exit 5; echo '{"id":"'$(cat $d/key 2>/dev/null || echo $current)'"}';;
+"brain init") echo $@ | grep -q -- "--workspace $current" || ! echo $@ | grep -q -- --workspace || exit 10; echo "project: $4" > .brain.yaml; printf '/.brain.local.yaml\\n/CLAUDE.local.md\\n' >> .gitignore; [ -f $d/moves ] && echo ${beta} > $d/current;;
+"brain sync") [ "$3" = --help ] && { [ -f $d/guard ] && echo '      --workspace string'; exit 0; }
+ echo $@ | grep -q -- "--workspace $current" || ! echo $@ | grep -q -- --workspace || exit 10
+ [ "$3" = --check ] && { [ -f $d/drift ] && exit 4; exit 0; }
+ [ -f $d/syncfail ] && { read -r code said < $d/syncfail; echo "hep: $said" >&2; echo 'hep: warning: something else' >&2; exit \${code:-1}; }
+ echo x >> AGENTS.md; echo x >> CLAUDE.local.md; [ -f $d/moves ] && echo ${beta} > $d/current;;
+"install gateway") case " $* " in *" --dry-run "*) echo '{"harnesses":[{"files":["~/.omp/agent/extensions/x/index.ts"]}]}';; *) echo '{}';; esac;;
+esac
+exit 0
+`, { mode: 0o700 });
+  let component, size = { cols: 80, rows: 24 }, prompt = "", command;
+  const notices = [], opened = [], status = [];
   const ui = {
-    notify(msg) { notices.push(msg); }, setStatus(_, value) { status = value; },
-    getEditorText: () => draft, setEditorText(s) { draft = s; },
-    async custom(factory) {
-      const { promise, resolve } = Promise.withResolvers();
-      const component = factory(terminal, theme, {}, resolve);
-      const lines = component.render(80).join("\n");
-      screens.push(lines);
-      if (!lines.includes("Esc Cancel")) {
-        for (const key of inputs.shift() ?? ["\x1b"]) component.handleInput(key);
-      }
-      try { return await promise; } finally { component.dispose(); }
+    notify: message => notices.push(message), setStatus: (...args) => status.push(args), getEditorText: () => prompt, setEditorText(s) { prompt = s; },
+    async custom(factory, { signal }) {
+      const { promise, resolve, reject } = Promise.withResolvers();
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      component = factory({ requestRender() {}, size: () => size }, { fg: (_, s) => s, bg: (_, s) => s, bold: s => s }, {}, resolve);
+      try { return await promise; } finally { component.dispose(); component = undefined; }
     },
-    async confirm() { return confirmations.shift(); },
-    async searchSelect(_, source) { return (await source.search("5555")).items[0].value; },
   };
-  const ctx = { cwd, ui, hasUI: true, mode: "tui" };
-  return { ctx, cmd, reset, screens, notices, confirmations, get draft() { return draft; }, get status() { return status; }, log: () => readFileSync(join(cwd, "log"), "utf8") };
+  const ctx = { cwd: root, ui, hasUI: true, mode: "tui", isIdle: () => true, ...more.ctx };
+  const all = { live: async () => live, can: () => ({ mcp: true, gatewayRefresh: true, gatewaySignIn: true, models: true }), openPage: async url => { opened.push(url); return true; }, ...actions };
+  const { reset } = registerPanel({ registerCommand(_, config) { command = config; } }, "hep-qa", target, all, async () => width,
+    { project: () => project, lesson, ...more.extras });
+  const shown = () => component?.render(size.cols).join("\n") ?? "";
+  const until = async pattern => {
+    for (let i = 0; i < 300; i++) { if (pattern.test(shown())) { await sleep(1); return shown(); } await sleep(10); }
+    assert.match(shown(), pattern);
+  };
+  const press = (...keys) => { for (const key of keys) component.handleInput({ up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", enter: "\r", esc: "\x1b" }[key] ?? key); };
+  const focus = async label => { await until(/Connections/); for (let i = 0; i < 12 && !new RegExp(`› . ${label}`).test(shown()); i++) press("down"); await until(new RegExp(`› . ${label}`)); };
+  return {
+    ctx, root, put, notices, opened, status, shown, until, press, focus, reset, yes: () => press("up", "enter"), pages: () => existsSync(join(cwd, "pages")) ? readFileSync(join(cwd, "pages"), "utf8").trim().split("\n").length : 0,
+    bin: (name, script) => writeFileSync(join(bin, name), script.replaceAll("$d", cwd), { mode: 0o700 }), size: (cols, rows) => { size = { cols, rows }; },
+    has: name => existsSync(join(cwd, name)), log: () => { try { return readFileSync(join(cwd, "log"), "utf8"); } catch { return ""; } },
+    open: (args = "") => { const done = command.handler(args, ctx); return done; }, isOpen: () => component !== undefined,
+    get prompt() { return prompt; }, set prompt(s) { prompt = s; },
+  };
 }
 
-for (const approved of [true, false, undefined]) {
-  test(`workspace switch needs explicit consent (${approved}) and rechecks the selected UUID`, async t => {
-    const f = fixture(t, [["v"], ["\r", "\r"], ["\x1b"]]);
-    f.confirmations.push(true, approved);
-    await f.cmd.handler("workspace", f.ctx);
-    assert.deepEqual(f.notices, []);
-    assert.equal(f.status, undefined);
-    assert.equal(f.draft, "unsent text");
-    const log = f.log();
-    assert.match(f.screens.at(-1), /CLI +Verified/);
-    if (approved) {
-      assert.equal(log.match(/workspaces use/g)?.length, 1);
-      assert.ok(log.includes(`workspaces use ${b} --env qa`));
-      assert.match(f.screens.at(-1), /55555555/);
-    } else assert.doesNotMatch(log, /workspaces use/);
+test("the panel paints before hep answers, then fills in, and closing stops the reads", async t => {
+  const f = fixture(t);
+  f.put("linger", "");
+  const done = f.open();
+  await f.until(/Checking…/);
+  await f.until(/Spend +Budget[^]*Session|Spend +Month +charged by hepos \$45\.60/);
+  assert.match(f.shown(), /◆ Approvals +2 waiting for you/);
+  assert.match(f.shown(), /1 thing needs you/);
+  assert.match(f.log(), /overview --env qa --project launch --json/);
+  f.press("esc");
+  await done;
+  assert.equal(f.isOpen(), false);
+  assert.deepEqual(f.notices, []);
+});
+
+test("an older hep shows the panel without the overview and still checks the workspace on request", async t => {
+  const f = fixture(t, { answer: null });
+  const done = f.open();
+  await f.until(/Workspace +Signed in/);
+  assert.match(f.shown(), /Spend +Update hep to see your spending/);
+  assert.doesNotMatch(f.shown(), /Approvals|\$|Checking/);
+  await f.focus("Workspace");
+  f.press("enter");
+  await f.until(/Workspace +Acme/);
+  f.press("esc"); await done;
+});
+
+const hub = (more = {}, state = {}) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: { status: "ok", checks: new Map() }, overview: readOverview(JSON.stringify(overview(more)), "qa", 0), ...state });
+const spending = (used, more) => ({ spending: { state: "ok", today_usd: "1.23", month_usd: "45.6", budgets: [{ name: "Shared", kind: "shared", period: "week", used_percent: 100 }, { name: "Yours", kind: "own", period: "month", used_percent: used, limit_usd: "100", resets_at: "2027-01-01T00:00:00Z" }], ...more } });
+
+test("spending is always the first row, and focus starts on what needs the person", async t => {
+  assert.deepEqual([hub().items[0].id, hub().start], ["spend", "approvals"]);
+  const calm = hub({ approvals: { state: "ok", waiting: 0, items: [] } });
+  assert.deepEqual([calm.items[0].id, calm.start, calm.headline], ["spend", "spend", "Nothing needs you"]);
+  const f = fixture(t, { live: { ...connected, mcp: { state: "signed_out" } }, actions: { session: () => session } });
+  const done = f.open();
+  await f.until(/› ▲ hepm/);
+  const lines = (await f.until(/\$45\.60/)).split("\n");
+  assert.ok(lines.findIndex(l => / Spend /.test(l)) < lines.findIndex(l => /need you/.test(l)));
+  assert.match(lines.join("\n"), /Budget +▰+▱+ +45% of \$100\.00 monthly · resets Jan 1\n +Session 182k in · 9\.4k out · \$0\.42 · not hepos\n/);
+  f.press("esc"); await done;
+});
+
+test("near and over the budget the spending itself warns, without counting as a repair", () => {
+  const quiet = { approvals: { state: "ok", waiting: 0 } };
+  const says = used => { const { items, headline, tone, start } = hub({ ...spending(used), ...quiet }); assert.equal(start, "spend"); return [items[0].tone, tone, headline]; };
+  assert.deepEqual(says(79), ["ok", "ok", "Nothing needs you"]);
+  for (const used of [80, 99]) assert.deepEqual(says(used), ["warn", "warn", "Close to your monthly limit"]);
+  for (const used of [100, 130]) assert.deepEqual(says(used), ["bad", "bad", "Your monthly limit is reached"]);
+  assert.equal(hub(spending(100)).headline, "1 thing needs you", "a repair still comes first");
+  // A shared budget at 100% is not this person's limit.
+  assert.equal(hub({ ...spending(10), ...quiet }).headline, "Nothing needs you");
+});
+
+test("without spending the block keeps its place, says why and shows no amount, but still this session", () => {
+  for (const [more, state, why] of [
+    [{ workspace: undefined, spending: { state: "signed_out" } }, {}, /Sign in with hep/], [{ spending: { state: "unsupported" } }, {}, /does not report spending yet/],
+    [{ spending: { state: "unavailable" } }, {}, /did not load/], [{}, { overview: null }, /Update hep/],
+    [{}, { overview: null, report: { status: "missing", checks: new Map() } }, /Install hep/], [{}, { overview: undefined }, /Reading/],
+  ]) {
+    const [first] = hub(more, { ...state, session }).items;
+    assert.equal(first.id, "spend");
+    assert.match(first.value, why);
+    assert.doesNotMatch(first.value, /\$|\d/);
+    assert.equal(first.meter, undefined);
+    assert.match(first.session[0], /^182k in .* not hepos$/);
+  }
+});
+
+test("this session is counted by model from the harness's records and kept apart from the Gateway", () => {
+  const call = (provider, model, usage, type = "message") => type === "message" ? { type, message: { role: "assistant", provider, model, usage } } : { type, provider, model, usage };
+  const entries = [
+    { type: "message", message: { role: "user" } },
+    call("anthropic", "opus", { input: 10, output: 5, cacheRead: 80, cacheWrite: 10, cost: { total: .4 } }),
+    call("hep-qa-infra", "gpt", { input: 1000, output: 50, cacheRead: 0, cacheWrite: 0, cost: { total: 0 } }),
+    call("anthropic", "opus", { input: 0, output: 5, cacheRead: 100, cacheWrite: 0, cost: { total: .1 } }, "model_usage"),
+    call("anthropic", "failed", { input: 0, output: 0 }),
+  ];
+  const usage = sessionUsage({ getEntries: () => entries }, "hep-qa-infra");
+  assert.deepEqual(usage.models.map(m => [m.name, m.ours, m.input, m.cached, m.output]), [["gpt", true, 1000, 0, 50], ["opus", false, 200, 180, 10]]);
+  assert.deepEqual([usage.input, usage.cached, usage.output, usage.cost], [1200, 180, 60, .5]);
+  const [spend] = hub({}, { session: usage }).items;
+  assert.deepEqual(spend.session, ["1.2k in · 60 out · $0.50+ · partly hepos", "1.2k in · $0.50+ · partly hepos"]);
+  assert.match(hub({}, { session: { ...usage, models: usage.models.filter(m => m.ours) } }).items[0].session[0], /\$0\.50\+$/);
+  assert.equal(spend.value, "Month: charged by hepos $45.60");
+  assert.equal(sessionUsage({ getEntries: () => [] }, "hep"), undefined);
+  assert.equal(sessionUsage(undefined, "hep"), undefined);
+});
+
+test("a section that was not read says so and never shows a number", () => {
+  const state = (sections) => describe({ target: omp, live: connected, can: { mcp: true }, now: 0, report: { status: "ok", checks: new Map() }, overview: readOverview(JSON.stringify(overview({ workspace: undefined, ...sections })), "qa", 0) });
+  const rows = Object.fromEntries(state({ spending: { state: "unavailable" }, approvals: { state: "signed_out" }, todo: { state: "unsupported" }, brain: { state: "unavailable" } }).items.map(i => [i.id, i]));
+  assert.deepEqual([rows.spend.value, rows.approvals.value, rows.todo.value], ["Spending did not load. Press r to try again", "Sign in with hep to see this", "Not available yet"]);
+  assert.doesNotMatch(JSON.stringify([rows.spend, rows.approvals, rows.todo, rows.brain]), /\d/);
+  const partial = Object.fromEntries(state({ spending: { state: "ok" }, approvals: { state: "ok" }, todo: { state: "ok", scope: "workspace", decisions: 2, more: true } }).items.map(i => [i.id, i]));
+  assert.deepEqual([partial.spend.value, partial.approvals.value, partial.todo.value, partial.todo.group], ["Amount not known", "Count not known", "2+ open in the workspace", "glance"]);
+  assert.equal(readOverview(JSON.stringify(overview()), "prod", 0), undefined);
+});
+
+test("an amount or a share with unpriced requests is only a lower bound", () => {
+  const spending = { state: "ok", today_usd: "1.2", today_unpriced_requests: 1, month_usd: "45.6", unpriced_requests: 2, budgets: [{ name: "Yours", kind: "own", period: "month", used_percent: 45, limit_usd: "100", unpriced_requests: 2 }, { name: "Shared", kind: "shared", period: "week", used_percent: 60, limit_usd: "9" }] };
+  const spend = describe({ target: omp, live: connected, can: {}, now: 0, overview: readOverview(JSON.stringify(overview({ spending })), "qa", 0) }).items.find(i => i.id === "spend");
+  assert.equal(spend.value, "Today: charged by hepos $1.20+. Month: charged by hepos $45.60+");
+  assert.deepEqual(spend.spending.budgets.map(b => [b.label, b.text.at(-2)]), [["Budget", "at least 45% of $100.00"], ["Shared budget", "60%"]], "a shared budget has no amounts");
+  assert.ok(spend.spending.notes.includes("+ some have no known price"));
+});
+
+test("titles cannot steer the terminal and addresses only lead to hepos", () => {
+  const items = [{ id: "a", title: "\x1b[31mHi\n\u202e", url: "https://approvals.qa.hep.dev/a" }, { id: "b", title: "b", url: "https://evil.example/hep.dev" },
+    { id: "c", title: "c", url: "http://approvals.qa.hep.dev/" }, { id: "d", title: "d", url: "https://user@x.hep.dev/" }, { id: "e", title: "e", url: "https://evilhep.dev/" }];
+  const { approvals } = readOverview(JSON.stringify(overview({ approvals: { state: "ok", waiting: 5, items } })), "qa", 0);
+  assert.deepEqual(approvals.items.map(i => i.url), ["https://approvals.qa.hep.dev/a", undefined, undefined, undefined, undefined]);
+  assert.equal(approvals.items[0].title, "Hi");
+});
+
+test("the Gateway row names the model in use, its provider, the hepos count and the reason", () => {
+  const gateway = (g) => describe({ target: omp, live: { ...connected, gateway: { ...connected.gateway, ...g } }, can: { gatewayRefresh: true, gatewaySignIn: true, models: true }, now: 0, overview: null, report: { status: "ok", checks: new Map() } }).items.find(i => i.id === "gateway");
+  const other = gateway({});
+  assert.deepEqual([other.value, other.detail, other.group, other.action], ["claude-opus-5-5 · Anthropic, not hepos", "This session uses a model outside hepos. 23 hepos models available.", "connections", "Choose a model"]);
+  assert.equal(gateway({ ours: true, model: "gpt-5.6" }).value, "gpt-5.6 · hepos");
+  assert.deepEqual([gateway({ model: undefined }).value, gateway({ count: 0, state: "unreachable" }).detail], ["No model chosen", "No hepos models yet. Could not refresh: hepos did not answer."]);
+  const expired = gateway({ state: "expired" });
+  assert.deepEqual([expired.detail, expired.action, expired.group], ["23 hepos models saved earlier. Could not refresh: the sign-in expired.", "Sign in", "needs"]);
+  assert.equal(gateway({ state: "stale" }).action, "Refresh");
+  assert.deepEqual([gateway({ state: "signed_out" }).group, gateway({ state: "signed_out", ours: true }).group], ["connections", "needs"]);
+  assert.match(gateway({ state: "missing" }).detail, /omp profile fallback/);
+});
+
+const signedOut = { ...connected, mcp: { state: "signed_out" } };
+test("a 401 leads to one question, then the sign-in, then the tools, with no restart", async t => {
+  const steps = [];
+  const f = fixture(t, { live: signedOut, answer: overview({ approvals: { state: "ok", waiting: 0, items: [] } }), actions: {
+    async signInMcp(_, signal, opened) { steps.push("sign in"); opened("https://id/authorize"); await sleep(30); return { state: "connected", tools: 14 }; },
+  } });
+  const done = f.open();
+  await f.until(/› ▲ hepm +Signed out +⏎ Sign in/);
+  f.press("enter");
+  await f.until(/Sign in to hepm\?/);
+  assert.match(f.shown(), /Opens your browser/);
+  assert.deepEqual(steps, []);
+  f.yes();
+  await f.until(/Finish the sign-in in your browser/);
+  await f.until(/hepm +14 tools ready/);
+  assert.match(f.shown(), /Nothing needs you +hepm is connected/);
+  f.press("esc"); await done;
+});
+
+test("canceling the question starts nothing, and Esc during the sign-in stops it", async t => {
+  let started = 0, stopped = false;
+  const f = fixture(t, { live: signedOut, actions: {
+    signInMcp: (_, signal) => { started++; return new Promise(resolve => signal.addEventListener("abort", () => { stopped = true; resolve({ state: "signed_out" }); })); },
+  } });
+  const done = f.open("doctor");
+  await f.until(/› ▲ hepm/);
+  f.press("enter"); await f.until(/Sign in to hepm\?/);
+  f.press("esc"); await f.until(/things? needs? you/);
+  assert.equal(started, 0);
+  f.press("enter"); await f.until(/Sign in to hepm\?/);
+  f.yes(); await f.until(/Esc Cancel/);
+  f.press("esc"); await f.until(/Sign-in canceled/);
+  assert.deepEqual([started, stopped], [1, true]);
+  assert.match(f.shown(), /hepm +Signed out/);
+  f.press("esc"); await done;
+});
+
+test("without the harness's own steps a row prepares its command and keeps a draft", async t => {
+  const f = fixture(t, { live: { ...signedOut, mcp: { state: "unknown" } }, actions: { can: () => ({ mcp: false, gatewayRefresh: false, gatewaySignIn: false, models: false }) } });
+  let done = f.open();
+  f.prompt = "my draft";
+  await f.focus("hepm");
+  f.press("enter");
+  await f.until(/Your draft is kept\. Run \/mcp test hep-qa:hepm yourself/);
+  assert.equal(f.prompt, "my draft");
+  f.prompt = "";
+  f.press("enter");
+  await done;
+  assert.equal(f.prompt, "/mcp test hep-qa:hepm");
+  done = f.open();
+  f.prompt = "";
+  await f.focus("Gateway");
+  f.press("enter"); await done;
+  assert.equal(f.prompt, "/switch");
+});
+
+test("a server that is not ours offers no sign-in", async t => {
+  const f = fixture(t, { live: { ...connected, mcp: { state: "other" } }, actions: { signInMcp: () => assert.fail("signed in"), reconnectMcp: () => assert.fail("connected") } });
+  const done = f.open();
+  await f.until(/hepm +Name taken by another server/);
+  await f.focus("hepm"); f.press("enter"); await done;
+  assert.equal(f.prompt, "/mcp list");
+});
+
+for (const [state, action, method, page] of [["expired", "Sign in", "signInGateway", /Sign in to the Gateway\?/], ["unreachable", "Refresh", "refreshModels", undefined]]) {
+  test(`a Gateway list that is ${state} is repaired from its row, and Esc stops that`, async t => {
+    let fixed = false, aborted = false, hold = true, calls = 0;
+    const work = async (_, signal) => {
+      calls++;
+      if (hold) return new Promise((_, reject) => signal.addEventListener("abort", () => { aborted = true; reject(new Error("private")); }));
+      fixed = true;
+    };
+    const f = fixture(t, { actions: { [method]: work, live: async () => ({ ...connected, gateway: { ...connected.gateway, state: fixed ? "ready" : state } }),
+      can: () => ({ mcp: true, gatewayRefresh: false, gatewaySignIn: true, models: true, ...(state === "unreachable" ? { gatewayRefresh: true } : {}) }) } });
+    hold = state === "expired";
+    if (state === "unreachable") { hold = true; }
+    const done = f.open();
+    await f.focus("Gateway");
+    assert.match(f.shown(), new RegExp(`⏎ ${action}`));
+    const go = async () => { f.press("enter"); if (page) { await f.until(page); f.yes(); } };
+    await go(); await f.until(/Esc Cancel/);
+    f.press("esc"); await f.until(/things? needs? you/);
+    assert.equal(aborted, true);
+    assert.doesNotMatch(f.shown(), /private/);
+    hold = false;
+    await f.focus("Gateway"); await go();
+    await f.until(/● Gateway[^\n]*⏎ Choose a model/);
+    f.press("esc"); await done;
   });
 }
 
-test("older CLI guidance keeps QA and the active profile without offering the rejected doctor command", async t => {
-  const f = fixture(t, [["\x1b"]]);
-  writeFileSync(join(f.ctx.cwd, "hep"), "#!/bin/sh\nexit 2\n");
-  await f.cmd.handler("doctor", f.ctx);
-  assert.match(f.screens[0], /omp profile work.*hep status --env qa/s);
-  delete f.ctx.ui.custom;
-  await f.cmd.handler("doctor", f.ctx);
-  assert.match(f.notices[0], /hep status --env qa/);
-  assert.doesNotMatch(f.notices[0], /hep doctor|Verified/);
+test("choosing a hepos model switches this session after a pick, not before", async t => {
+  const used = [];
+  const f = fixture(t, { actions: { models: () => [{ id: "opus", name: "Claude Opus" }, { id: "gpt", name: "GPT" }], useModel: async (_, id) => { used.push(id); return true; } } });
+  const done = f.open();
+  await f.focus("Gateway"); f.press("enter");
+  await f.until(/› +Keep this session's model/);
+  f.press("g", "p", "t"); await f.until(/› +GPT/);
+  assert.doesNotMatch(f.shown(), /Claude Opus|Keep/);
+  assert.deepEqual(used, []);
+  f.press("enter"); await f.until(/now uses that model/);
+  assert.deepEqual(used, ["gpt"]);
+  f.press("esc"); await done;
 });
 
-test("a panel the harness cannot draw names the terminal command instead of failing", async t => {
-  const f = fixture(t, []);
+test("one approval of several opens the chosen page and only that", async t => {
+  const f = fixture(t);
+  const done = f.open();
+  await f.until(/› ◆ Approvals/);
+  f.press("enter"); await f.until(/Second/);
+  f.press("down", "enter"); await f.until(/Opened in your browser/);
+  assert.deepEqual(f.opened, ["https://approvals.qa.hep.dev/b"]);
+  f.press("esc"); await done;
+});
+
+for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.0.0.2 22", 0]]) test(`hep signs in from the panel ${where}: ${pages} pages, and always the address and the code`, async t => {
+  const before = process.env.SSH_CONNECTION;
+  process.env.SSH_CONNECTION = ssh;
+  t.after(() => { if (before === undefined) delete process.env.SSH_CONNECTION; else process.env.SSH_CONNECTION = before; });
+  const f = fixture(t, { answer: overview({ workspace: undefined }), checks: '{"id":"cli.session","state":"failed","reason":"signed_out","source":"credential_store"}' });
+  const done = f.open("workspace");
+  await f.until(/Workspace +Signed out/);
+  f.press("enter"); await f.until(/Sign hep in to hepos\?/);
+  assert.doesNotMatch(f.log(), /login/);
+  f.yes(); await f.until(/Confirm the code ABCD-EFGH[^]*https:\/\/id\.qa\.hep\.dev\/device/);
+  f.put("approve", ""); await f.until(/hep is signed in/);
+  assert.deepEqual([f.pages(), f.opened], [pages, []]);
+  f.press("esc"); await done;
+});
+
+test("a workspace switch needs a yes, and defaults to Cancel", async t => {
+  const f = fixture(t, { answer: null });
+  const done = f.open("workspace");
+  await f.until(/Signed in +⏎ Check/); f.press("enter");
+  await f.until(/Acme +⏎ Switch/); f.press("enter");
+  await f.until(/Beta/); f.press("enter");
+  await f.until(/› +Cancel/);
+  assert.match(f.shown(), /Changes every QA CLI terminal/);
+  f.press("enter"); await f.until(/Acme/);
+  assert.doesNotMatch(f.log(), /workspaces use/);
+  f.press("enter"); await f.until(/Beta/); f.press("enter"); await f.until(/› +Cancel/);
+  f.press("up", "enter");
+  await f.until(/Workspace +Beta/);
+  assert.equal(f.log().match(/workspaces use/g).length, 1);
+  f.press("esc"); await done;
+});
+
+test("a canceled switch says nothing about the workspace until hep has ended, also in a reopened panel", async t => {
+  const f = fixture(t, { answer: null });
+  f.put("stuck", "");
+  let done = f.open("workspace");
+  await f.until(/⏎ Check/); f.press("enter");
+  await f.until(/⏎ Switch/); f.press("enter");
+  await f.until(/Beta/); f.press("enter"); await f.until(/› +Cancel/);
+  f.press("up", "enter");
+  await f.until(/Switching to Beta/);
+  for (let i = 0; i < 100 && !/workspaces use/.test(f.log()); i++) await sleep(10);
+  await sleep(100);
+  f.press("esc");
+  await f.until(/Finishing the switch/);
+  const before = f.log();
+  f.press("esc"); await done;
+  done = f.open("workspace");
+  await f.until(/Finishing the switch/);
+  assert.doesNotMatch(f.shown(), /Acme|Signed in/);
+  assert.doesNotMatch(f.log().slice(before.length), /workspaces list|overview|doctor/);
+  await f.until(/⏎ Check/);
+  f.press("enter"); await f.until(/Workspace +Beta/);
+  f.press("esc"); await done;
+});
+
+test("once a switch starts, nothing read from the old workspace stays on screen", async t => {
+  const f = fixture(t);
+  f.put("stuck", "");
+  const done = f.open("workspace");
+  await f.until(/Acme +⏎ Switch[^]*Approvals|Approvals[^]*Acme +⏎ Switch/); f.press("enter");
+  await f.until(/Beta/); f.press("enter"); await f.until(/› +Cancel/); f.press("up", "enter");
+  await f.until(/Switching to Beta/);
+  for (let i = 0; i < 100 && !/workspaces use/.test(f.log()); i++) await sleep(10);
+  await sleep(100);
+  f.press("esc");
+  await f.until(/Finishing the switch/);
+  assert.doesNotMatch(f.shown(), /waiting for you|\$45|128 entries|Acme/);
+  f.press("esc"); await done;
+});
+
+const bare = '{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"skipped","reason":"not_configured","source":"checkout"}';
+test("Brain setup suggests the repository's project, names the files, asks once and lists what to commit", async t => {
+  const f = fixture(t, { checks: bare, project: undefined });
+  const done = f.open("brain");
+  await f.until(/Brain +Not set up in this repository +⏎ Set up/);
+  f.press("enter");
+  await f.until(/Which Brain project/);
+  assert.match(f.shown(), /› +repo +matches this repository/);
+  assert.doesNotMatch(f.shown(), /BAD|teams/);
+  f.press("enter");
+  await f.until(/Set up Brain with repo\?/);
+  assert.match(f.shown(), /Workspace: Acme[^]*\.brain\.yaml[^]*\.gitignore[^]*AGENTS\.md/);
+  assert.equal(existsSync(join(f.root, ".brain.yaml")), false);
+  assert.match(f.shown(), /CLAUDE\.local\.md: guidance only for you/);
+  f.yes();
+  await f.until(/Brain is set up with repo/);
+  assert.match(f.shown(), /Review and commit:\n *\.brain\.yaml\n *\.gitignore\n *AGENTS\.md\n\n? *\n? *Only on this computer, Git ignores it:\n *CLAUDE\.local\.md/);
+  assert.match(f.log(), /brain api GET \/v1\/workspace --json --env qa\nbrain init --project repo --env qa\nbrain api GET \/v1\/workspace --json --env qa\nbrain sync --env qa/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+for (const [step, keys, screen] of [["the project list", ["esc"], /Which Brain project/], ["the question", ["enter", "wait", "esc"], /Set up Brain with/]]) {
+  test(`leaving Brain setup at ${step} writes nothing`, async t => {
+    const f = fixture(t, { checks: bare });
+    const done = f.open("brain");
+    await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which Brain project/);
+    for (const key of keys) if (key === "wait") await f.until(screen); else f.press(key);
+    await f.until(/At a glance/);
+    assert.doesNotMatch(f.log(), /brain init|brain sync --env/);
+    f.press("esc"); await done;
+  });
+}
+
+test("Brain setup never touches an existing .brain.yaml, needs Git and says when hep is signed out", async t => {
+  const f = fixture(t, { checks: bare });
+  writeFileSync(join(f.root, ".brain.yaml"), "mine");
+  let done = f.open("brain");
+  await f.until(/⏎ Set up/); f.press("enter"); await f.until(/already has \.brain\.yaml/);
+  f.press("esc"); await f.until(/At a glance/);
+  rmSync(join(f.root, ".brain.yaml")); f.put("refused", "");
+  f.press("enter"); await f.until(/hep is signed out, or has no Brain access/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  assert.doesNotMatch(f.log(), /brain init/);
+  const none = fixture(t, { checks: bare, repo: false });
+  done = none.open("brain");
+  await none.until(/⏎ Set up/); none.press("enter"); await none.until(/not a Git repository/);
+  none.press("esc"); await none.until(/At a glance/); none.press("esc"); await done;
+});
+
+test("a failed write after init keeps the setup and offers another try", async t => {
+  const f = fixture(t, { checks: bare });
+  f.put("syncfail", "");
+  const done = f.open("brain");
+  await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Set up Brain with/); f.yes();
+  await f.until(/its guidance is not written yet[^]*\.brain\.yaml[^]*› +Later/);
+  rmSync(join(f.root, "../syncfail")); f.yes();
+  await f.until(/Brain is set up with repo/);
+  assert.equal(f.log().match(/brain init/g).length, 1);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("setting up models previews the files, asks, and passes the running profile", async t => {
+  const f = fixture(t, { live: { ...connected, gateway: { ...connected.gateway, count: 0, state: "missing" } } });
+  const done = f.open();
+  await f.focus("Gateway"); f.press("enter");
+  await f.until(/hep writes:[^]*extensions\/x\/index\.ts/);
+  assert.doesNotMatch(f.log(), /--yes/);
+  f.yes(); await f.until(/Restart to load the models/);
+  assert.match(f.log(), /install gateway --harness omp --env qa --omp-profile fallback --json --yes/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("every width and height keeps the focused row, its action and a way out, in color and without", async t => {
+  const long = "界e\u0301".repeat(60);
+  const f = fixture(t, { live: { mcp: { state: "signed_out" }, gateway: { ...connected.gateway, model: long, state: "expired" } }, actions: { refreshModels: async () => {}, session: () => session } });
+  const done = f.open();
+  await f.until(/Approvals +2/);
+  for (const [cols, rows] of [[120, 40], [80, 24], [57, 24], [48, 24], [48, 14], [80, 10], [30, 24], [80, 8], [80, 7], [80, 6], [48, 6]]) {
+    f.size(cols, rows);
+    for (let i = 0; i < 9; i++) {
+      const lines = f.shown().split("\n");
+      assert.ok(lines.every(line => width(line) <= cols), `${cols}x${rows}: ${lines.find(line => width(line) > cols)}`);
+      assert.ok(lines.length <= rows, `${cols}x${rows}: ${lines.length} lines`);
+      assert.equal(lines.filter(line => line.startsWith(" ›")).length, 1, `${cols}x${rows}`);
+      assert.match(lines.at(-1), /Esc/);
+      assert.match(lines.join("\n"), rows < 8 ? / Spend / : / Spend [^]*45%[^]*Session/, `${cols}x${rows} drops spending`);
+      f.press("down");
+    }
+  }
+  f.press("esc"); await done;
+});
+
+test("a short screen folds the healthy connections before anything else, and opens them again when reached", async t => {
+  const f = fixture(t, { live: { ...connected, mcp: { state: "signed_out" } }, actions: { session: () => session } });
+  const done = f.open();
+  await f.until(/Workspace +Acme/);
+  f.size(80, 24);
+  assert.match(f.shown(), /● Workspace +Acme[^]*● Gateway/);
+  f.size(80, 19);
+  assert.match(f.shown(), /Spend[^]*Session[^]*hepm[^]*Approvals[^]*Decisions[^]*Brain[^]*● Workspace, Gateway, Registry: nothing to do/);
+  await sleep(1);
+  for (let i = 0; i < 12 && !/› . Gateway/.test(f.shown()); i++) f.press("down");
+  assert.match(f.shown(), /Spend[^]*› ● Gateway +claude-opus-5-5/);
+  f.press("esc"); await done;
+});
+
+test("shape alone tells the states apart", () => {
+  const items = ["ok", "wait", "warn", "bad", "note", "off", "busy"].map(tone => ({ id: tone, label: tone, value: "v", tone, group: "glance", detail: "" }));
+  const model = { hub: { env: "QA", scope: "", headline: "", tone: "ok", items }, focus: "ok" };
+  const lines = view(model, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows: 40 }) }, { fg: (_, s) => s, bold: s => s }, {}, () => {}).render(80);
+  const marks = items.map(item => lines.find(line => line.includes(` ${item.label} `) && line.includes(" v")).trim().replace("› ", "")[0]);
+  assert.equal(new Set(marks).size, items.length);
+});
+
+test("headless modes, subagents and a second open do nothing", async t => {
+  const f = fixture(t);
+  for (const ctx of [{ mode: "rpc" }, { hasUI: false }, { agent: { kind: "sub" } }]) { Object.assign(f.ctx, { mode: "tui", hasUI: true, agent: undefined }, ctx); await f.open(); }
+  assert.equal(f.log(), "");
+  Object.assign(f.ctx, { mode: "tui", hasUI: true, agent: undefined });
+  const done = f.open();
+  await f.until(/At a glance/);
+  await f.open();
+  f.reset(); await done;
+  assert.equal(f.isOpen(), false);
+});
+
+const failed = { ...connected, mcp: { state: "failed", why: "Could not reach hepm" } };
+test("opening and refreshing only read hepm. Its own row connects again, after a question that starts on Cancel", async t => {
+  let live = failed, connects = 0, reads = 0;
+  const f = fixture(t, { answer: overview({ approvals: { state: "ok", waiting: 0 } }), actions: { live: async () => { reads++; return live; }, reconnectMcp: async () => { connects++; live = connected; return connected.mcp; } } });
+  const done = f.open();
+  await f.until(/› ▲ hepm +Could not reach hepm +⏎ Try again/);
+  f.press("r"); await f.until(/Refreshing/); await f.until(/needs you\n/);
+  assert.ok(reads > 1);
+  f.press("enter"); await f.until(/also for your other omp sessions[^]*may ask your model once[^]*› +Cancel/);
+  f.press("enter"); await f.until(/thing needs you/);
+  assert.equal(connects, 0);
+  f.press("enter"); await f.until(/› +Cancel/); f.yes();
+  await f.until(/hepm +14 tools ready/);
+  await f.focus("hepm");
+  f.press("r"); await f.until(/Refreshing/); await f.until(/needs you *\n/);
+  assert.equal(connects, 1);
+  assert.match(f.shown(), /hepm +14 tools ready +⏎ Reconnect/);
+  f.press("esc"); await done;
+});
+
+test("after an unfinished sign-in the row asks to sign in again, and can check for one made in another session", async t => {
+  let signIns = 0, checks = 0;
+  const f = fixture(t, { live: signedOut, actions: { signInMcp: async () => { signIns++; return { state: "signed_out", why: "The sign-in did not finish" }; }, reconnectMcp: async () => { checks++; return checks > 1 ? connected.mcp : { state: "signed_out" }; } } });
+  const done = f.open();
+  await f.until(/› ▲ hepm +Signed out/); f.press("enter"); await f.until(/› +Cancel/);
+  f.yes();
+  await f.until(/The sign-in did not finish/);
+  f.press("enter"); await f.until(/Sign in to hepm\?[^]*Check again +if you signed in in another omp session[^]*Sign in[^]*› +Cancel/);
+  f.press("up", "up", "enter"); await f.until(/hepm still needs a sign-in/);
+  f.press("enter"); await f.until(/› +Cancel/); f.press("up", "up", "enter");
+  await f.until(/hepm +14 tools ready/);
+  assert.deepEqual([signIns, checks], [1, 2]);
+  f.press("esc"); await done;
+});
+
+test("a server that is still connecting is followed until its tools are there, without a restart", async t => {
+  const states = [{ state: "connecting", pending: Promise.resolve() }, { state: "connecting", pending: Promise.resolve() }, connected.mcp];
+  const f = fixture(t, { actions: { live: async () => ({ ...connected, mcp: states.length > 1 ? states.shift() : states[0] }), reconnectMcp: () => assert.fail("restarted") } });
+  const done = f.open();
+  await f.until(/hepm +Connecting/);
+  await f.until(/hepm +14 tools ready/);
+  f.press("esc"); await done;
+});
+
+test("every row works while a slow service holds up a refresh", async t => {
+  const f = fixture(t);
+  const done = f.open();
+  await f.until(/Approvals +2/); await f.focus("Spend");
+  f.put("slow", "");
+  f.press("r"); await f.until(/Refreshing/);
+  f.press("enter"); await f.until(/hepos\n +Month +\$45\.60/);
+  f.press("esc"); await f.until(/At a glance/);
+  f.press("r"); // Still the same refresh.
+  await sleep(100);
+  assert.equal(f.log().match(/^overview/gm).length, 2);
+  f.press("esc"); await done;
+});
+
+test("a second quick Enter agrees to nothing", async t => {
+  const did = [], no = name => async () => { did.push(name); };
+  const all = { signInMcp: no("hepm"), signInGateway: no("gateway"), reconnectMcp: no("connect"), models: () => [{ id: "gpt", name: "GPT" }], useModel: no("model") };
+  const cases = [
+    ["hepm", { live: signedOut }], ["hepm", { live: connected }], ["Gateway", { live: { ...connected, gateway: { ...connected.gateway, state: "expired" } } }],
+    ["Gateway", { live: connected }], ["Gateway", { live: { ...connected, gateway: { ...connected.gateway, count: 0, state: "missing" } } }],
+    ["Workspace", { answer: null, checks: '{"id":"cli.session","state":"failed","reason":"signed_out","source":"credential_store"}' }],
+    ["Brain", { drift: true }],
+  ];
+  for (const [row, { drift, ...options }] of cases) await t.test(`${row} ${JSON.stringify(options).slice(0, 60)}`, async t => {
+    const f = fixture(t, { actions: { ...all, can: () => ({ mcp: true, gatewayRefresh: false, gatewaySignIn: true, models: true }) }, ...options });
+    if (drift) f.put("drift", "");
+    const done = f.open();
+    await f.until(/Brain +128|Update hep/); await f.focus(row); await f.until(/⏎ (?!Details)[A-Z][^\n]*Esc Close/); f.press("enter");
+    await f.until(/› +(Cancel|Keep)/); f.press("enter");
+    await f.until(/Connections/);
+    assert.deepEqual(did, []);
+    assert.doesNotMatch(f.log(), /^login|--yes|brain sync --env/m);
+    f.press("esc"); await done;
+  });
+});
+
+test("the Gateway's device code stays beside its address", async t => {
+  const f = fixture(t, { live: { ...connected, gateway: { ...connected.gateway, state: "expired" } }, actions: { can: () => ({ mcp: true, gatewayRefresh: false, gatewaySignIn: true, models: true }),
+    signInGateway: (_, signal, opened) => { opened("https://id.qa.hep.dev/device?user_code=WXYZ-1234", "Enter code WXYZ-1234 at https://id.qa.hep.dev/device to sign in to hepos QA"); return new Promise(() => {}); } } });
+  const done = f.open();
+  await f.focus("Gateway"); f.press("enter"); await f.until(/Sign in to the Gateway\?/); f.yes();
+  await f.until(/Confirm the code WXYZ-1234 in your browser[^]*https:\/\/id\.qa\.hep\.dev\/device/);
+  f.press("esc"); await f.until(/canceled/); f.press("esc"); await done;
+});
+
+test("where no browser opens, the address is shown instead of a claim", async t => {
+  const f = fixture(t, { actions: { openPage: async () => false } });
+  const done = f.open();
+  await f.until(/› ◆ Approvals/); f.press("enter"); await f.until(/Second/); f.press("enter");
+  await f.until(/No browser could be opened from here[^]*https:\/\/approvals\.qa\.hep\.dev\/a/);
+  f.press("esc"); await f.until(/At a glance/);
+  assert.doesNotMatch(f.shown(), /Open(ed|ing)/);
+  f.press("esc"); await done;
+});
+
+// The question for a checkout whose guidance is out of date.
+async function update(f) {
+  writeFileSync(join(f.root, ".brain.yaml"), "version: 1\nproject: launch\noutputs: # ours\n  agents_md: team/GUIDE.md\n  path_rules: 'team/rules'\n");
+  writeFileSync(join(f.root, ".gitignore"), "/CLAUDE.local.md\n/private.md\n");
+  writeFileSync(join(f.root, ".brain.local.yaml"), "outputs: {local: private.md}\n");
+  writeFileSync(join(f.root, "old.md"), "<!-- hep-brain:file old.md -->\n");
+  execFileSync("git", ["-C", f.root, "add", "old.md"]);
+  f.put("drift", "");
+  const done = f.open("brain");
+  await f.until(/⏎ Check files/); f.press("enter");
+  await f.until(/Update this checkout's guidance\?/);
+  return { done };
+}
+
+test("an update names the workspace hep brain really uses, the project and every file hep can write", async t => {
+  const f = fixture(t);
+  // hep's sign-in is in Acme, but its stored Brain key belongs to Beta.
+  f.put("key", beta);
+  f.size(120, 40);
+  const { done } = await update(f);
+  await f.until(/Workspace: Beta\n[^]*Project: launch\n[^]*Repository/);
+  for (const file of ["team/GUIDE.md", "AGENTS.md", "LEARNINGS.md", "team/rules/", ".claude/rules/brain/", "docs/", "private.md", "old.md"]) assert.ok(f.shown().includes(file), file);
+  assert.doesNotMatch(f.log(), /brain sync --env/);
+  f.yes(); await f.until(/This checkout is up to date/);
+  assert.match(f.shown(), /Review and commit:\n *AGENTS\.md\n/, "files that were changed before are not listed");
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("a personal file Git ignores is in the result of an update", async t => {
+  const f = fixture(t);
+  writeFileSync(join(f.root, ".brain.yaml"), "version: 1\nproject: launch\n");
+  writeFileSync(join(f.root, ".gitignore"), "/CLAUDE.local.md\n");
+  writeFileSync(join(f.root, "CLAUDE.local.md"), "before\n");
+  f.put("drift", "");
+  const done = f.open("brain");
+  await f.until(/⏎ Check files/); f.press("enter"); await f.until(/› +Cancel/); f.yes();
+  await f.until(/Git ignores it:\n *CLAUDE\.local\.md/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("a workspace switched under a question or between two writes stops the next write", async t => {
+  await t.test("before an update", async t => {
+    const f = fixture(t);
+    const { done } = await update(f);
+    await f.until(/Workspace: Acme/);
+    f.put("current", beta);
+    f.yes(); await f.until(/The guidance was not updated[^]*another workspace now, not Acme/);
+    assert.doesNotMatch(f.log(), /brain sync --env/);
+    f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  });
+  await t.test("before a setup", async t => {
+    const f = fixture(t, { checks: bare });
+    const done = f.open("brain");
+    await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Workspace: Acme/);
+    f.put("current", beta);
+    f.yes(); await f.until(/The workspace changed\.[^]*Nothing was set up/);
+    assert.equal(existsSync(join(f.root, ".brain.yaml")), false);
+    assert.doesNotMatch(f.log(), /brain init|brain sync --env/);
+    f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  });
+  await t.test("between init and sync", async t => {
+    const f = fixture(t, { checks: bare });
+    f.put("moves", "");
+    const done = f.open("brain");
+    await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Workspace: Acme/); f.yes();
+    await f.until(/not written yet[^]*another workspace now, not Acme/);
+    assert.doesNotMatch(f.log(), /brain sync --env/);
+    f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  });
+  await t.test("while hep writes, it says so", async t => {
+    const f = fixture(t);
+    f.put("moves", "");
+    const { done } = await update(f);
+    await f.until(/Workspace: Acme/); f.yes();
+    await f.until(/The workspace changed while hep wrote[^]*may not come from Acme[^]*AGENTS\.md/);
+    f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  });
+});
+
+test("a hep that takes the workspace guards every write itself, also against a switch no check could see", async t => {
+  const f = fixture(t, { checks: bare });
+  f.put("guard", ""); f.put("moves", ""); // The switch comes right after init.
+  const done = f.open("brain");
+  await f.until(/⏎ Set up/); f.press("enter"); await f.until(/Which/); f.press("enter"); await f.until(/Workspace: Acme/); f.yes();
+  await f.until(/not written yet[^]*another workspace now, not Acme/);
+  assert.equal(existsSync(join(f.root, "AGENTS.md")), false);
+  assert.match(f.log(), new RegExp(`brain init --project repo --workspace ${acme} --env qa\nbrain sync --workspace ${acme} --env qa`));
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("a failure only the person can repair comes with hep's own reason", async t => {
+  const f = fixture(t);
+  f.put("syncfail", "2 unsafe Brain checkout path; use regular files and directories, not symlinks\n");
+  const { done } = await update(f);
+  await f.until(/› +Cancel/); f.yes();
+  await f.until(/Trying again helps only after you fix this:\n *hep: unsafe Brain checkout path; use regular files/);
+  assert.match(f.shown(), /› +Later/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("large files are not read, and a list Git could not finish is called partial", async t => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, "docs"));
+  writeFileSync(join(f.root, "docs/video.bin"), ""); truncateSync(join(f.root, "docs/video.bin"), 300 * 1024 ** 2);
+  const before = process.resourceUsage().maxRSS;
+  let { done } = await update(f);
+  await f.until(/› +Cancel/); f.yes(); await f.until(/This checkout is up to date/);
+  assert.ok(process.resourceUsage().maxRSS - before < 150_000, "maxRSS in KiB");
+  assert.doesNotMatch(f.shown(), /video/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+  f.bin("git", `#!/bin/sh\ncase " $* " in *" status "*) head -c 5000000 /dev/zero | tr '\\0' x; exit;; esac\nexec /usr/bin/git "$@"\n`);
+  ({ done } = await update(f));
+  await f.until(/› +Cancel/); f.yes(); await f.until(/This list is not complete/);
+  assert.doesNotMatch(f.shown(), /Nothing changed/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("a current hep that fails or answers too late is not called old", async t => {
+  const f = fixture(t, { answer: null });
+  f.put("overviewcode", "1");
+  const done = f.open();
+  await f.until(/Spend +Spending did not load/);
+  assert.match(f.shown(), /Approvals +No answer right now/);
+  assert.doesNotMatch(f.shown(), /Update hep/);
+  f.press("esc"); await done;
+});
+
+test("a sign-in that lacks a product is not called signed out", () => {
+  const closed = { spending: { state: "signed_out" }, approvals: { state: "signed_out" }, todo: { state: "signed_out" } };
+  const rows = Object.fromEntries(hub(closed).items.map(i => [i.id, i]));
+  assert.deepEqual([rows.spend.value, rows.approvals.value, rows.todo.value], ["No access to spending with this sign-in", "No access with this sign-in", "No access with this sign-in"]);
+  assert.doesNotMatch(JSON.stringify([rows.spend, rows.approvals, rows.todo]), /Sign in (with|on)/);
+  // Signed in, but hep names no workspace.
+  const report = { status: "ok", checks: new Map([["cli.session", { state: "ok", reason: "credential_present", source: "credential_store" }]]) };
+  const without = hub({ ...closed, workspace: undefined }, { report }).items.find(i => i.id === "approvals");
+  assert.deepEqual([without.value, /Check the Workspace row/.test(without.detail)], ["Not known for this sign-in", true]);
+});
+
+test("subagents count in tokens and in cost, and the hepos note holds for every mix", () => {
+  const usage = (input, total) => ({ input, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total } });
+  const main = provider => ({ type: "message", message: { role: "assistant", provider, model: "m", usage: usage(1000, 2) } });
+  const task = details => ({ type: "message", message: { role: "toolResult", toolName: "task", details } });
+  const line = (...entries) => hub({}, { session: sessionUsage({ getEntries: () => entries }, "hep-qa-infra") }).items[0];
+  for (const provider of ["anthropic", "hep-qa-infra"]) {
+    const { session } = line(main(provider), task({ results: [{}], usage: usage(4000, 3) }));
+    assert.equal(session[0], "5.0k in · 20 out · $5.00", "it does not say whether hepos counted it");
+  }
+  assert.match(line(main("anthropic")).session[0], / · not hepos$/);
+  // omp records nothing for subagents in the background or below another one.
+  const cell = c => ({ type: "message", message: { role: "toolResult", toolName: "eval", details: { cells: [c] } } });
+  assert.match(line(main("anthropic"), cell({ code: "print(1)" })).session[0], /^1\.0k in .* · not hepos$/);
+  for (const entry of [task({ results: [], async: { state: "running" } }), task({ results: [{ extractedToolData: { task: [{}] } }], usage: usage(4000, 3) }),
+    cell({ code: "x", statusEvents: [{ op: "agent", id: "A" }] }), cell({ code: "h = await agent('look')" })]) {
+    const { session } = line(main("anthropic"), entry);
+    assert.match(session[0], /k\+ in · \d+\+ out · \$\d\.00\+$/);
+    assert.doesNotMatch(session.join("\n"), /hepos/);
+  }
+});
+
+const known = (n, unknown = 0) => ({ count: n, unknown }), usd = (n, unknown = 0) => ({ micros: Math.round(n * 1e6), unknown });
+const used = more => ({ requests: 84, input_tokens: known(12_100_000), cached_input_tokens: known(10_600_000), output_tokens: known(96_000), charged: usd(0),
+  own_connection_cost: usd(0), own_connection_estimate: usd(0), workspace_key_cost: usd(0), workspace_key_estimate: usd(0), ...more });
+const spent = (today, month, more = {}, budgets = []) => ({ spending: { state: "ok", today_usd: "0.00", month_usd: "45.60", budgets, usage: { since: "2026-12-01T00:00:00Z", today: used(today), month: used({ charged: usd(45.6), ...month }), models: [], ...more } } });
+const block = (sections, cols, session_ = session) => {
+  const lines = view({ hub: hub(sections, { session: session_ }), focus: "brain" }, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows: 40 }) }, { fg: (_, s) => s, bold: s => s }, {}, () => {}).render(cols).map(l => l.trim());
+  return lines.slice(2, lines.indexOf("", 2));
+};
+const plan = { own_connection_cost: usd(0, 84), own_connection_estimate: usd(4.75) }, planMonth = { own_connection_cost: usd(4.1, 900), own_connection_estimate: usd(98.1) };
+const opus = { ...used(planMonth), model: "claude-opus-5.5", paid_by: "own_connection" };
+
+const month_ = { ...planMonth, workspace_key_cost: usd(.7), workspace_key_estimate: usd(.7) };
+const gpt = { ...used({ charged: usd(41.2), input_tokens: known(18_000_000), output_tokens: known(300_000) }), model: "openai/gpt-5.4", paid_by: "hepos" };
+const gemini = { ...used({ input_tokens: known(1_400_000), output_tokens: known(21_000), workspace_key_cost: usd(.7), workspace_key_estimate: usd(.7) }), model: "gemini-3.8-pro", paid_by: "workspace_key" };
+const full = { models: [{ ...opus, input_tokens: known(68_000_000), output_tokens: known(790_000) }, gemini, gpt], other_models: { ...used({ ...planMonth, charged: usd(4.4) }), count: 3 } };
+const budget = [{ name: "Yours", kind: "own", period: "month", used_percent: 45, limit_usd: "100", resets_at: "2027-01-01T00:00:00Z" }];
+const plain = { fg: (_, s) => s, bold: s => s };
+const page = (sections, cols, { rows = 24, theme = plain } = {}) => {
+  const item = hub(sections, { now: Date.parse("2026-12-22T20:00:00Z") }).items[0];
+  const model = { hub: hub(sections), page: { title: "Spend", tone: item.tone, spending: item.spending, options: [{ id: "u", label: "Open in the browser" }], done() {} } };
+  return view(model, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows }) }, theme, {}, () => {}).render(cols);
+};
+
+test("hepos and BYOK stand side by side, in line and never as one sum, in three lines", () => {
+  const sections = spent(plan, planMonth, { models: [opus] });
+  assert.deepEqual(block(sections, 80), ["● Spend       Today   hepos  $0.00   BYOK  ~$4.75", "Month   hepos $45.60   BYOK ~$98.10", "Session 182k in · 9.4k out · $0.42 · not hepos"]);
+  // The amounts go below the name where they do not fit beside it.
+  assert.deepEqual(block(sections, 48), ["● Spend", "Today   hepos  $0.00   BYOK  ~$4.75", "Month   hepos $45.60   BYOK ~$98.10", "Session 182k in · $0.42 · not hepos"]);
+  assert.doesNotMatch(JSON.stringify(hub(sections).items[0]), /143\.70|102\.20/, "an amount hepos and BYOK or a cost and its estimate add up to");
+  // A budget takes the place of the month.
+  for (const cols of [80, 48]) assert.match(block(spent(plan, planMonth, {}, budget), cols).join("\n"), /BYOK ~\$4\.75\nBudget  ▰▰▰▰▰▱▱▱▱▱  45% of \$100\.00[^\n]*\nSession/);
+});
+
+test("BYOK says what is an estimate, what is missing and what nobody knows, and stays away without such use", () => {
+  const line = today => block(spent(today, planMonth), 80)[0].replace(/ +/g, " ");
+  for (const [today, says] of [
+    [plan, "~$4.75"], [{ own_connection_cost: usd(0, 84), own_connection_estimate: usd(4.75, 2) }, "~$4.75+"], [{ own_connection_cost: usd(0, 84), own_connection_estimate: usd(0, 84) }, "cost not known"],
+    // The provider told every price: no estimate. The workspace's key is BYOK too.
+    [{ own_connection_cost: usd(2), own_connection_estimate: usd(2) }, "$2.00"], [{ ...plan, workspace_key_cost: usd(1), workspace_key_estimate: usd(1) }, "~$5.75"],
+    // A Gateway from before the estimates.
+    [{ own_connection_cost: usd(4.1, 9), own_connection_estimate: undefined }, "$4.10+"],
+    // Under a cent, a lower bound or an estimate says how much.
+    [{ own_connection_cost: usd(0, 2), own_connection_estimate: usd(.003, 1) }, "~$0.003+"], [{ own_connection_cost: usd(.003), own_connection_estimate: usd(.003) }, "<$0.01"],
+  ]) assert.equal(line(today), `● Spend Today hepos $0.00 BYOK ${says}`);
+  const text = month => page(spent({ input_tokens: known(0, 84), output_tokens: known(0, 84) }, month), 80).join("\n");
+  assert.match(text({ own_connection_cost: usd(0, 9), own_connection_estimate: usd(0, 9) }), /tokens not known[^]*cost not known for 9 requests/);
+  assert.doesNotMatch(text({ own_connection_cost: usd(0, 84), own_connection_estimate: usd(0, 84) }), /for \d+ requests/);
+  for (const text of [block(spent({}, {}), 80), page(spent({}, {}), 80)]) assert.doesNotMatch(text.join("\n"), /BYOK|~/);
+});
+
+test("the details are one table: who paid, by period and by model, in line and within 14 lines", () => {
+  assert.deepEqual(page(spent(plan, month_, full), 80).map(l => l.trimEnd()), [
+    " hepos · QA › Spend                                                    December", "",
+    "                                         hepos      BYOK",
+    "   Today  12.1M in · 96k out             $0.00    ~$4.75",
+    "   Month  12.1M in · 96k out            $45.60   ~$98.80", "",
+    "   claude-opus-5.5  ▰▰▰▰▰▰▰▰▰▰  68.8M            ~$98.10",
+    "   gpt-5.4          ▰▰▰         18.3M   $41.20",
+    "   gemini-3.8-pro   ▰            1.4M            * $0.70",
+    "   3 others         ▰▰          12.2M    $4.40   ~$98.10", "",
+    "   ~ estimate at list prices, not a bill · * the workspace's key", "",
+    " ⏎ Open in the browser   Esc Back"]);
+  const narrow = page(spent(plan, month_, full), 48);
+  assert.ok(narrow.every(l => width(l) <= 48));
+  assert.match(narrow.join("\n"), /claude-opus-5\.5 +68\.8M +~\$98\.10/, "the names stay whole, and the bars go");
+  assert.doesNotMatch(narrow.join("\n"), /▰|…/);
+  // Every amount of a column ends at the same cell, also beside one with a "+".
+  const loose = page(spent(plan, { ...month_, own_connection_estimate: usd(98.1, 2) }, full), 80).filter(l => /~\$/.test(l));
+  assert.equal(new Set(loose.map(l => width(l.replace(/\+? *$/, "")))).size, 1);
+});
+
+test("the details hold for unknown payers and prices, a late start, budgets and any size", () => {
+  const odd = { since: "2026-12-10T00:00:00Z", models: [{ ...opus, own_connection_cost: usd(0, 9), own_connection_estimate: usd(0, 9) }, { ...used(), model: "new\x1b[31m", paid_by: "somebody" }, { ...gpt, model: "x".repeat(60) }] };
+  const sections = spent(plan, planMonth, odd, [...budget, { name: "Shared", kind: "shared", period: "week", used_percent: 60 }]);
+  const text = page(sections, 80, { rows: 40 }).join("\n");
+  assert.match(text, /claude-opus-5\.5 [^\n]*not known/);
+  assert.match(text, /new +12\.2M *\n/, "no amount without a payer");
+  assert.match(text, /Budget +▰+▱+ +45% of \$100\.00 monthly · resets Jan 1 *\n +Shared budget +▰+▱+ +60% weekly/);
+  assert.match(text, /models since Dec 10/);
+  for (const [cols, rows] of [[80, 24], [48, 14], [30, 24], [80, 6]]) {
+    const lines = page(sections, cols, { rows });
+    assert.ok(lines.length <= rows && lines.every(l => width(l) <= cols), `${cols}x${rows}:\n${lines.join("\n")}`);
+    assert.match(lines.at(-1), /Esc/);
+    if (rows > 20) assert.match(lines.join("\n"), /claude-opus-5\.5/);
+  }
+});
+
+test("without the usage a zero says whose it is", () => {
+  const old = { spending: { state: "ok", today_usd: "0.00", month_usd: "0.00", budgets: [] } };
+  for (const cols of [80, 48]) assert.match(block(old, cols).join("\n"), /Today   charged by hepos \$0\.00\nMonth   charged by hepos \$0\.00/);
+  assert.match(page(old, 80).join("\n"), /Use on your own keys is not in here yet/);
+});
+
+const esc = { fg: (c, s) => `<${c}>${s}</>`, bg: (_, s) => s, bold: s => `<b>${s}</b>` };
+test("the os of hepos is the brand green at every color depth, and only in the name itself", () => {
+  const utf = { LANG: "C.UTF-8", TERM: "xterm" };
+  for (const [theme, code] of [[{ depth: "truecolor", dark: true }, "38;2;134;212;137"], [{ depth: "truecolor", dark: false }, "38;2;0;142;50"], [{ depth: "256", dark: true }, "38;5;114"], [{ depth: "16", dark: true }, "32"],
+    [{ getColorMode: () => "256color", appearance: "light" }, "38;5;28"]]) assert.equal(inks({ ...plain, ...theme }, utf)("a hepos b"), `a hep\x1b[${code}mos\x1b[39m b`);
+  const ink = inks({ ...esc, depth: "16", dark: true }, utf), os = s => `\x1b[32m${s}\x1b[39m`;
+  // The color and weight around the name go on after it.
+  assert.equal(ink("to hepos now", "quiet", true), `<muted><b>to </b></><muted><b>hep</b></>${os("<b>os</b>")}<muted><b> now</b></>`);
+  assert.equal(inks(esc, utf)("hepos"), "hep<success>os</>", "a theme that tells no depth");
+  for (const s of ["~/.omp/hepos-gateway/index.ts", "https://hepos.dev/x", "/hepos", "hepostle"]) assert.equal(ink(s), s);
+  for (const env of [{ ...utf, NO_COLOR: "1" }, { ...utf, TERM: "dumb" }]) {
+    const off = inks({ ...esc, depth: "truecolor" }, env);
+    assert.deepEqual([off("hepos", "bad", true), off.line([["a hepos", "byok", true]]), off.selected("x"), off.sign("🔑")], ["hepos", "a hepos", "x", ""]);
+  }
+});
+
+test("as a payer's label hepos keeps a plain hep and a green os, and only the amounts are all green", () => {
+  const theme = { ...plain, fg: (c, s) => `<${c}>${s}</>`, depth: "16", dark: true };
+  const sections = spent(plan, planMonth, { models: [opus] }), label = "hep\x1b[32mos\x1b[39m", green = s => `\x1b[32m${s}\x1b[39m`;
+  const screen = view({ hub: hub(sections), focus: "brain" }, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows: 40 }) }, theme, {}, () => {}).render(80);
+  assert.ok(screen.some(l => l.includes(`<muted>Today   </>${label} ${green(" $0.00")}`)), screen.join("\n"));
+  assert.ok(screen.some(l => l.includes(`<muted>Month   </>${label} ${green("$45.60")}`)));
+  const table = page(sections, 80, { theme });
+  assert.match(table[2], new RegExp(`^ +${label.replaceAll("[", "\\[")} +<mdLink>`));
+  assert.ok(table[4].includes(green("$45.60")));
+});
+
+test("emoji appear only where the terminal can draw them", () => {
+  const sign = (env, theme = {}, platform = "linux") => inks({ ...plain, ...theme }, { TERM: "xterm", ...env }, platform).sign("🔑");
+  assert.deepEqual([sign({ LANG: "en_US.UTF-8" }), sign({ LC_ALL: "C", LANG: "en_US.UTF-8" }), sign({}), sign({}, {}, "darwin"), sign({ LANG: "C.utf8" }, { symbols: { preset: "ascii" } })], ["🔑 ", "", "", "🔑 ", ""]);
+  for (const s of Object.values(signs)) assert.match(s, /^\p{Emoji_Presentation}$/u, "two cells in every terminal, and no selector");
+});
+
+test("color and emoji change no width and no word, on the first screen and in the table", t => {
+  const before = process.env.LC_ALL;
+  t.after(() => { process.env.LC_ALL = before; });
+  const color = { ...plain, fg: (_, s) => `\x1b[35m${s}\x1b[39m`, bold: s => `\x1b[1m${s}\x1b[22m`, bg: (_, s) => `\x1b[48;5;1m${s}\x1b[49m`, depth: "truecolor", dark: true };
+  const sections = spent(plan, month_, full, budget);
+  const hubAt = (cols, theme) => view({ hub: hub(sections, { session }), focus: "brain" }, width, new AbortController().signal)({ requestRender() {}, size: () => ({ rows: 40 }) }, theme, {}, () => {}).render(cols);
+  const words = lines => lines.join(" ").replace(/\x1b\[[\d;]*m|\p{Emoji_Presentation}/gu, "").replace(/\*/g, "").split(/\s+/).join(" ");
+  for (const cols of [80, 48]) for (const draw of [hubAt, (cols, theme) => page(sections, cols, { theme, rows: 40 })]) {
+    process.env.LC_ALL = "C";
+    const bare = draw(cols, plain);
+    process.env.LC_ALL = "C.UTF-8";
+    const rich = draw(cols, color);
+    assert.ok(rich.every(l => width(l) <= cols));
+    assert.match(rich.join(""), /💰/);
+    if (draw !== hubAt || cols === 80) assert.equal(words(rich), words(bare));
+    assert.doesNotMatch(bare.join(""), /\x1b|\p{Emoji_Presentation}/u);
+  }
+});
+
+test("a model has the Gateway's name everywhere, and an unknown one keeps its own", () => {
+  const gateway = (id, more) => hub(spent(plan, planMonth, { models: [opus] }), { live: { ...connected, gateway: { ...connected.gateway, id, model: "Claude Opus 5.5", ...more } } }).items.find(i => i.id === "gateway").value;
+  assert.equal(gateway("claude-opus-5-5"), "claude-opus-5.5 · Anthropic, not hepos");
+  assert.equal(gateway("claude-sonnet-5-5", { slugs: ["anthropic/claude-sonnet-5.5"], model: "Sonnet" }), "claude-sonnet-5.5 · Anthropic, not hepos");
+  assert.equal(gateway("claude-opus-5"), "Claude Opus 5.5 · Anthropic, not hepos");
+});
+
+test("a Gateway with a workspace key is healthy and never offers a sign-in", () => {
+  const row = g => hub({}, { live: { ...connected, gateway: { ...connected.gateway, key: true, ...g } }, can: { models: true, gatewaySignIn: true, gatewayRefresh: true } }).items.find(i => i.id === "gateway");
+  const ready = row({});
+  assert.deepEqual([ready.tone, ready.group, ready.action], ["ok", "connections", "Choose a model"]);
+  assert.match(ready.detail, /23 hepos models available\. It uses a workspace key, so it needs no sign-in/);
+  const refused = row({ state: "refused" });
+  assert.deepEqual([refused.action, refused.group], ["Refresh", "needs"]);
+  assert.match(refused.detail, /its workspace key does not work/);
+  assert.match(refused.facts.join(), /hep install gateway --auth key --harness omp --env qa --omp-profile fallback/);
+});
+
+test("a question on a very short screen keeps its title, both answers and a way out", async t => {
+  const f = fixture(t, { live: signedOut, actions: { signInMcp: () => assert.fail("signed in") } });
+  const done = f.open();
+  await f.until(/› ▲ hepm/); f.press("enter"); await f.until(/Sign in to hepm\?/);
+  for (const [cols, rows] of [[80, 6], [48, 6], [48, 8], [48, 14]]) {
+    f.size(cols, rows);
+    const lines = f.shown().split("\n");
+    assert.ok(lines.length <= rows, `${cols}x${rows}: ${lines.length} lines`);
+    assert.match(lines.join("\n"), /Sign in to hepm\?[^]*Opens your browser[^]*Sign in *\n[^]*› +Cancel[^]*Esc/);
+  }
+  f.press("esc"); await f.until(/2 things need you/); f.press("esc"); await done;
+});
+
+test("a panel the harness cannot draw prints the same facts, and a broken one names the terminal command", async t => {
+  const f = fixture(t);
+  const { custom } = f.ctx.ui;
+  f.ctx.ui.custom = undefined;
+  await f.open();
+  assert.match(f.notices[0], /hepos · QA · omp profile fallback\n[^]*hepm: 14 tools ready/);
   f.ctx.ui.custom = async () => { throw new Error("private"); };
-  await f.cmd.handler("doctor", f.ctx);
-  assert.deepEqual(f.notices, ["Panel unavailable. Terminal: hep doctor --harness omp --env qa --omp-profile work"]);
-  assert.equal(f.status, undefined);
+  await f.open();
+  assert.equal(f.notices[1], "Panel unavailable. Terminal: hep doctor --harness omp --env qa --omp-profile fallback");
+  f.ctx.ui.custom = custom;
 });
 
-test("native test preparation preserves a draft, headless modes make no calls", async t => {
-  const f = fixture(t, [["\r", "\r"], ["\x1b"]]);
-  for (const mode of ["rpc", "print", "json"]) await f.cmd.handler("doctor", { ...f.ctx, mode });
-  assert.deepEqual(f.screens, []);
-  await f.cmd.handler("doctor", f.ctx);
-  assert.deepEqual(f.notices, []);
-  assert.match(f.screens.at(-1), /Draft kept.*\/mcp test hep-qa:hepm/);
-  assert.equal(f.draft, "unsent text");
-  assert.equal(f.log().trim().split("\n").length, 1);
-});
-
-test("late Pi discovery updates hepm in place without losing focus or rerunning Doctor", async t => {
-  const ready = Promise.withResolvers();
-  let connected = false;
-  const f = fixture(t, [], { ...target, harness: "pi", profile: undefined }, async () => connected
-    ? { ...live, mcp: "Tools via Code Mode", mcpReady: true }
-    : { ...live, mcp: "Connecting", mcpPending: ready.promise });
-  f.ctx.ui.custom = async factory => {
-    const render = Promise.withResolvers();
-    const component = factory({ ...terminal, requestRender() { if (connected) render.resolve(); } }, theme, {}, assert.fail);
-    assert.match(component.render(80).join("\n"), /Connecting/);
-    component.handleInput("\x1b[A");
-    connected = true;
-    ready.resolve();
-    await render.promise;
-    const updated = component.render(80).join("\n");
-    assert.match(updated, /Tools via Code Mode/);
-    assert.match(updated, /> Gateway/);
-    component.dispose();
-    return "close";
-  };
-  await f.cmd.handler("doctor", f.ctx);
-  assert.deepEqual(f.notices, []);
-  assert.equal(f.log().trim().split("\n").length, 1);
-});
-
-test("Pi rechecks idle after confirmation and never reloads on dismissal", async t => {
-  const pi = { harness: "pi", environment: "qa", provider: "hep-qa-infra", server: "hepm-qa" };
-  const keys = ["\x1b[A", "\r", "l"];
-  const f = fixture(t, [keys, ["\x1b"], keys, keys], pi);
+test("Pi reloads only after a yes, from the Gateway's page", async t => {
   let reloads = 0;
-  f.ctx.reload = async () => { reloads++; };
-  let idle = true;
-  f.ctx.isIdle = () => idle;
-  f.confirmations.push(false, { then(resolve) { idle = false; resolve(true); } }, true);
-  await f.cmd.handler("doctor", f.ctx);
-  await f.cmd.handler("doctor", f.ctx);
+  const f = fixture(t, { target: { ...omp, harness: "pi", profile: undefined, server: "hepm-qa" }, extras: { beforeReload() {} }, ctx: { reload: async () => { reloads++; } } });
+  const done = f.open();
+  await f.focus("Gateway"); f.press("right");
+  await f.until(/Reload Pi/);
+  f.press("down"); await f.until(/› +Reload Pi/); f.press("enter");
+  await f.until(/Reload Pi extensions\?/);
   assert.equal(reloads, 0);
-  assert.match(f.notices[0], /busy/);
-  idle = true;
-  await f.cmd.handler("doctor", f.ctx);
+  f.yes(); await done;
   assert.equal(reloads, 1);
 });
 
-test("a session switch invalidates a late confirmation", async t => {
-  const f = fixture(t, [["v"], ["\r", "\r"]]);
-  f.confirmations.push(true, { then(accept) { f.reset(); accept(true); } });
-  await f.cmd.handler("workspace", f.ctx);
-  assert.doesNotMatch(f.log(), /workspaces use/);
-  assert.equal(f.status, undefined);
+test("a lesson that could not start is offered again on refresh, a saved one stays", async t => {
+  const row = (value, action) => ({ id: "lesson", label: "Lesson", group: "glance", tone: "note", value, action, detail: "" });
+  const results = [{ row: row("No Brain access") }, { receipt: row("Recorded · Provisional") }];
+  const f = fixture(t, { lesson: { row: () => row("Save what this session fixed", "Draft"), save: async () => results.shift() } });
+  const done = f.open();
+  await f.focus("Lesson"); f.press("enter");
+  await f.until(/No Brain access/);
+  f.press("r"); await f.until(/Save what this session fixed/); await f.until(/needs you\n/);
+  f.press("enter"); await f.until(/Recorded · Provisional/);
+  f.press("r"); await sleep(200);
+  assert.match(f.shown(), /Recorded · Provisional/);
+  f.press("esc"); await done;
+});
+
+test("text from outside keeps no control sequence", () => {
+  assert.equal(text("\x1b[31mred\x1b]8;;https://x\x07link\x1b\\ \u202eend\n\x9b1m"), "redlink  end");
 });

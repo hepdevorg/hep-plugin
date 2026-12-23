@@ -9,7 +9,7 @@ rm "$case_dir/bin/hep"
 start pi none ui
 check 'Pi extension: registers hepm at the prod URL' eq "$(field 'servers')" "[{'name': 'hepm', 'url': 'https://gw.mcp.hep.dev/'}]"
 check 'Pi extension: offers setup once to the user, not to the model' \
-  eq "$(field '(len(notices), "/skill:hep-setup" in notices[0]["text"], sent)')" '(1, True, [])'
+  eq "$(field '(len(notices), "Open /hep " in notices[0]["text"], sent)')" '(1, True, [])'
 for reason in reload resume fork; do
   start pi none ui session_start "$reason"
   check "Pi extension: no replay on $reason" eq "$(field 'execs + sent + notices')" '[]'

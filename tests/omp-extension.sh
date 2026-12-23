@@ -8,7 +8,7 @@ new_case extension-missing omp/hep
 rm "$case_dir/bin/hep"
 start omp main ui
 check 'extension: offers setup once to the user, not to the model' \
-  eq "$(field '(len(notices), "/skill:hep-setup" in notices[0]["text"], sent)')" '(1, True, [])'
+  eq "$(field '(len(notices), "Open /hep " in notices[0]["text"], sent)')" '(1, True, [])'
 for mode in no-ui rpc continue; do
   start omp main "$mode"
   check "extension: no setup notice on $mode" eq "$(field 'execs + sent + notices')" '[]'
@@ -26,7 +26,7 @@ done
 new_case extension-qa omp/hep-qa
 rm "$case_dir/bin/hep"
 start omp main ui session_switch new
-check 'extension (hep-qa): new session offers the QA skill' contains "$(field 'notices')" '/skill:hep-qa-setup'
+check 'extension (hep-qa): new session names the QA panel' contains "$(field 'notices')" 'Open /hep-qa '
 
 new_case extension-set-up omp/hep
 status_json prod "$omp_install" > "$case_dir/fake/status-prod.json"
@@ -38,7 +38,7 @@ new_case extension-brain omp/hep
 status_json prod "$omp_install" > "$case_dir/fake/status-prod.json"
 git init -q "$case_dir/project"
 start omp main ui
-check 'extension: offers Brain in a repository without .brain.yaml' contains "$(field 'notices')" '/skill:hep-brain-init'
+check 'extension: offers Brain in a repository without .brain.yaml' contains "$(field 'notices')" 'Open /hep brain'
 
 new_case extension-brain-declined omp/hep
 status_json prod "$omp_install" > "$case_dir/fake/status-prod.json"

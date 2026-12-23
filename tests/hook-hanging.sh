@@ -15,4 +15,9 @@ check 'hanging hep: labels the check pending without guessing Setup' contains "$
 check 'hanging hep: offers a terminal check' contains "$context" 'hep doctor --harness claude-code --env prod'
 check 'hanging hep: no Setup guess' lacks "$context" '/hep:setup'
 
+new_case hanging-omp omp/hep
+: > "$case_dir/fake/hang"
+run_omp_hook OMP_PROFILE=default
+check 'omp, hanging hep: a check still running is nothing to tell the person' eq "$context" ''
+
 exit "$failed"

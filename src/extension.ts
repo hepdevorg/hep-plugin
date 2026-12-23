@@ -5,9 +5,17 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recall } from "./scripts/task-recall.mjs";
+{{#if omp}}
+import { ompActions, type OmpContext } from "./scripts/omp-live.ts";
+import { registerPanel, type PanelHost } from "./scripts/panel.ts";
+import { inks, type Theme } from "./scripts/ink.ts";
+import { saveLesson, type LessonContext } from "./scripts/lesson.ts";
+type LiveContext = LessonContext & SessionContext & OmpContext;
+{{else}}
+import { piActions, type PiContext } from "./scripts/pi-live.ts";
 import { registerPanel, type PanelContext, type PanelHost } from "./scripts/panel.ts";
-import { readLive } from "./scripts/{{harness}}-live.ts";
-type LiveContext = PanelContext & SessionContext & Parameters<typeof readLive>[1];
+type LiveContext = PanelContext & SessionContext & PiContext;
+{{/if}}
 
 interface ExecResult {
   stdout: string;
@@ -20,7 +28,12 @@ interface SessionContext {
   sessionManager: { getBranch(): readonly { type: string }[] };
   cwd: string;
   agent?: { kind: string };
-  ui: { notify(message: string, level: "info" | "warning" | "error"): void };
+  ui: {
+    notify(message: string, level: "info" | "warning" | "error"): void;
+{{#if omp}}
+    theme?: Theme;
+{{/if}}
+  };
 }
 
 interface Message {
@@ -46,7 +59,7 @@ interface AgentStart {
 {{/if}}
 }
 
-type LiveHost = Parameters<typeof readLive>[0];
+type LiveHost = Parameters<typeof {{harness}}Actions>[0];
 interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "session_shutdown", handler: () => void): void;
   on(event: "session_start" | "session_switch", handler: (event: { reason?: string }, ctx: LiveContext) => Promise<void>): void;
@@ -66,11 +79,9 @@ const script = fileURLToPath(new URL("./scripts/session-start", import.meta.url)
 const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
 const dataDir = join(stateHome, "hep-plugin", "{{harness}}-{{plugin}}");
 
-// The Brain line, as src/scripts/brain-line words it for the other harnesses. It comes last in a long
-// system prompt of headed rules, of which omp's send the agent straight to the files a request
-// names and to execute nothing for a question. So it has a heading, says MUST and that recall only
-// reads, and shares the first batch with those files.
-function brainLine(cwd: string): string | undefined {
+// The checkout's Brain project. Without .brain.yaml there is none; an unreadable file or an invalid
+// slug leaves it out.
+function brainConfig(cwd: string): { project?: string } | undefined {
   let root = cwd;
   while (!existsSync(join(root, ".git"))) {
     if (root === dirname(root)) return;
@@ -79,16 +90,26 @@ function brainLine(cwd: string): string | undefined {
   const file = join(root, ".brain.yaml");
   if (!existsSync(file)) return;
   // The repository's own text: take nothing from it but a valid project slug.
-  let project: string | undefined;
   try {
     const stat = statSync(file);
     if (stat.isFile() && stat.size <= 16 * 1024) {
       const row = /^project:.*$/m.exec(readFileSync(file, "utf8"))?.[0] ?? "";
-      project = /^project:\s*(["']?)([a-z0-9][a-z0-9-]{0,62})\1\s*(?:\s#.*)?$/.exec(row)?.[2];
+      return { project: /^project:\s*(["']?)([a-z0-9][a-z0-9-]{0,62})\1\s*(?:\s#.*)?$/.exec(row)?.[2] };
     }
   } catch {
-    // Unreadable: the line goes without a project.
+    // Unreadable.
   }
+  return {};
+}
+
+// The Brain line, as src/scripts/brain-line words it for the other harnesses. It comes last in a long
+// system prompt of headed rules, of which omp's send the agent straight to the files a request
+// names and to execute nothing for a question. So it has a heading, says MUST and that recall only
+// reads, and shares the first batch with those files.
+function brainLine(cwd: string): string | undefined {
+  const config = brainConfig(cwd);
+  if (!config) return;
+  const { project } = config;
   const hep = (process.env.PATH ?? "").split(delimiter).some((directory) => directory && existsSync(join(directory, "hep"))) ? "hep"
     : existsSync(join(homedir(), ".local", "bin", "hep")) ? "~/.local/bin/hep" : undefined;
   return `# hepos Brain ({{env}})
@@ -200,8 +221,12 @@ export default function hepSessionStart(host: HostAPI): void {
   let session = 0;
 {{#if omp}}
   const profile = (process.env.OMP_PROFILE ?? process.env.PI_PROFILE)?.trim() || "default";
-  const conflict = false;
-  const measure = async () => (s: string) => Bun.stringWidth(s);
+  // omp's own measure of a text on screen. It tells emoji and joined letters apart better than Bun's.
+  const measure = async () => {
+    // @ts-ignore: resolved by omp at run time
+    const omp = await import("@oh-my-pi/pi-tui/text/width").catch(() => undefined) as { visibleWidth?(s: string): number } | undefined;
+    return omp?.visibleWidth ?? ((s: string) => Bun.stringWidth(s));
+  };
   // Discovery cannot renew expired access. A successful assistant message
   // means omp has usable credentials again. Repair only this stale catalog,
   // once per outage, off the response path and without replaying inference.
@@ -231,20 +256,18 @@ export default function hepSessionStart(host: HostAPI): void {
   const runtime = globalThis as typeof globalThis & { [key]?: WeakSet<object> };
   const reloads = runtime[key] ??= new WeakSet<object>();
 {{/if}}
-{{#if omp}}
-  const observe = (ctx: LiveContext) => readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict);
-{{else}}
-  const observe = (ctx: LiveContext, reload?: AbortSignal) =>
-    readLive(host, ctx, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict ?? false, reload);
-{{/if}}
-  const panel = registerPanel(host, "{{plugin}}", {
+  const panel = registerPanel<LiveContext>(host, "{{plugin}}", {
     harness: "{{harness}}", environment: "{{env}}", server: "{{hepm}}", provider: "{{provider}}",
 {{#if omp}}
     profile,
-  }, observe, measure);
+  }, ompActions(host, "{{provider}}", "{{hepm}}", "{{hepm_url}}"), measure, {
+    lesson: saveLesson("{{plugin}}", "{{env}}", brainConfig, ctx => ((ctx as LiveContext).modelRegistry?.getProviderModels?.("{{provider}}") ?? []).map(m => m.id)),
 {{else}}
-  }, observe, measure, ctx => reloads.add(ctx.sessionManager));
+  }, piActions(host, "{{provider}}", "{{hepm}}", "{{hepm_url}}", conflict ?? false), measure, {
+    beforeReload: ctx => reloads.add(ctx.sessionManager),
 {{/if}}
+    project: cwd => brainConfig(cwd)?.project,
+  });
   host.on("session_shutdown", () => { ++session; panel.reset(); });
   const start = async ({ reason }: { reason?: string }, ctx: LiveContext): Promise<void> => {
     reset();
@@ -276,7 +299,13 @@ export default function hepSessionStart(host: HostAPI): void {
     const result = await host.exec("sh", [script, "{{harness}}", dataDir], { timeout: 3000, cwd: ctx.cwd }).catch(() => undefined);
     if (session !== active || result?.code !== 0) return;
     const notes = result.stdout.trim();
+{{#if omp}}
+    // omp's notices keep a color inside their own. Pi's put the rest of the line back to the default.
+    const ink = ctx.ui.theme ? inks(ctx.ui.theme) : (s: string) => s;
+    if (notes) ctx.ui.notify(ink(`hepos: ${notes}`), "info");
+{{else}}
     if (notes) ctx.ui.notify(`hepos: ${notes}`, "info");
+{{/if}}
   };
   host.on("session_start", start);
 {{#if omp}}

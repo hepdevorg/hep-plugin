@@ -79,6 +79,16 @@ Adding Brain excerpts that match a task to the agent's context, in a repository 
 with `hep.brainRecall`.
 _Avoid_: auto-recall, memory injection
 
+**Panel**:
+What `/hep` opens in Claude Code, omp and Pi: the state of the person's hepos connections and, in omp and
+Pi, what waits for them, their spending and Brain. It makes no model request by itself.
+_Avoid_: dashboard, doctor (the skill and the `hep doctor` command)
+
+**Lesson** (in omp's panel):
+A learning drafted from the session with one model turn, on the person's request, that they edit, share
+with a chosen audience and save to Brain.
+_Avoid_: auto-capture, memory, summary
+
 **Update notice**:
 A session-start message about a newer **Plugin** or `hep` release.
 _Avoid_: update alert, upgrade prompt

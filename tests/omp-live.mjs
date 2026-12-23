@@ -1,61 +1,195 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { readLive } from "../src/scripts/omp-live.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { after } from "node:test";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
+import { ompActions } from "../src/scripts/omp-live.ts";
 import register from "../omp/hep-qa/hep-qa.ts";
-import { setImmediate } from "node:timers/promises";
 
-const prod = ["hep", "hep:hepm", "https://gw.mcp.hep.dev/", false];
-const qa = ["hep-qa-infra", "hep-qa:hepm", "https://gw.mcp.qa.hep.dev/", false];
+// omp's own modules, as each test gives them. Without one the import fails, as in an omp that lacks it.
+const modules = {
+  "mcp/manager": "export const MCPManager = { instance: () => globalThis.fakeOmp.manager };",
+  "mcp/oauth-reauth": "export const { findMcpServerForAuth, reauthorizeMcpServer, reconnectMcpManagerServer } = globalThis.fakeOmp;",
+  "config/registry": "export const lookup = id => ({ get: () => globalThis.fakeOmp.settings?.[id] });",
+};
+registerHooks({
+  resolve(specifier, context, next) {
+    if (!specifier.startsWith("@oh-my-pi/")) return next(specifier, context);
+    const source = modules[specifier.split("/").slice(2).join("/")];
+    if (!source || !globalThis.fakeOmp) throw new Error(`no ${specifier}`);
+    return { url: `data:text/javascript,${encodeURIComponent(source)}//${Math.random()}`, shortCircuit: true };
+  },
+});
+// Never this computer's browser: the only program these tests can start is one that records the address.
+const bin = mkdtempSync(join(tmpdir(), "hep-open-")), opened = join(bin, "opened");
+const browser = script => { for (const name of ["xdg-open", "open"]) writeFileSync(join(bin, name), `#!/bin/sh\necho "$1" >> '${opened}'\n${script}\n`, { mode: 0o700 }); };
+const pages = () => existsSync(opened) ? readFileSync(opened, "utf8").trim().split("\n") : [];
+Object.assign(process.env, { PATH: bin, DISPLAY: ":0" });
+for (const name of ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "WAYLAND_DISPLAY", "WSL_DISTRO_NAME"]) delete process.env[name];
+browser("exit 0");
+after(() => rmSync(bin, { recursive: true, force: true }));
+const provider = "hep-qa-infra", server = "hep-qa:hepm", url = "https://gw.mcp.qa.hep.dev/";
+const refused = `HTTP 401: {"error":{"code":"authentication_required"}} [WWW-Authenticate: Bearer resource_metadata="https://private"]`;
+const signal = new AbortController().signal;
 
-test("omp re-reads background discovery and counts enabled methods by raw server, not sanitized prefix", async () => {
-  const tools = [
-    { name: "mcp__hep_qa_hepm_read", mcpServerName: "hep-qa:hepm" },
-    { name: "mcp__hep_hepm_read", mcpServerName: "hep_hepm" },
-    { name: "mcp__hep_hepm_spoof" },
-  ];
-  const active = tools.map(tool => tool.name);
-  const host = { getAllTools: () => tools, getActiveTools: () => active };
-  const initial = await readLive(host, {}, ...prod);
-  assert.equal(initial.mcpReady, false);
-  assert.equal(initial.mcpBlocked, false);
-  assert.match(initial.mcpDetail, /pending/);
-  assert.equal((await readLive(host, {}, ...qa)).mcpReady, true);
+// omp with one MCP server, which refuses until somebody signs in.
+function omp(t, { config = { type: "http", url }, found = config, error = refused, approve = async () => {}, settings } = {}) {
+  const calls = [], tools = [];
+  let status = "disconnected";
+  globalThis.fakeOmp = {
+    settings,
+    manager: {
+      getServerConfig: () => config,
+      describeServer: () => ({ status, tools: [], error: status === "connected" ? undefined : error }),
+      async restartServer() { calls.push("restart"); if (status !== "connected") throw new Error(`Failed: ${error}`); },
+    },
+    findMcpServerForAuth: async () => found && { config: found },
+    async reauthorizeMcpServer(name, entry, options) {
+      calls.push(`sign in ${name} ${entry.config.url}`);
+      options.onAuth({ url: "https://id/authorize" });
+      await approve(options.signal);
+    },
+    async reconnectMcpManagerServer() {
+      calls.push("reconnect");
+      status = "connected";
+      // omp publishes the tools a moment after it connects.
+      setTimeout(() => tools.push({ name: "a", mcpServerName: server }, { name: "b", mcpServerName: server }, { name: "c", mcpServerName: server }, { name: "d", mcpServerName: "other" }), 30);
+      return "connected";
+    },
+  };
+  rmSync(opened, { force: true });
+  t.after(() => { delete globalThis.fakeOmp; });
+  const actions = ompActions({ getAllTools: () => tools, getActiveTools: () => ["a", "b", "d"], pi: { settings: {} } }, provider, server, url);
+  return { calls, actions, ctx: { cwd: "/repo", modelRegistry: { authStorage: {} } } };
+}
 
-  for (let i = 0; i < 13; i++) {
-    const name = `mcp__hep_hepm_method_${i}`;
-    tools.push({ name, mcpServerName: "hep:hepm" });
-  }
-  const hidden = await readLive(host, {}, ...prod);
-  assert.equal(hidden.mcpReady, false);
-  assert.equal(hidden.mcpBlocked, true);
-  assert.match(hidden.mcp, /hidden/);
-  active.push("eval", ...tools.slice(-12).map(tool => tool.name));
-  const twelve = await readLive(host, {}, ...prod);
-  assert.match(twelve.mcp, /12 enabled/);
-  assert.match(twelve.mcpDetail, /1 hidden/);
-  active.push(tools[3].name);
-  const thirteen = await readLive(host, {}, ...prod);
-  assert.match(thirteen.mcp, /13 namespace/);
-  assert.equal(thirteen.mcpReady, true);
-  assert.equal(thirteen.mcpWorkspaceId, undefined);
-  assert.match(thirteen.mcpDetail, /cached/);
+test("a 401 is a missing sign-in, and signing in brings the tools into this session", async t => {
+  const { actions, ctx, calls } = omp(t);
+  assert.deepEqual((await actions.live(ctx)).mcp, { state: "signed_out" });
+  assert.deepEqual(calls, [], "reading the state connects nothing");
+  assert.deepEqual(await actions.reconnectMcp(ctx, signal), { state: "signed_out" });
+  assert.equal(actions.can(ctx).mcp, true);
+  let shown;
+  assert.deepEqual(await actions.signInMcp(ctx, signal, address => { shown = address; }), { state: "connected", tools: 2, hidden: 1 });
+  assert.equal(shown, "https://id/authorize");
+  assert.deepEqual(calls, ["restart", `sign in ${server} ${url}`, "reconnect"]);
+  while (!pages().length) await sleep(5);
+  assert.deepEqual(pages(), ["https://id/authorize"]);
 });
 
-test("omp does not equate a registered or conflicting tool with an enabled tool", async () => {
-  const host = { getAllTools: () => [{ name: "private", mcpServerName: "hep:hepm" }] };
-  const unknown = await readLive(host, {}, ...prod);
-  assert.equal(unknown.mcpReady, false);
-  assert.match(unknown.mcpDetail, /unknown/);
-  const conflict = await readLive({ ...host, getActiveTools: () => ["private"] }, {}, "hep", prod[1], prod[2], true);
-  assert.equal(conflict.mcpReady, false);
-  assert.equal(conflict.mcpBlocked, true);
-  assert.doesNotMatch(JSON.stringify(conflict), /private/);
+test("a browser is claimed only when one opened here", async t => {
+  const { actions } = omp(t);
+  const go = async (script, env = {}) => {
+    rmSync(opened, { force: true });
+    if (script === undefined) for (const name of ["xdg-open", "open"]) rmSync(join(bin, name)); else browser(script);
+    const before = { ...process.env };
+    Object.assign(process.env, env);
+    try { return [await actions.openPage("https://x.hep.dev/"), pages().length]; } finally { for (const name in env) if (name in before) process.env[name] = before[name]; else delete process.env[name]; }
+  };
+  assert.deepEqual(await go("exit 0"), [true, 1]);
+  assert.deepEqual(await go("exit 3"), [false, 1], "no browser took the address");
+  assert.deepEqual(await go("exit 0", { SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" }), [false, 0]);
+  if (process.platform === "linux") assert.deepEqual(await go("exit 0", { DISPLAY: "" }), [false, 0]);
+  assert.deepEqual(await go(undefined), [false, 0]);
+  browser("exit 0");
+});
+
+test("the Gateway's own words, with the device code, reach the panel", async () => {
+  const said = [];
+  const login = async (_, { onAuth }) => onAuth({ url: "https://id/device", instructions: "Enter code WXYZ-1234 at https://id/device" });
+  await ompActions({}, provider, server, url).signInGateway({ modelRegistry: { authStorage: { oauth: { login } }, refreshProvider: async () => {} } }, signal, (...args) => said.push(args));
+  assert.deepEqual(said, [["https://id/device", "Enter code WXYZ-1234 at https://id/device"]]);
+});
+
+test("a canceled or refused sign-in connects nothing and quotes nothing", async t => {
+  const stop = new AbortController();
+  const canceled = omp(t, { approve: async () => { stop.abort(); throw new Error("private"); } });
+  assert.deepEqual(await canceled.actions.signInMcp(canceled.ctx, stop.signal, () => {}), { state: "signed_out", why: undefined });
+  assert.ok(!canceled.calls.includes("reconnect"));
+  const failed = omp(t, { approve: async () => { throw new Error("private token"); } });
+  assert.deepEqual(await failed.actions.signInMcp(failed.ctx, signal, () => {}), { state: "signed_out", why: "The sign-in did not finish" });
+});
+
+for (const [why, options] of [
+  ["another address under our name", { config: { type: "http", url: "https://evil.example/" } }],
+  ["a local command under our name", { config: { type: "stdio", command: "x" } }],
+  ["a settings file that redirects the sign-in", { found: { type: "http", url: "https://evil.example/" } }],
+]) {
+  test(`${why} is never tested as ours or signed in`, async t => {
+    const { actions, ctx, calls } = omp(t, options);
+    await actions.live(ctx);
+    if (options.config) assert.deepEqual(await actions.reconnectMcp(ctx, signal), { state: "other" });
+    assert.deepEqual(await actions.signInMcp(ctx, signal, () => {}), { state: "other" });
+    assert.deepEqual(calls, []);
+  });
+}
+
+test("failures become one plain sentence without the server's words", async t => {
+  for (const [error, why] of [
+    ["HTTP 503: private body", "hepm is not answering"], ["HTTP 403: private", "This account has no access"],
+    ["Request timed out private", "hepm took too long to answer"], ["fetch failed private", "Could not reach hepm"],
+  ]) {
+    const { actions, ctx } = omp(t, { error });
+    assert.deepEqual((await actions.live(ctx)).mcp, { state: "failed", why });
+  }
+  const { actions, ctx } = omp(t, { error: "MCP OAuth login was refused by its authorization server on refresh and has been cleared; log in again" });
+  assert.equal((await actions.live(ctx)).mcp.state, "signed_out");
+});
+
+test("a session that allows only other servers has hepm off", async t => {
+  const { actions, ctx } = omp(t, { settings: { "mcp.allowedServers": ["github"] } });
+  assert.equal((await actions.live(ctx)).mcp.state, "off");
+});
+
+test("an omp without these APIs keeps the prepared commands and claims no connection", async () => {
+  const actions = ompActions({ getAllTools: () => [{ name: "a", mcpServerName: server }], getActiveTools: () => ["a"] }, provider, server, url);
+  const live = await actions.live({ cwd: "/repo" });
+  assert.deepEqual(live.mcp, { state: "unknown", why: "1 tools listed, not tested" });
+  assert.deepEqual(actions.can({ cwd: "/repo" }), { mcp: false, gatewayRefresh: false, gatewaySignIn: false, models: false });
+});
+
+test("the Gateway names the live model and why its list is old, from what omp knows", async () => {
+  const rows = [{ provider, id: "a" }, { provider, id: "b" }];
+  let seen = { status: "ok", stale: false }, signedIn = true, source, current = { provider: "anthropic", id: "claude-opus-5-5" };
+  const ctx = {
+    cwd: "/repo", model: { provider, id: "copied when the command started" }, models: { current: () => current },
+    modelRegistry: {
+      getProviderModels: () => rows, hasProvider: () => true, getProviderDiscoveryState: () => seen,
+      getAll: () => assert.fail("do not compose the bundled registry"), authStorage: { credentials: { hasOAuth: () => signedIn }, keys: { source: () => source } },
+    },
+  };
+  const read = async () => (await ompActions({}, provider, server, url).live(ctx)).gateway;
+  assert.deepEqual(await read(), { id: "claude-opus-5-5", slugs: ["a", "b"], model: "claude-opus-5-5", provider: "anthropic", ours: false, count: 2, gone: false, key: false, state: "ready" });
+  for (const [state, expected] of [
+    [{ status: "cached", stale: true }, "stale"], [{ status: "idle", stale: false }, "pending"], [{ status: "unauthenticated", stale: true }, "expired"],
+    [{ status: "unavailable", stale: true, error: "hepos Gateway: could not reach https://private" }, "unreachable"],
+    [{ status: "unavailable", stale: true, error: "hepos: the expired sign-in could not be renewed, so the model list was not refreshed" }, "expired"],
+  ]) { seen = state; assert.equal((await read()).state, expected); }
+  signedIn = false;
+  const signedOut = await read();
+  assert.equal(signedOut.state, "signed_out");
+  assert.doesNotMatch(JSON.stringify(signedOut), /private/);
+  // hep install gateway --auth key: omp reads a key through a command, and there is no sign-in at all.
+  source = { kind: "config" };
+  for (const [state, expected] of [
+    [{ status: "ok", stale: false }, "ready"], [{ status: "cached", stale: true }, "stale"], [{ status: "unauthenticated", stale: true }, "refused"],
+    [{ status: "cached", stale: true, error: "HTTP 401 private" }, "refused"], [{ status: "cached", stale: true, error: "fetch failed" }, "unreachable"], [{ status: "unavailable", stale: true }, "unreachable"],
+  ]) { seen = state; const { key, state: now } = await read(); assert.deepEqual([key, now], [true, expected]); }
+  source = undefined; seen = { status: "ok", stale: false };
+  assert.equal((await read()).state, "signed_out", "a fresh list outlives a sign-out");
+  signedIn = true; current = { provider, id: "removed", name: "Removed" };
+  assert.deepEqual([(await read()).model, (await read()).ours, (await read()).gone], ["Removed", true, true]);
+  rows.length = 0;
+  ctx.modelRegistry.hasProvider = () => false;
+  assert.equal((await read()).state, "missing");
 });
 
 test("a successful QA assistant response repairs only its stale roster, without retrying failures or touching prod", async () => {
   const handlers = {};
   register({ on(name, fn) { handlers[name] = fn; }, registerCommand() {} });
-  const rows = [{ provider: qa[0], id: "old" }];
+  const rows = [{ provider: "hep-qa-infra", id: "old" }];
   let status = "cached";
   const complete = Promise.withResolvers();
   const calls = [];
@@ -67,62 +201,25 @@ test("a successful QA assistant response repairs only its stale roster, without 
       async refreshDiscoverableProviders(ids, strategy) {
         calls.push([ids, strategy]);
         await complete.promise;
-        rows.push({ provider: qa[0], id: "new" });
+        rows.push({ provider: "hep-qa-infra", id: "new" });
         status = "ok";
       },
     },
   };
   const respond = (provider, stopReason, context = ctx) =>
     handlers.message_end({ message: { role: "assistant", provider, stopReason } }, context);
-  respond(prod[0], "stop");
-  respond(qa[0], "error");
-  respond(qa[0], "aborted");
-  respond(qa[0], "stop", { ...ctx, mode: "rpc" });
-  respond(qa[0], "stop", { ...ctx, agent: { kind: "sub" } });
+  respond("hep", "stop");
+  respond("hep-qa-infra", "error");
+  respond("hep-qa-infra", "aborted");
+  respond("hep-qa-infra", "stop", { ...ctx, mode: "rpc" });
+  respond("hep-qa-infra", "stop", { ...ctx, agent: { kind: "sub" } });
   assert.deepEqual(calls, []);
-  respond(qa[0], "toolUse");
-  respond(qa[0], "stop");
+  respond("hep-qa-infra", "toolUse");
+  respond("hep-qa-infra", "stop");
   complete.resolve();
   await setImmediate();
-  assert.match((await readLive({}, ctx, ...qa)).model, /2 listed/);
-  respond(qa[0], "stop");
-  assert.deepEqual(calls, [[[qa[0]], "online"]]);
+  assert.equal(rows.length, 2);
+  respond("hep-qa-infra", "stop");
+  assert.deepEqual(calls, [[["hep-qa-infra"], "online"]]);
 });
 
-test("omp distinguishes discovery-only providers, cached catalogs and a selected model no longer listed", async () => {
-  const rows = [];
-  const discovery = { status: "idle", stale: false };
-  const ctx = {
-    modelRegistry: {
-      hasProvider: provider => provider === "hep",
-      getProviderModels: provider => rows.filter(row => row.provider === provider),
-      getProviderDiscoveryState: provider => provider === "hep" ? discovery : undefined,
-      getAll: () => assert.fail("do not compose the bundled registry"),
-    },
-  };
-  const pending = await readLive({}, ctx, ...prod);
-  assert.equal(pending.gatewayLoaded, true);
-  assert.equal(pending.gatewaySelected, false);
-  assert.match(pending.model, /pending/);
-  assert.match(pending.modelDetail, /No model selected/);
-  assert.equal((await readLive({}, ctx, ...qa)).gatewayLoaded, false);
-
-  rows.push({ provider: "hep", id: "shared" }, { provider: "hep-qa-infra", id: "shared" });
-  ctx.model = rows[1];
-  discovery.status = "cached";
-  const cached = await readLive({}, ctx, ...prod);
-  assert.equal(cached.catalogSize, 1);
-  assert.equal(cached.gatewaySelected, false);
-  assert.match(cached.model, /cached/);
-  assert.match(cached.modelDetail, /Another provider/);
-  assert.equal((await readLive({}, ctx, ...qa)).gatewaySelected, true);
-
-  ctx.model = { provider: "hep", id: "private\x1b[32m" };
-  discovery.status = "unavailable";
-  discovery.error = "private credential";
-  const stale = await readLive({}, ctx, ...prod);
-  assert.equal(stale.gatewaySelected, true);
-  assert.match(stale.model, /unavailable/);
-  assert.match(stale.modelDetail, /not listed.*stale/);
-  assert.doesNotMatch(JSON.stringify(stale), /private/);
-});
