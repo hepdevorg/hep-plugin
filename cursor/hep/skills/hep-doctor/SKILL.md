@@ -97,7 +97,7 @@ shadowed; don't claim they loaded. For opt-in use the `/hep-brain-init` skill.
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
-Compare 0.9.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
+Compare 0.9.1 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
 If behind: `git pull --ff-only` in the hep-plugin checkout, then there `rm -rf ~/.cursor/plugins/local/hep && cp -R cursor/hep ~/.cursor/plugins/local/hep`, then restart Cursor CLI.
 
 ## Report

@@ -1,6 +1,6 @@
 {
   "name": "hep",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Sets Codex up for hepos through the hep command: Gateway models, hepm's tools including Brain, Registry skills and built-in skills, with update notices for the plugin and hep.",
   "author": {
     "name": "hepdevorg",

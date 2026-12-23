@@ -1,6 +1,6 @@
 {
   "name": "@hepos/hep-qa-omp",
-  "version": "0.9.0-qa",
+  "version": "0.9.1-qa",
   "description": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",
   "repository": "https://github.com/hepdevorg/hep-plugin",
   "license": "MIT",
