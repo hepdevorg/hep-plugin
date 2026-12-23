@@ -342,6 +342,25 @@ for (const [state, action, method, page] of [["expired", "Sign in", "signInGatew
   });
 }
 
+test("opening the panel and r list the models again, also when nothing is wrong", async t => {
+  let count = 8;
+  const f = fixture(t, { actions: { live: async () => ({ ...connected, gateway: { ...connected.gateway, count } }), refreshModels: async () => { count += 2; } } });
+  const done = f.open();
+  await f.focus("Gateway"); await f.until(/10 hepos models\s+available/);
+  f.press("r"); await f.until(/12 hepos models\s+available/);
+  f.press("esc"); await done;
+  assert.equal(count, 12, "once each");
+});
+
+test("without a Gateway sign-in opening the panel lists nothing", async t => {
+  for (const state of ["signed_out", "missing", "off"]) {
+    const f = fixture(t, { live: { ...connected, gateway: { ...connected.gateway, state } }, actions: { refreshModels: () => assert.fail(state) } });
+    const done = f.open();
+    await f.until(/Connections/); f.press("r"); await f.until(/Refreshing/); await f.until(/^(?![^]*Refreshing)/);
+    f.press("esc"); await done;
+  }
+});
+
 test("choosing a hepos model switches this session after a pick, not before", async t => {
   const used = [];
   const f = fixture(t, { actions: { models: () => [{ id: "opus", name: "Claude Opus" }, { id: "gpt", name: "GPT" }], useModel: async (_, id) => { used.push(id); return true; } } });
