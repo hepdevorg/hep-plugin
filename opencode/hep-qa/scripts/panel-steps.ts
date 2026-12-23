@@ -483,10 +483,9 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         await probeGateway();
       };
       // hep's provider renews an expired sign-in while it lists the models, so trying again can repair it.
-      const renewable = (again = false) => {
-        const { can, live: { gateway: { state: now } } } = state;
-        return can.gatewayRefresh && (["stale", "unreachable", "expired", "refused", "failed"].includes(now) || (can.gatewayTest === true && (now === "pending" || (again && (now === "ready" || now === "unchecked")))));
-      };
+      // A tool keeps its list for hours, so models added in the workspace show only after a new one. Without a
+      // provider or a sign-in there is nothing to list.
+      const listable = () => state.can.gatewayRefresh && !["off", "missing", "signed_out"].includes(state.live.gateway.state);
       const signInGateway = async () => {
         if (!await control.ask("Sign in to the Gateway?", [`Opens your browser. ${app} keeps the sign-in.`, "No request goes to a model."], "Sign in")) return;
         const failed = await control.run("Sign in to the Gateway", async (step, say) => {
@@ -669,7 +668,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         refreshing = true;
         const busy = "Refreshing…";
         update({ notice: busy, lesson: receipt ?? lesson?.row(ctx), session: actions.session?.(ctx) });
-        void Promise.all([readHep(), readExtra(), readLive().then(() => renewable(true) ? refreshModels(true) : undefined)])
+        void Promise.all([readHep(), readExtra(), readLive().then(() => listable() ? refreshModels(true) : undefined)])
           .then(() => state.live.lost ? `${app}'s server does not answer` : undefined, () => "That did not work. Try again")
           .then(notice => { refreshing = false; if (notice || state.notice === busy) update({ notice }); });
       };
@@ -679,7 +678,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       void readExtra().catch(none);
       follow();
       later();
-      if (renewable()) void refreshModels(true).catch(none);
+      if (listable()) void refreshModels(true).catch(none);
 
       while (!signal.aborted) {
         await draw(model, signal);
