@@ -211,11 +211,12 @@ done
 
 check 'omp/hep: package.json loads the extension named after the plugin, with the release version' \
   eq "$(json_field "$tree/omp/hep/package.json" '(j["omp"]["extensions"], j["version"])')" "(['./hep.ts'], '$(json_field "$tree/src/plugin.json" 'j["version"]')')"
-check 'omp/hep-qa: package.json loads hep-qa.ts and has no version' \
-  eq "$(json_field "$tree/omp/hep-qa/package.json" '(j["omp"]["extensions"], "version" in j)')" "(['./hep-qa.ts'], False)"
-check 'omp catalog: each plugin from omp/, the released one with its version' \
+check 'omp/hep-qa: package.json loads hep-qa.ts, with the release version and -qa' \
+  eq "$(json_field "$tree/omp/hep-qa/package.json" '(j["omp"]["extensions"], j["version"])')" \
+  "(['./hep-qa.ts'], '$(json_field "$tree/src/plugin.json" 'j["version"]')-qa')"
+check 'omp catalog: each plugin from omp/ with its version, hep-qa with -qa' \
   eq "$(json_field "$tree/.omp-plugin/marketplace.json" '[(p["name"], p["source"], p.get("version")) for p in j["plugins"]]')" \
-  "[('hep', './omp/hep', '$(json_field "$tree/src/plugin.json" 'j["version"]')'), ('hep-qa', './omp/hep-qa', None)]"
+  "[('hep', './omp/hep', '$(json_field "$tree/src/plugin.json" 'j["version"]')'), ('hep-qa', './omp/hep-qa', '$(json_field "$tree/src/plugin.json" 'j["version"]')-qa')]"
 check 'omp catalog: named like the Claude Code one, so the install commands are the same' \
   eq "$(json_field "$tree/.omp-plugin/marketplace.json" 'j["name"]')" "$(json_field "$tree/.claude-plugin/marketplace.json" 'j["name"]')"
 
