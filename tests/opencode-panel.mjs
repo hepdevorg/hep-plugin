@@ -62,7 +62,7 @@ esac`);
 
   // The app: its state, its server, its dialog and its keys.
   const app = {
-    folder: file("repo"), session: undefined, server: { name: hepm, integrationID: "mcp-hepm", status: server }, config, installed, connections, chosen: { providerID: "other", modelID: "pickle" }, sessions: [], messages: {}, attempts: {}, calls: [], toasts: [], dispatched: [], mode: "dark",
+    folder: file("repo"), session: undefined, server: { name: hepm, integrationID: "mcp-hepm", status: server }, config, installed, connections, chosen: { providerID: "other", modelID: "pickle" }, sessions: [], messages: {}, lists: [], attempts: {}, calls: [], toasts: [], dispatched: [], mode: "dark",
     models: [{ id: "pickle", name: "Big Pickle", providerID: "other", status: "active" }], width: 80, height: 50, busy: undefined,
   };
   let layers = [], dialog, resize = [];
@@ -80,6 +80,11 @@ esac`);
       server: { info: async () => { if (far === "gone" || app.gone) throw new Error("no answer"); return { hostname: far === "renamed" ? "elsewhere" : hostname() }; } },
       file: { list: async ({ path }) => { if (far === "other files") throw new Error("Directory not found"); return { data: readdirSync(path).map(name => ({ path: `../tmp/${name}` })) }; } },
       config: { get: async () => { if (!app.config) throw new Error("no settings"); return app.config; } },
+      // hep's Gateway plugin in the server. An older one has no such method, and one that is not there none at all.
+      rpc({ id, methods, events }) {
+        assert.deepEqual([id, Object.keys(methods), events], [`hepos.gateway.${provider}`, ["list"], {}]);
+        return { async list(input, { location, signal }) { assert.deepEqual(input, {}); app.lists.push(location.directory); if (app.gone) throw new Error("fetch failed"); if (!app.relist) throw { type: app.unknown ?? "rpc.unavailable", message: "RPC is unavailable" }; await app.relist(signal); return {}; } };
+      },
       session: { list: async () => { if (app.silent === "sessions") throw new Error("no answer"); return { data: app.sessions }; } },
       message: { list: async ({ sessionID }) => { if (app.silent === "messages") throw new Error("no answer"); return { data: app.messages[sessionID] ?? [] }; } },
       // Ends when the server goes, as the app's own stream of events does.
@@ -271,6 +276,75 @@ test("the Gateway's row follows the newest hepos answer of any session, and neve
     assert.doesNotMatch(f.shown(), /private/, told);
     await f.key("escape");
   }
+});
+
+test("opening the panel and r get a new list of models from the running server, here and on another computer", async t => {
+  for (const far of [undefined, "other files"]) {
+    const f = await fixture(t, { far, server: { status: "connected" }, connections: [{}], listed: far ? "" : list({ reason: "reported_models_listed", age: 5 * 3600 }) });
+    const own = id => ({ id, name: id, providerID: provider, status: "active" });
+    Object.assign(f.app, { models: [own("gpt-5.6")], chosen: { providerID: provider, modelID: "gpt-5.6" }, relist: async () => { f.app.models.push(own(`new-${f.app.models.length}`)); f.put("listed", list({ reason: "reported_models_listed" })); } });
+    await f.run();
+    await f.to("Gateway");
+    await f.key("right");
+    await f.until(/Refresh the model list/);
+    await f.key("escape");
+    const count = () => f.app.lists.length;
+    assert.equal(count(), 1);
+    if (!far) await f.until(/● +Gateway +gpt-5\.6 · hepos[^]*2 hepos models\s+available/u);
+    await f.key("r");
+    for (let i = 0; i < 200 && /Refreshing/.test(f.shown()); i++) await sleep(10);
+    assert.deepEqual(f.app.lists, [join(f.dir, "repo"), join(f.dir, "repo")]);
+    if (!far) await f.until(/3 hepos models\s+available/);
+    else assert.equal(f.app.models.length, 3);
+    // The same by hand, from the details.
+    await f.key("right");
+    await f.until(/Refresh the model list/);
+    for (let i = 0; i < 5 && !/› +Refresh the model list/.test(f.shown()); i++) await f.key("down");
+    await f.key("return");
+    for (let i = 0; i < 200 && count() < 3; i++) await sleep(10);
+    await f.until(/Esc Close/);
+    assert.equal(count(), 3);
+    if (!far) await f.until(/4 hepos models\s+available/);
+    if (far) assert.deepEqual(f.log(), [], "only OpenCode was asked");
+    assert.deepEqual([f.app.calls, f.app.toasts], [[], []]);
+    await f.key("escape");
+  }
+});
+
+test("with an older hep opening the panel and r work as before, and nothing offers a new list", async t => {
+  for (const unknown of ["rpc.unavailable", "rpc.method_not_found"]) {
+    const f = await fixture(t, { server: { status: "connected" }, connections: [{}], listed: list({ reason: "reported_models_listed" }) });
+    Object.assign(f.app, { unknown, models: [{ id: "gpt-5.6", name: "gpt-5.6", providerID: provider, status: "active" }], chosen: { providerID: provider, modelID: "gpt-5.6" } });
+    await f.ready();
+    await f.until(/● +Gateway +gpt-5\.6 · hepos/);
+    await sleep(100);
+    assert.deepEqual([f.app.lists.length, f.log().filter(line => line.includes("doctor")).length], [1, 1], "no second reading for nothing");
+    await f.to("Gateway");
+    await f.key("right");
+    await f.until(/Requests to hepos models go through/);
+    assert.doesNotMatch(f.shown(), /Refresh the model list/);
+    await f.key("escape", "r");
+    await f.until(/^(?![^]*Refreshing)/);
+    assert.doesNotMatch(f.shown(), /did not work|Update/);
+    await f.key("escape");
+  }
+});
+
+test("a list is asked for only with a sign-in, and closing does not wait for it", async t => {
+  const signedOut = await fixture(t);
+  await signedOut.ready();
+  await signedOut.key("r");
+  await sleep(200);
+  assert.deepEqual(signedOut.app.lists, []);
+  await signedOut.key("escape");
+  const f = await fixture(t, { server: { status: "connected" }, connections: [{}] });
+  let ended;
+  f.app.relist = signal => new Promise((_, reject) => signal.addEventListener("abort", () => { ended = true; reject(signal.reason); }));
+  await f.ready();
+  await f.until(/Workspace +Acme/);
+  await f.key("escape");
+  await sleep(20);
+  assert.deepEqual([ended, f.isOpen(), f.app.toasts], [true, false, []]);
 });
 
 test("a refused message for a budget leads to the spending, one Enter away", async t => {

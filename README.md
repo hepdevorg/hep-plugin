@@ -283,6 +283,8 @@ In OpenCode's terminal app, `/hep` (`/hep-qa` on QA, also in the command palette
   and OpenCode loads them without a restart. To choose a model or manage hepm, the panel opens OpenCode's `/models`
   or `/mcps`. Over SSH it leaves the sign-ins to `/mcps` and `/connect`, which take the address your browser ends on.
   The Gateway row follows the newest answer from hepos. If your last message was refused, it says why and what to do.
+  With hep v0.1.26 or later, opening the panel and `r` also list the hepos models again. An older one lists them
+  when OpenCode starts and when you sign in, and v0.1.25 also in a new session after half an hour.
 - **Another folder:** the panel is about the folder of the open session, and begins again when that changes.
 - **A server on another computer** (`opencode --server`): the panel shows the model, the Gateway and hepm there. It
   does not run the hep on your computer or read its files instead, so spending, approvals, workspace and Brain stay
