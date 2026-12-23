@@ -100,8 +100,8 @@ The Gateway plugin goes into OpenCode's configuration directory (`${OPENCODE_CON
 hep install gateway --harness opencode --env qa --yes
 ```
 
-Start a new OpenCode server session if needed to load the changed plugin. Use `/connect` for
-`hep-qa-infra` login and `/models` for selection; `/mcps` is separate.
+OpenCode loads the changed plugin by itself, without a restart. Use `/connect`, type `hep` and choose
+hepos Gateway (QA) to sign in, then `/models` to choose a model; `/mcps` is separate.
 
 ## Optional Registry skills and agents
 

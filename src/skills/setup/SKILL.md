@@ -3,13 +3,17 @@ name: setup
 {{#if plugin_provider}}
 description: Set up or resume hepos in {{harness_name}}. Use for hepm, Gateway model selection, CLI sign-in, workspace changes, Registry {{registry_kinds}} or optional Brain setup.
 {{else}}
-{{#if kiro,antigravity}}
+{{#if antigravity}}
+description: Set up or resume hepos in {{harness_name}}. Use for native hepm sign-in alone, hepos models in Antigravity CLI, hep CLI recovery, workspace changes or optional Brain setup.
+{{else}}
+{{#if kiro}}
 description: Set up or resume hepos in {{harness_name}}. Use for native hepm sign-in alone, hep CLI recovery, workspace changes or optional Brain setup.
 {{else}}
 {{#if cursor}}
 description: Set up or resume hepos in {{harness_name}}. Use for native hepm sign-in alone, hep CLI recovery, workspace changes, Registry {{registry_kinds}} or optional Brain setup.
 {{else}}
 description: Set up or resume hepos in {{harness_name}}. Use for native hepm sign-in alone, CLI or Gateway recovery, workspace changes, Registry {{registry_kinds}} or optional Brain setup.
+{{/if}}
 {{/if}}
 {{/if}}
 {{/if}}
@@ -50,9 +54,23 @@ first incomplete step; preserve working connections and previous choices. If the
 - Keep {{harness_name}}'s own models: it has no setting for another model provider, so hep has no
   Gateway install for it. Registry {{registry_kinds}}, Brain and other hep commands are optional.
 {{/if}}
+{{#if kiro}}
+- Keep Kiro's own models: hep has no Gateway install for it. CLI setup is optional for Brain or other
+  hep commands.
+{{/if}}
+{{#if antigravity}}
+- Antigravity's own models stay as they are. Only Antigravity CLI can use hepos models, and only when the
+  user asks: see below. CLI setup of hep is optional for Brain or other hep commands.
+{{/if}}
 {{#if kiro,antigravity}}
-- Keep {{harness_name}}'s own models: hep has no Gateway install for {{harness_name}} and
-  hep has no Registry install for {{harness_name}}. CLI setup is optional for Brain or other hep commands.
+- hep has no Registry install for {{harness_name}}, but
+{{#if kiro}}
+  Kiro CLI 3.7.1 or later
+{{else}}
+  Antigravity CLI 1.5.16 or later
+{{/if}}
+  reads `~/.agents/skills`, where hep puts the Registry skills it installs for omp, Codex, OpenCode, Pi,
+  Copilot CLI or Cursor CLI. So those skills are available here too. Registry agents are not.
 {{/if}}
 {{#if claude-code,omp,pi,opencode,codex,copilot,plugin_provider}}
 - **Full setup:** confirm the CLI workspace, offer native hepm before Registry picks, and configure
@@ -149,6 +167,9 @@ Check `{{hepm}}` ({{hepm_url}}) in {{harness_name}} using Doctor's native checks
 this remote server. Preserve disabled, conflicting, overridden or duplicate entries for review; never
 add a second server or widen permissions. If authentication is required, offer the native flow now:
 {{hepm_sign_in}}. Choose the intended workspace there. If declined, mark skipped.
+{{#if kiro,antigravity}}
+To move hepm to another workspace: {{hepm_switch}}, and choose the workspace there.
+{{/if}}
 {{/if}}
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
@@ -156,6 +177,9 @@ Separate hidden or deferred tools from missing registration and denied access. O
 with permission read `hepm://workspace/identity` via MCP `resources/read` as in Doctor. A confirmed
 workspace alone does not prove a product read. A pending or unavailable connection need not block an
 independent CLI-only action.
+{{#if codex}}
+Codex can start a turn before hepm has connected: go on and look for its tools again at the next step.
+{{/if}}
 
 {{#if claude-code}}
 ### Brain without a prompt for each read
@@ -182,8 +206,66 @@ Never edit the settings yourself, and leave the user's own deny and ask rules al
 `hep uninstall brain --harness claude-code --env {{env}}` removes only what hep added. A decline is final for this setup.
 
 {{/if}}
+{{#if antigravity}}
+### Brain reads without a question for each
+
+Offer this once hepm is connected. Antigravity asks before each Brain read, and `agy -p` cannot ask, so it
+refuses it. The user can allow just the reads in `~/.gemini/antigravity-cli/settings.json`:
+
+```json
+{ "permissions": { "allow": ["mcp({{hepm}}/brain_recall)", "command(hep brain recall)"] } }
+```
+
+The first rule is for hepm's tool, the second for the shell command that agents use without it. Say that
+the choice "always allow" in Antigravity's own question for that command is wider: it covers every command
+that starts with `hep`, also those that write or switch the workspace. The user edits the file and adds to
+the rules that are there; never do it for them.
+
+{{/if}}
 For hepm only, finish here.
 
+{{#if antigravity}}
+## hepos models in Antigravity CLI, only if requested
+
+Antigravity CLI can use hepos models with a workspace key. The Antigravity App and IDE cannot: they have
+no setting for another model service. hep has no installer for this, so the user changes Antigravity CLI's
+own settings. Never edit them yourself, and never ask for the key. Say first:
+
+{{#if prod}}
+- This was checked with Antigravity CLI 1.6.1 on hepos QA only. Whether it works on production is not known yet.
+{{else}}
+- This was checked with Antigravity CLI 1.6.1 on hepos QA.
+{{/if}}
+- With this setting Antigravity CLI uses the key instead of a Google account. All its model requests,
+  Google's models included, then go through hepos and are charged there. Removing the setting undoes it.
+
+1. The user gets a workspace key with `gateway.read` and `gateway.execute` in hepos Accounts, under
+   Workspace, API keys ({{accounts_console}}).
+2. They set two variables where they start `agy`. Other Gemini tools started from there use them too.
+
+   ```sh
+   export GOOGLE_GEMINI_BASE_URL={{gateway_url}}
+   read -rs GEMINI_API_KEY && export GEMINI_API_KEY # paste the key, then Enter
+   ```
+
+3. They add this to `~/.gemini/antigravity-cli/settings.json`, with one entry for each model that is not
+   Google's. `modelName` is the model's full ID in the workspace, slashes included.
+
+   ```json
+   {
+     "modelProvider": "gemini",
+     "customModelsConfig": {
+       "customModels": {
+         "opus": { "modelName": "anthropic/claude-opus-5-5", "label": "Claude Opus (hepos)" }
+       }
+     }
+   }
+   ```
+
+4. They restart `agy` and choose the model in `/model`. A model works only if the workspace has it
+   enabled. The same holds for web search, which always uses `gemini-3.1-flash-lite`.
+
+{{/if}}
 {{#if plugin_provider}}
 ## Gateway, only if requested
 
@@ -275,13 +357,16 @@ Reload a changed extension with `/reload` when Pi is idle. Use `/login` and sele
 login mode, then `/model`. Keep `{{plugin}}` separate from `{{other_plugin}}` (same Git package identity).
 {{/if}}
 {{#if opencode}}
-Start a new OpenCode server session if needed to load the changed plugin. Use `/connect` for
-`{{provider}}` login and `/models` for selection; `/mcps` is separate.
+OpenCode loads the changed plugin by itself, without a restart. Use `/connect`, type `hep` and choose
+{{gateway_name}} to sign in, then `/models` to choose a model; `/mcps` is separate.
 {{/if}}
 {{#if codex}}
 Start Codex with the chosen profile or default after settings change. In login mode, `sign_in.by`
 `codex` (0.166+) means Codex handles Gateway browser login; `hep` (0.164–0.165) uses CLI sign-in.
 Check `/status` and `/model`. Review plugin hooks separately in `/hooks`.
+With 0.166+ say that Codex cannot change the Gateway's workspace or account afterwards: it has no
+command that ends this sign-in, and `codex logout` leaves it in place. Choose the right workspace at the
+first sign-in.
 {{/if}}
 
 {{/if}}

@@ -27,7 +27,7 @@ sub-agent when the harness has them, and keep asking the questions that do not w
 the person and wait.
 
 The questions stay live in this session. Only one that needs somebody who is not here becomes a decision on
-hepos Todo, asked with `hep todo --env qa ask` as the `/hep-qa-todo` skill says.
+hepos Todo, asked with `hep todo --env qa ask` as the `/hep-qa:hep-qa-todo` skill says.
 
 The grilling is done when the frontier is empty: every branch visited, and the person confirms you share the same
-understanding. Act on nothing before that. Then offer to write it down with the `/hep-qa-todo-spec` skill.
+understanding. Act on nothing before that. Then offer to write it down with the `/hep-qa:hep-qa-todo-spec` skill.

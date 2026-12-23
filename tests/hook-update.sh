@@ -27,14 +27,19 @@ check 'Update notice: cold start does not await release discovery' eq "$context"
 check 'Update notice: detached discovery publishes a result' wait_for_update "$case_dir/data"
 run_hook
 check 'Update notice: the newest hep--vX.Y.Z tag, compared as numbers' \
-  contains "$context" 'A newer hep@hepos release, 0.10.0, is available; this session runs 0.1.0. Suggest that the user run claude plugin marketplace update hepos && claude plugin update hep@hepos in a terminal, then /reload-plugins.'
+  contains "$context" 'Version 0.10.0 of the hepos plugin is out; this session runs 0.1.0. To update, run claude plugin marketplace update hepos && claude plugin update hep@hepos in a terminal, then /reload-plugins.'
 check 'Update notice: release version with trusted instructions' \
-  contains "$context" 'A newer hep release, v0.2.0, is available. See https://github.com/hepdevorg/hep-cli#install'
+  contains "$context" 'hep v0.2.0 is out. How to update it: https://github.com/hepdevorg/hep-cli#install'
 check 'Update notice: never give a subprocess command to the model' lacks "$context" "$upgrade_command"
 check 'Update notice: hep version --json --check runs without --env' eq "$(calls '^version --json --check$')" 1
 run_hook
-check 'Update notice: at most once a day' eq "$context" ''
+check 'Update notice: once per release' eq "$context" ''
 check 'update check: at most once a day' eq "$(calls '^version')" 1
+for scope in "$case_dir/data"/startup-*; do :; done
+printf '%s 0.11.0 v0.2.0\n' "$(date +%s)" > "$scope/updates"
+run_hook
+check 'Update notice: the next release is news, the one already told is not' \
+  eq "$(contains "$context" 'Version 0.11.0' && lacks "$context" 'v0.2.0' && echo ok)" ok
 
 new_case current
 set_up prod

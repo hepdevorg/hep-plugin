@@ -102,7 +102,8 @@ file overrides from plugin defaults, and hidden tools from a missing server.
 {{#if codex}}
 Check `/plugins`, `/hooks` for hook review, and `/mcp verbose` before using a second terminal.
 Check for a `config.toml` override. A tool hidden or deferred on the first turn is not proof of a
-missing server. Separate ChatGPT login, Gateway authorization and MCP OAuth.
+missing server: hepm can still be connecting then, so go on and look again at the next step. Separate
+ChatGPT login, Gateway authorization and MCP OAuth.
 {{/if}}
 {{#if copilot}}
 Use `/plugin` for `{{plugin}}@hepos` and `/mcp` for `{{hepm}}`; `copilot mcp get {{hepm}} --json` in a
@@ -119,12 +120,18 @@ user {{install_command}}. Do not load both copies.
 Check the Powers panel or `/powers` for `{{plugin}}`, activation, custom-agent inclusion and trust.
 An untrusted ACP workspace may skip a hook-bearing power; don't lower trust. Check `/mcp` in the CLI
 or MCP Servers in the IDE for hidden tools. If missing, use the IDE's {{install_command}} or, in the
-CLI, `kiro-cli powers install <clone>/kiro/{{plugin}}`.
+CLI, `kiro-cli powers install <full path of a hep-plugin clone>/kiro/{{plugin}}`.
+Kiro's own sandbox (`/sandbox`) can be the cause when only shell commands fail: in its strictest mode
+(`block`) they find neither `hep` nor the network. That is not a missing or signed-out hep; have the user
+run the check in their own terminal. Unattended runs need `kiro-cli chat --v3 --no-interactive`: without
+`--v3` Kiro loads no powers there.
 {{/if}}
 {{#if antigravity}}
 Use Installed in the native plugin manager and its MCP view; hidden tools are not a missing plugin.
 Only in the CLI, `agy plugin list --json` can check `{{plugin}}`, `enabled` and `mcpServers` for `hepm`.
 If missing there: {{install_command}}. App and IDE users need not install `agy` for diagnosis.
+Skills named `setup` and `doctor` without `{{plugin}}-`, or a source `claude-code` in that list, are Claude
+Code's version of this plugin: the same command replaces it.
 {{/if}}
 {{#if omp,pi,opencode,codex}}
 A matching `hepm.installs` entry in status is hep's separate stdio install, not native OAuth.
@@ -171,8 +178,15 @@ commit IDs. That is not proof of tampering, nor to be suppressed: the owner can 
 installed commit with the head of the branch it was installed from.
 {{/if}}
 {{else}}
-{{#if kiro,antigravity}}
-{{harness_name}} keeps its own models. Gateway and Registry installation are unsupported, not broken.
+{{#if kiro}}
+Kiro keeps its own models: a missing hepos Gateway is unsupported, not broken.
+{{else}}
+{{#if antigravity}}
+Antigravity App and IDE keep their own models: a missing hepos Gateway is unsupported there, not broken.
+Antigravity CLI can use hepos models when the user has set it up by hand (`{{skill:setup}}`). `hep doctor`
+does not know about that setup and calls it unsupported. Have the user look for the model in `/model`. If it
+is missing, check with them that `modelProvider` is `gemini`, that the entry is in `customModelsConfig`, and
+that `GEMINI_API_KEY` is set where `agy` starts. Never ask for its value.
 {{else}}
 {{#if cursor}}
 {{harness_name}} keeps its own models: a missing hepos Gateway is unsupported, not broken. Registry
@@ -208,6 +222,8 @@ Check `/status` and `/model` in `${CODEX_HOME:-$HOME/.codex}` with the intended 
 `sign_in.by` is `codex` (0.166+), startup with `codex --profile {{provider}}` (plain `codex` only if
 already the default) owns browser login. hep cannot see that grant; don't treat its false sign-in
 flag as a failure. Only `by: hep` (0.164–0.165) uses `hep login --env {{env}}` for login mode.
+If Codex's own Gateway sign-in is for the wrong workspace, say that Codex cannot change it today:
+no command ends that sign-in, `codex logout` included.
 {{/if}}
 {{#if omp,pi,opencode}}
 `sign_in` in status is the provider's last report; check live `{{provider}}` separately. For a
@@ -219,13 +235,18 @@ confirmed sign-in problem in login mode, use the native provider login in this s
 `/login`, select `{{provider}}`. Use `/model` for selection. Use `/reload` for changed extensions when idle.
 {{/if}}
 {{#if opencode}}
-`/connect`, select `{{provider}}`. Use `/models` for selection. A slow catalog is not an MCP failure.
+`/connect`, type `hep` and choose {{gateway_name}}. Use `/models` for selection. A slow catalog is not an MCP failure.
+{{/if}}
 {{/if}}
 {{/if}}
 {{/if}}
 {{/if}}
 {{/if}}
 
+{{#if kiro,antigravity}}
+hep installs no Registry skills for {{harness_name}}, but {{harness_name}}'s CLI reads `~/.agents/skills`, where hep puts
+those it installs for omp, Codex, OpenCode, Pi, Copilot CLI or Cursor CLI. Registry agents do not reach it.
+{{/if}}
 {{#if claude-code,omp,pi,opencode,codex,copilot,cursor,plugin_provider}}
 For Registry {{registry_kinds}}, inspect `registry.packages` for this harness and scope. `pending` is
 incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.

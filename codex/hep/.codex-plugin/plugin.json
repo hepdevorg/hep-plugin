@@ -10,6 +10,10 @@
   "hooks": "./hooks/hooks.json",
   "interface": {
     "category": "Developer Tools",
+    "defaultPrompt": [
+      "Set hepos up in Codex with $hep:setup",
+      "Check my hepos setup with $hep:doctor"
+    ],
     "developerName": "hepdevorg",
     "displayName": "hep",
     "shortDescription": "Sets Codex up for hepos (prod) through the hep command and keeps it current.",

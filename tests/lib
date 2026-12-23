@@ -151,16 +151,20 @@ run_codex_hook() { # runs the hook as Codex's hooks.json does, in the project, w
   status=$?
   read_context
 }
-read_context() { # context: the additionalContext of the SessionStart JSON object in $case_dir/out, or INVALID
+read_context() { # context: the additionalContext of the SessionStart JSON object in $case_dir/out, or INVALID; shown: its systemMessage, which the harness shows the person
+  shown=$("$python" -c 'import json, sys; text = sys.stdin.read(); print(json.loads(text).get("systemMessage", "") if text.strip() else "")' < "$case_dir/out")
   context=$("$python" - "$case_dir/out" <<'EOF'
 import json, sys
 text = open(sys.argv[1]).read()
 if not text.strip():
     sys.exit(0)
 try:
-    out = json.loads(text)["hookSpecificOutput"]
-    assert out["hookEventName"] == "SessionStart"
-    print(out["additionalContext"])
+    reply = json.loads(text)
+    assert reply and set(reply) <= {"hookSpecificOutput", "systemMessage"}
+    out = reply.get("hookSpecificOutput")
+    if out is not None:
+        assert out["hookEventName"] == "SessionStart"
+        print(out["additionalContext"])
 except Exception:
     print("INVALID")
     print("#   not a SessionStart JSON object: " + text, file=sys.stderr)

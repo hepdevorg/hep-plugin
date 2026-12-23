@@ -1,6 +1,6 @@
 #!/bin/sh
 # The session-start hook: hep missing, Setup missing and the Model refresh.
-# shellcheck source=tests/lib
+# shellcheck source=tests/lib disable=SC2016 # backticks are Markdown
 . "$(dirname -- "$0")/lib"
 
 # --- hep missing --------------------------------------------------------------
@@ -9,9 +9,10 @@ new_case missing
 rm "$case_dir/bin/hep"
 run_hook
 check 'hep missing: the hook exits 0' eq "$status" 0
-check 'hep missing: one context line and nothing more' eq "$(lines "$context")" 1
-check 'hep missing: the line offers /hep:setup' contains "$context" 'hep is unavailable in Claude Code (prod). Use /hep:setup'
-check 'hep missing: also usable without a model' contains "$context" 'https://github.com/hepdevorg/hep-cli#install'
+check 'hep missing: one notice, and the word to pass it on' eq "$(lines "$context")" 2
+check 'hep missing: the line offers /hep:setup' contains "$context" 'hep, the hepos command, is not installed. It is optional: hepm'"'"'s tools work without it. /hep:setup installs it for hepos models and Brain in repositories.'
+run_hook
+check 'hep missing: not again at the next start' eq "$context" ''
 
 new_case local-bin
 mkdir -p "$case_dir/home/.local/bin"
@@ -26,7 +27,7 @@ new_case setup-missing
 not_set_up prod
 run_hook
 check 'Setup missing: the hook exits 0' eq "$status" 0
-check 'Setup missing: the Gateway is optional, a hepm install is independent' contains "$context" 'No hep Gateway install is recorded for Claude Code (prod). Use /hep:setup if you want one.'
+check 'Setup missing: the Gateway is optional, a hepm install is independent' contains "$context" 'hepos models are not set up in Claude Code. They are optional: hepm'"'"'s tools work without them. /hep:setup adds them.'
 check 'Setup missing: hep status is asked for the Plugin environment' eq "$(calls '^status --json --env prod$')" 1
 sleep 0.3
 check 'Setup missing: no Model refresh' eq "$(calls 'models-only')" 0
@@ -34,13 +35,15 @@ check 'Setup missing: no Model refresh' eq "$(calls 'models-only')" 0
 new_case unknown-status
 run_hook
 check 'hep status failing: no Setup line from a guess' lacks "$context" '/hep:setup'
-check 'hep status failing: unknown with a terminal recovery' contains "$context" 'is unknown. Check in a terminal with hep doctor'
+check 'hep status failing: unknown with a terminal recovery' contains "$context" 'hep could not check the setup of hepos in Claude Code.'
+new_case unknown-environment
 status_json qa "$claude_code_install" > "$case_dir/fake/status-prod.json"
 run_hook
-check 'wrong-environment status is not authoritative' contains "$context" 'is unknown'
+check 'wrong-environment status is not authoritative' contains "$context" 'hep could not check'
+new_case unknown-shape
 printf '{"gateway":{"env":"prod","session":{}}}\n' > "$case_dir/fake/status-prod.json"
 run_hook
-check 'unsupported status shape does not imply missing setup' contains "$context" 'is unknown'
+check 'unsupported status shape does not imply missing setup' contains "$context" 'hep could not check'
 
 new_case session-failure
 status_json prod "$claude_code_install" | sed 's/"subject":/"error":"private diagnostic","subject":/' > "$case_dir/fake/status-prod.json"
@@ -50,7 +53,7 @@ run_hook
 check 'failed session check: no Brain offer' lacks "$context" 'brain-init'
 check 'failed session check: no raw response' lacks "$context" 'private diagnostic'
 check 'failed session check: no settings refresh' eq "$(calls 'models-only')" 0
-check 'failed session check: status remains unknown' contains "$context" 'is unknown'
+check 'failed session check: status remains unknown' contains "$context" 'hep could not check'
 
 # --- Set up: Model refresh ---------------------------------------------------------
 
@@ -102,7 +105,7 @@ new_case signed-out
 status_json prod "$claude_code_install" | sed 's/"signed_in":true},"env"/"signed_in":false},"env"/' > "$case_dir/fake/status-prod.json"
 not_set_up qa
 run_hook
-check 'hep signed out: keep sign-in in a terminal' contains "$context" 'Run hep login --env prod in your own terminal'
+check 'hep signed out: keep sign-in in a terminal' contains "$context" '`hep login --env prod` in the person'"'"'s own terminal signs in again.'
 check 'hep signed out: never request codes in chat' lacks "$context" 'code'
 check 'hep signed out: no automatic refresh' eq "$(calls 'models-only')" 0
 

@@ -252,6 +252,14 @@ check 'codex/hep-qa: the manifest is named hep-qa and has no version' \
 check 'codex/hep: the SessionStart hook runs the session start for Codex from the installed plugin' \
   eq "$(json_field "$tree/codex/hep/hooks/hooks.json" '[h["command"] for g in j["hooks"]["SessionStart"] for h in g["hooks"]]')" \
   "['sh -c \\'[ ! -r \"\$1\" ] || sh \"\$@\" || :\\' sh \"\${PLUGIN_ROOT}/scripts/session-start\" codex']"
+for plugin in hep hep-qa; do
+  check "codex/$plugin: each hook has a name to decide on its trust, as Codex calls one without a statusMessage \"Unnamed hook\"" \
+    eq "$(json_field "$tree/codex/$plugin/hooks/hooks.json" 'len({h["statusMessage"] for g in j["hooks"].values() for e in g for h in e["hooks"] if h["statusMessage"].startswith("'"$plugin"': ")}) == len(j["hooks"])')" True
+  check "codex/$plugin: Setup and Doctor match \$$plugin at the start of their name in Codex's list, like the hepos- skills" \
+    eq "$(sed -n 's/^  display_name: //p' "$tree/codex/$plugin"/skills/*/agents/openai.yaml | tr '\n' ' ')" "\"$plugin doctor\" \"$plugin setup\" "
+  check "codex/$plugin: its starter prompts name skills it has" \
+    eq "$(json_field "$tree/codex/$plugin/.codex-plugin/plugin.json" '[p.split("$")[1] for p in j["interface"]["defaultPrompt"]]')" "['$plugin:setup', '$plugin:doctor']"
+done
 check 'Codex catalog: each plugin from codex/, named like the Claude Code catalog' \
   eq "$(json_field "$tree/.agents/plugins/marketplace.json" '(j["name"], [(p["name"], p["source"]["path"], p["policy"]["installation"]) for p in j["plugins"]])')" \
   "('$(json_field "$tree/.claude-plugin/marketplace.json" 'j["name"]')', [('hep', './codex/hep', 'AVAILABLE'), ('hep-qa', './codex/hep-qa', 'AVAILABLE')])"
@@ -267,7 +275,6 @@ for target in kiro antigravity; do
     setup=$(cat "$tree/$target/$plugin/skills/$plugin-setup/SKILL.md")
     check "$target/$plugin: setup runs no hep install gateway, as hep has no Gateway install for it" lacks "$setup" 'hep install gateway'
     check "$target/$plugin: setup runs no hep install registry, as hep has no Registry install for it" lacks "$setup" 'hep install registry'
-    check "$target/$plugin: setup says why it skips the Gateway" contains "$setup" 'hep has no Gateway install for'
     check "$target/$plugin: setup says why it skips the Registry" contains "$setup" 'hep has no Registry install for'
     check "$target/$plugin: doctor checks no Gateway or Registry install" \
       lacks "$(cat "$tree/$target/$plugin/skills/$plugin-doctor/SKILL.md")" 'gateway.installs'
@@ -280,7 +287,26 @@ check 'kiro/hep-qa: setup names hepm as Kiro namespaces a power'"'"'s server' \
 check 'antigravity/hep-qa: setup names hepm as Antigravity namespaces a plugin'"'"'s server' \
   contains "$(cat "$tree/antigravity/hep-qa/skills/hep-qa-setup/SKILL.md")" '`hep-qa_hepm` (https://gw.mcp.qa.hep.dev/)'
 check 'antigravity/hep-qa: a skill names the other skills as Antigravity starts them' \
-  contains "$(cat "$tree/antigravity/hep-qa/skills/hep-qa-setup/SKILL.md")" '`/hep-qa-brain-init` skill'
+  contains "$(cat "$tree/antigravity/hep-qa/skills/hep-qa-setup/SKILL.md")" '`/hep-qa:hep-qa-brain-init` skill'
+for plugin in hep hep-qa; do
+  setup=$(cat "$tree/antigravity/$plugin/skills/$plugin-setup/SKILL.md")
+  case $plugin in hep) host=https://gw.llm.hep.dev ;; *) host=https://gw.llm.qa.hep.dev ;; esac
+  check "antigravity/$plugin: Setup points Antigravity CLI at its own environment's Gateway, and says who cannot use it" \
+    eq "$(contains "$setup" "export GOOGLE_GEMINI_BASE_URL=$host" && contains "$setup" 'The Antigravity App and IDE cannot' && echo ok)" ok
+done
+check 'repository root: as an Antigravity plugin it is antigravity/hep, with every path in place, so that its address installs no other tool'"'"'s version' \
+  "$python" - "$tree" <<'EOF'
+import json, os, re, sys
+root = sys.argv[1]
+load = lambda path: json.load(open(f"{root}/{path}"))
+manifest, native = load(".antigravity-plugin/plugin.json"), load("antigravity/hep/plugin.json")
+[skills] = manifest.pop("skills")
+assert manifest == native and os.path.samefile(f"{root}/{skills}", f"{root}/antigravity/hep/skills")
+assert load("mcp_config.json") == load("antigravity/hep/mcp_config.json")
+[hook] = load("hooks.json")["hep-session-start"]["SessionStart"]
+script = re.fullmatch(r"sh (\S+) antigravity", hook["command"])[1]
+assert os.path.samefile(f"{root}/{script}", f"{root}/antigravity/hep/scripts/session-start")
+EOF
 
 # Agent Plugins 1.1's closed manifest: a field outside it, or an author field outside name, email and url, keeps Kiro from loading the power.
 for plugin in hep hep-qa; do

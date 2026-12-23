@@ -5,7 +5,7 @@ description: Implement tasks of an approved plan on hepos Todo, one pull request
 
 # Implement tasks
 
-Read the `/hep-qa-todo` skill first: its work loop holds the commands to claim, heartbeat, hand off and
+Read the `/hep-qa:hep-qa-todo` skill first: its work loop holds the commands to claim, heartbeat, hand off and
 finish. This one says what to do between the claim and `done`. The project's own rules on branches, commits, tests
 and pull requests win over it.
 

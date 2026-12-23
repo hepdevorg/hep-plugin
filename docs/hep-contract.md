@@ -132,7 +132,8 @@ saved Hermes profile, or `OPENCLAW_STATE_DIR`, `OPENCLAW_CONFIG_PATH`, `OPENCLAW
 | `hep overview --env <env> [--project <slug>] --json` | panel, on open and refresh | needs a hep that has it; exit 2 leaves the rows out. One line of `hep.overview/v1`: `spending`, `approvals`, `brain` and `todo`, each with its own `state`. Only `https` addresses under `hep.dev` are opened |
 | `hep login --env <env>` | panel, after a question | exists. The panel reads the address and code from stderr (`open … and confirm the code …`) |
 | `hep install gateway --harness omp\|pi\|claude-code --env <env> [--omp-profile <profile>] --json --dry-run`, then `--yes` | panel, `--yes` after a question that lists `files` | exists |
-| `hep brain scope tree --json --env <env>` | panel (Brain setup) | exists. `scopes[].path` under `/projects/` are the projects to choose from; exit 5 no access |
+| `hep brain scope tree --json --env <env>` | panel (Brain setup), `brain-init` | exists. `scopes[].path` under `/projects/` are the projects to choose from; exit 5 no access |
+| `hep brain init --env <env>` | printed by `brain-init`, for the person's own terminal | hep v0.1.19 and later ask there for the project and the scopes, write the files and sync. Skipping writes nothing and exits 0 |
 | `hep brain init --project <slug> --env <env>`, then `hep brain sync --env <env>` | panel (Brain setup), after one question | exists. The panel lists what changed from `git status` |
 | `hep brain sync --check --env <env>` | panel (Brain) | exists. Exit 4 offers `hep brain sync` |
 | `hep brain capture --help`, then `hep brain scope show /projects/<slug> --json --env <env>` | omp panel (Lesson) | exists. Before the model turn: help without `--compare` means an older hep; exit 5 no Brain access, 3 no such project |
@@ -154,6 +155,9 @@ plugin's `.mcp.json` without prefixing its servers, so there it is named `hepm` 
 with `/mcp login` (`codex mcp login` on older versions); a same-name server in `config.toml` takes its place. Kiro reads the
 power's Agent Plugins `mcp.json` (`hepm`, `streamable-http`) as `power-<plugin>-hepm`, and Antigravity
 the plugin's `mcp_config.json` (`hepm`) as `<plugin>_hepm`; both sign in with OAuth themselves.
+
+Kiro prints the sign-in address instead of opening a browser, and Antigravity shows only in `/plugin` and
+`/mcp` that a sign-in is needed.
 
 Kiro and Antigravity can use the native hepm path without a CLI sign-in. CLI status does not
 establish hepm's workspace or whether the harness authenticated successfully.
@@ -237,11 +241,15 @@ with exit 0 when offline. The hook also runs it at most once a day.
 - **Commit IDs in Hermes and OpenClaw**: this repository's have 64 characters. Hermes pins only
   40-character ones, so an install follows `main`; OpenClaw installs and updates them but reports
   `provenance-invalid`.
-- **Kiro and Antigravity**: their plugins bring hepm, the built-in skills and the session start,
-  but no hepos models and no Registry skills or agents. Antigravity's CLI can add models through
-  `customModelsConfig` only in Gemini API key mode, as `gemini-api://<base_url>/models/<model>`
-  (the Gemini API's protocol), and Kiro documents no custom model endpoint, so a Gateway install for
-  either would need the Gateway to speak the Gemini API and hep-cli to write Antigravity's settings.
+- **Kiro and Antigravity**: hep installs neither the Gateway nor Registry artifacts for them, so
+  `setup` offers no installer. Both CLIs read `~/.agents/skills` (Kiro CLI 3.7.1, Antigravity CLI
+  1.5.16), where hep puts the Registry skills of other harnesses, but `hep install registry` takes
+  neither ID (hepdevorg/planning#420). Kiro documents no custom model endpoint.
+- **hepos models in Antigravity CLI**: the CLI takes them in Gemini API key mode (`modelProvider`,
+  `customModelsConfig`, `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`), and the Gateway serves the Gemini
+  API since hepdevorg/planning#421. That was run with the CLI 1.6.1 on QA, not on production. The App and
+  IDE take no endpoint. hep has no installer for it and `hep doctor --harness antigravity` calls the
+  Gateway unsupported, so `setup` and `doctor` guide the person through the settings instead.
 - **Registry picks**: `hep install registry` lists the catalogue only in a terminal picker. `setup`
   offers the picks from hepm's `registry_skill_search` and `registry_agent_search` when the session
   has hepm in the same verified workspace. Otherwise offer the picker in the user's own terminal

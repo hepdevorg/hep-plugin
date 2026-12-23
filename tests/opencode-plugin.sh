@@ -100,6 +100,14 @@ for scenario in disabled local other matching resumed; do
   rm "$case_dir/bin/hep"
   check "OpenCode: preserves existing state ($scenario)" opencode "$case_dir/project" '' none "$scenario"
 done
+new_case opencode-own-hepm opencode/hep
+status_json prod "$opencode_install" > "$case_dir/fake/status-prod.json"
+opencode "$case_dir/project" '' none other
+check 'OpenCode: another server under hepm'"'"'s name is said' contains "$(field 'str(calls[0])')" 'so the plugin left it alone. /mcps shows it.'
+opencode "$case_dir/project" '' none
+check 'OpenCode: nothing to say once hepm is the plugin'"'"'s own' eq "$(field 'calls')" '[[], []]'
+opencode "$case_dir/project" '' none disabled
+check 'OpenCode: said again when that changes back' contains "$(field 'str(calls[0])')" '/mcps shows it.'
 
 new_case opencode-plugin opencode/hep
 rm "$case_dir/bin/hep"

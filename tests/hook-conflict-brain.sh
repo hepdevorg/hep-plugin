@@ -10,7 +10,7 @@ set_up prod
 set_up qa
 run_hook
 check 'environment conflict: one warning naming the other plugin' \
-  contains "$context" 'Claude Code has Gateway installs for both prod and qa (hep-qa@hepos)'
+  contains "$context" 'Claude Code is set up for the models of both prod and QA (hep@hepos and hep-qa@hepos), but uses only one of them.'
 check 'environment conflict: the warning points at /hep:doctor' contains "$context" '/hep:doctor'
 check 'environment conflict: no Setup line' lacks "$context" 'not set up'
 sleep 0.3
@@ -20,9 +20,9 @@ new_case conflict-qa hep-qa
 set_up prod
 not_set_up qa
 run_hook
-check 'hep-qa plugin: its Setup line names qa and /hep-qa:setup' \
-  contains "$context" 'No hep Gateway install is recorded for Claude Code (qa). Use /hep-qa:setup'
-check 'hep-qa plugin: prod alone is not a conflict' lacks "$context" 'installs for both'
+check 'hep-qa plugin: its Setup line names QA and /hep-qa:setup' \
+  contains "$context" 'hepos QA models are not set up in Claude Code. They are optional: hepm'"'"'s tools work without them. /hep-qa:setup adds them.'
+check 'hep-qa plugin: prod alone is not a conflict' lacks "$context" 'both prod and QA'
 
 # --- Brain offer ---------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ mkdir -p "$case_dir/project/sub"
 project=$(cd "$case_dir/project" && pwd -P)
 run_hook
 check 'Brain offer: made in a git repository without .brain.yaml' \
-  contains "$context" 'This repository has no .brain.yaml'
+  contains "$context" 'This repository is not set up for hepos Brain'
 check 'Brain offer: no project path in context' lacks "$context" "$project"
 check 'Brain offer: names /hep:brain-init' contains "$context" '/hep:brain-init'
 run_hook

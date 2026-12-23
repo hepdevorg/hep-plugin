@@ -88,10 +88,10 @@ Waiting on: <decision or item ID, or nothing>
 Four skills of this plugin take work from an idea to pull requests, each built on the operations here. A person
 may start at any of them, or use the operations without them:
 
-1. `/hep-qa-todo-grill-me` settles the open decisions, live in the session.
-2. `/hep-qa-todo-spec` publishes the spec as a plan.
-3. `/hep-qa-todo-tickets` publishes its tasks and asks for approval.
-4. `/hep-qa-todo-implement` takes the tasks to pull requests; then a fresh session
+1. `/hep-qa:hep-qa-todo-grill-me` settles the open decisions, live in the session.
+2. `/hep-qa:hep-qa-todo-spec` publishes the spec as a plan.
+3. `/hep-qa:hep-qa-todo-tickets` publishes its tasks and asks for approval.
+4. `/hep-qa:hep-qa-todo-implement` takes the tasks to pull requests; then a fresh session
    [verifies the plan](#verify-a-plan).
 
 Another skill or a project document may tell you to use "the issue tracker". When that is hepos Todo, do it with

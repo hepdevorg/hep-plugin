@@ -9,6 +9,10 @@
   "hooks": "./hooks/hooks.json",
   "interface": {
     "category": "Developer Tools",
+    "defaultPrompt": [
+      "Set hepos up in Codex with $hep-qa:setup",
+      "Check my hepos setup with $hep-qa:doctor"
+    ],
     "developerName": "hepdevorg",
     "displayName": "hep-qa",
     "shortDescription": "The hep plugin for the hepos team's QA environment, following main. Not for customers.",

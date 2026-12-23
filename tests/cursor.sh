@@ -37,14 +37,14 @@ rm "$case_dir/bin/hep"
 run_cursor "$case_dir/project"
 check 'Cursor CLI: missing hep does not block startup' eq "$status" 0
 check 'Cursor CLI: offers the plugin skill even from a path with spaces' \
-  contains "$context" 'hep is unavailable in Cursor CLI (prod). Use /hep-setup'
+  contains "$context" 'is not installed. It is optional: hepm'"'"'s tools work without it. /hep-setup installs it for Brain in repositories.'
 
 new_case cursor-qa cursor/hep-qa
 signed_out qa
 signed_in prod
 run_cursor "$case_dir/project"
 check 'Cursor CLI: a prod session cannot hide a signed-out QA session' \
-  contains "$context" 'hep is signed out in Cursor CLI (qa). Use /hep-qa-setup'
+  contains "$context" 'is signed out. It is optional: hepm'"'"'s tools have their own sign-in. /hep-qa-setup signs hep in'
 check 'Cursor CLI: QA does not inspect prod credentials' eq "$(calls '^status --json --env prod$')" 0
 
 new_case cursor-roots cursor/hep
@@ -56,7 +56,7 @@ check 'Cursor CLI: no workspace means no Brain offer for the plugin checkout' eq
 run_cursor "$case_dir/project" "$case_dir/another repo"
 check 'Cursor CLI: no Gateway install required and no offer for a secondary repository' eq "$status:$context" '0:'
 run_cursor "$case_dir/another repo" "$case_dir/project"
-check 'Cursor CLI: offers Brain for the first workspace' contains "$context" 'Offer /hep-brain-init'
+check 'Cursor CLI: offers Brain for the first workspace' contains "$context" 'It is optional. /hep-brain-init sets it up.'
 check 'Cursor CLI: keeps repository paths private' lacks "$context" "$case_dir"
 run_cursor "$case_dir/another repo"
 check 'Cursor CLI: offers Brain once per repository' eq "$context" ''
@@ -73,6 +73,6 @@ run_cursor "$case_dir/project"
 check 'Cursor CLI: detached release check uses host-local state' wait_for_update "$case_dir/state/hep-plugin/cursor-hep"
 run_cursor "$case_dir/project"
 check 'Cursor CLI: update notice compares the installed Cursor manifest with the latest release' \
-  contains "$context" 'A newer hep@hepos release, 9.0.0, is available; this session runs 0.1.0.'
+  contains "$context" 'Version 9.0.0 of the hepos plugin is out; this session runs 0.1.0.'
 
 exit "$failed"

@@ -69,9 +69,9 @@ function skills(): Skill[] {
   });
 }
 
-function sessionStart(cwd: string): Promise<string> {
+function sessionStart(cwd: string, ownServer: boolean): Promise<string> {
   const { promise, resolve } = Promise.withResolvers<string>();
-  execFile("sh", [script, "opencode", dataDir], { cwd, timeout: 3000 }, (error, stdout) =>
+  execFile("sh", [script, "opencode", dataDir, ...(ownServer ? ["own-hepm"] : [])], { cwd, timeout: 3000 }, (error, stdout) =>
     resolve(error ? "" : stdout.trim()),
   );
   return promise;
@@ -113,9 +113,7 @@ export default {
       if (!started.has(call.sessionID)) {
         remember(started, call.sessionID, true);
         if (!call.messages.some((message) => message.role === "assistant")) {
-          const text = await inSession(call.sessionID, (cwd) => conflict
-            ? Promise.resolve("Existing hepm is disabled or points elsewhere. Review /mcps before using it. No settings changed.")
-            : sessionStart(cwd));
+          const text = await inSession(call.sessionID, (cwd) => sessionStart(cwd, conflict));
           if (text) call.system.push({ type: "text", text: `At this session's start (hep plugin): ${text}` });
         }
       }

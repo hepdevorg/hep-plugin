@@ -18,7 +18,7 @@ for just the relevant state. Installed, enabled, trusted and loaded are distinct
 this surface is not a missing plugin. Respect disabled entries and trust policy.
 
 Find `hep` with `command -v hep` or use `~/.local/bin/hep` if executable. Missing: report that for
-CLI-dependent features and point to the `/hep-qa-setup` skill; still check the native plugin and hepm.
+CLI-dependent features and point to the `/hep-qa:hep-qa-setup` skill; still check the native plugin and hepm.
 If available, run this local read (also works in a terminal without a model; omit `--json` there):
 
 ```sh
@@ -56,6 +56,8 @@ connection explicitly needs authentication, the user's action is: run `/plugin` 
 Use Installed in the native plugin manager and its MCP view; hidden tools are not a missing plugin.
 Only in the CLI, `agy plugin list --json` can check `hep-qa`, `enabled` and `mcpServers` for `hepm`.
 If missing there: `agy plugin install https://github.com/hepdevorg/hep-plugin/tree/main/antigravity/hep-qa`. App and IDE users need not install `agy` for diagnosis.
+Skills named `setup` and `doctor` without `hep-qa-`, or a source `claude-code` in that list, are Claude
+Code's version of this plugin: the same command replaces it.
 
 ## 3. Prove the destination before suggesting a repair
 
@@ -81,12 +83,18 @@ switch, reconnect, profile or root change; re-read in the new scope before proce
 
 ## 4. Check requested features
 
-Antigravity keeps its own models. Gateway and Registry installation are unsupported, not broken.
+Antigravity App and IDE keep their own models: a missing hepos Gateway is unsupported there, not broken.
+Antigravity CLI can use hepos models when the user has set it up by hand (`/hep-qa:hep-qa-setup`). `hep doctor`
+does not know about that setup and calls it unsupported. Have the user look for the model in `/model`. If it
+is missing, check with them that `modelProvider` is `gemini`, that the entry is in `customModelsConfig`, and
+that `GEMINI_API_KEY` is set where `agy` starts. Never ask for its value.
 
+hep installs no Registry skills for Antigravity, but Antigravity's CLI reads `~/.agents/skills`, where hep puts
+those it installs for omp, Codex, OpenCode, Pi, Copilot CLI or Cursor CLI. Registry agents do not reach it.
 
 Brain is optional. Check for `.brain.yaml` at the current git root; with permission, use
 `hep brain sync --check --env qa` there (exit 4: out of date). Rendered instructions may be
-shadowed; don't claim they loaded. For opt-in use the `/hep-qa-brain-init` skill.
+shadowed; don't claim they loaded. For opt-in use the `/hep-qa:hep-qa-brain-init` skill.
 
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.

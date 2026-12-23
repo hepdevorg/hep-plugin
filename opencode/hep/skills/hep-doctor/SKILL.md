@@ -88,7 +88,7 @@ Selecting a different provider is valid. `sign_in.models.ok` can attest to a cat
 
 `sign_in` in status is the provider's last report; check live `hep` separately. For a
 confirmed sign-in problem in login mode, use the native provider login in this session:
-`/connect`, select `hep`. Use `/models` for selection. A slow catalog is not an MCP failure.
+`/connect`, type `hep` and choose hepos Gateway. Use `/models` for selection. A slow catalog is not an MCP failure.
 
 For Registry skills and agents, inspect `registry.packages` for this harness and scope. `pending` is
 incomplete, no selection is valid, and installed does not mean loaded. Check for shadowing or drift.
@@ -101,7 +101,7 @@ shadowed; don't claim they loaded. For opt-in use the `@hep-brain-init` skill.
 Only for an update request, separately bound `hep version --json --check` (no `--env`); unknown
 `latest` is inconclusive even if `update_available` is false. For an upgrade use the Setup installer.
 Compare 0.6.0 with release tags from `git ls-remote --tags https://github.com/hepdevorg/hep-plugin 'refs/tags/hep--v*'`.
-If behind: `opencode plugin update`.
+If behind: `opencode plugin update` in a terminal; OpenCode also does it by itself, at server start and every 24 hours.
 
 ## Report
 
