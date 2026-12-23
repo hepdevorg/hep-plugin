@@ -39,13 +39,13 @@ async function fixture(t, { plugin = "hep-qa", env: more = {}, settings = {}, ve
   if (repo && project) writeFileSync(join(root, ".brain.yaml"), `version: 1\nproject: ${project}\n`);
   for (const [name, text] of Object.entries(caches)) { mkdirSync(join(data, name)); writeFileSync(join(data, name, "updates"), text); }
   put("current", acme); put("overview", JSON.stringify(overview(environment)));
-  put("checks", `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"},{"id":"brain.access","state":"skipped","reason":"approval_required","source":"settings"}`);
+  put("checks", `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"brain.render","state":"ok","reason":"managed_block_present","source":"checkout"},{"id":"brain.access","state":"skipped","reason":"approval_required","source":"settings"},{"id":"gateway.session","state":"ok","reason":"uses_cli_session","source":"credential_store"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}`);
   writeFileSync(join(bin, "hep"), `#!/bin/sh
 d='${dir}'; echo "$@" >> $d/log; current=$(cat $d/current)
 case "$1 $2" in
 "version "*) cat $d/version 2>/dev/null || echo '{"version":"v0.1.18","latest":"v0.1.18","update_available":false}';;
 "overview "*) [ -f $d/overview ] || exit 2; cat $d/overview; echo; [ -f $d/linger ] && exec sleep 3; exit 0;;
-"doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"claude-code","environment":"${environment}","checks":['"$(cat $d/checks)"']}';;
+"doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"claude-code","environment":"${environment}","checks":['"$(case " $* " in *--probe*) cat $d/probe 2>/dev/null || cat $d/checks;; *) cat $d/checks;; esac)"']}';;
 "workspaces list") list=''; for w in ${acme}:Acme ${beta}:Beta; do id=\${w%%:*}; now=false; [ $id = $current ] && now=true; list="$list\${list:+,}{\\"id\\":\\"$id\\",\\"name\\":\\"\${w#*:}\\",\\"current\\":$now}"; done; echo "{\\"env\\":\\"${environment}\\",\\"workspaces\\":[$list]}";;
 "workspaces use") if [ -f $d/stuck ]; then trap 'echo TERM >> $d/signals; sleep 1.2; echo '$3' > $d/current; echo stored >> $d/signals; exit 1' TERM; trap 'echo HUP >> $d/signals' HUP; sleep 9 > /dev/null 2>&1 & wait; fi; echo $3 > $d/current;;
 "login "*) trap 'echo TERM >> $d/signals; sleep 0.4; echo stored >> $d/signals; exit 1' TERM; printf 'To sign hep in, open\\n  https://id.qa.hep.dev/device\\nand confirm the code ABCD-EFGH.\\n' >&2; sleep 9 > /dev/null 2>&1 & wait;;
@@ -809,7 +809,7 @@ test("hep is found in ~/.local/bin, and a slow one is stopped once", async t => 
 test("the session's Gateway comes from its base URL and provider, not from what hep configured", () => {
   const session = { model: "claude-opus-5-5", models: ["claude-opus-5.5"], setUp: gateways.prod };
   const at = (more, env = "prod") => readGateway({ ...session, ...more }, env, gateways);
-  assert.deepEqual([at({ baseUrl: `${gateways.prod}/` }).state, at({ baseUrl: `${gateways.prod}/` }).ours], ["ready", true]);
+  assert.deepEqual([at({ baseUrl: `${gateways.prod}/` }).state, at({ baseUrl: `${gateways.prod}/` }).ours], ["unchecked", true], "in use is not the same as works");
   assert.equal(at({ baseUrl: "https://gw.llm.hep.dev.evil.example" }).provider, "another address");
   assert.match(at({ baseUrl: "https://api.anthropic.com" }).why, /hep claude --direct/);
   const cloud = at({ cloud: "Amazon Bedrock", baseUrl: gateways.prod });
@@ -817,6 +817,27 @@ test("the session's Gateway comes from its base URL and provider, not from what 
   assert.deepEqual([at({ baseUrl: gateways.qa }).wrong, at({ baseUrl: gateways.qa }).provider], [true, "hepos QA"]);
   assert.equal(at({ setUp: undefined }).state, "missing");
   assert.equal(at({ setUp: "not a url", baseUrl: "not a url" }).state, "missing");
+});
+
+test("a Gateway in use counts as fine only after an answer: the spending with hep's sign-in, or hep's try with a key", async t => {
+  const row = (reason, state = "ok") => `{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"},{"id":"gateway.session","state":"${state}","reason":"${reason}","source":"${state === "ok" ? "credential_store" : "gateway"}"}`;
+  const f = await fixture(t, { env: { ANTHROPIC_BASE_URL: gateways.qa } }), tries = () => f.log().split("--probe").length - 1;
+  await f.run("workspace");
+  await f.until(/● +Gateway +[^\n]*· hepos/);
+  assert.equal(tries(), 0, "the spending is proof enough");
+  f.put("checks", row("key_present"));
+  await f.key("r");
+  await f.until(/· +Gateway +[^\n]*· hepos/);
+  for (let i = 0; i < 200 && !tries(); i++) await sleep(10);
+  assert.equal(tries(), 1);
+  assert.doesNotMatch(f.shown(), /Nothing needs you/);
+  f.put("probe", `${row("credential_refused", "failed")},{"id":"gateway.catalog","state":"failed","reason":"credential_refused","source":"gateway"}`);
+  await f.key("r");
+  await f.until(/✕ +Gateway[^\n]*Try again/);
+  f.put("probe", `${row("key_present")},{"id":"gateway.catalog","state":"ok","reason":"models_listed","source":"gateway"}`);
+  await f.key("r");
+  await f.until(/● +Gateway/);
+  await f.escape();
 });
 
 test("each cloud that Claude Code can use is named", async t => {

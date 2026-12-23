@@ -46,6 +46,7 @@ interface HostAPI extends PanelHost<LiveContext>, LiveHost {
   on(event: "context", handler: (event: { messages: Message[] }, ctx: SessionContext) => Promise<{ messages: Message[] } | void>): void;
   exec(command: string, args: string[], options: { timeout: number; cwd: string }): Promise<ExecResult>;
   on(event: "input", handler: (event: { source: string; text: string }) => { action: "handled" } | void): void;
+  on(event: "tool_result", handler: (event: { toolName: string; isError: boolean }) => void): void;
   registerMcpServer?(name: string, config: { url: string; description: string }): void;
 }
 
@@ -107,7 +108,7 @@ export default function hepSessionStart(host: HostAPI): void {
   const conflict = !disabled && host.getMcpServers?.().some(({ name }) => name.replaceAll("_", "-") === "hepm");
   // The model sees this line until the server says more about itself, and only then looks for the tools.
   if (!disabled && !conflict) host.registerMcpServer?.("hepm", { url: "https://gw.mcp.hep.dev/", description: "hepos (prod): recall and capture company decisions and verified fixes in Brain; Todo, Approvals, Registry and Chat" });
-  const actions = piActions(host, "hep", "hepm", "https://gw.mcp.hep.dev/", conflict ?? false);
+  const actions = piActions(host, "hep", "hepm", "https://gw.mcp.hep.dev/", conflict ?? false, "prod");
 
   // The task's references stay in model context until the next prompt, through tool calls,
   // retries, compaction and background results, without changing the saved transcript.

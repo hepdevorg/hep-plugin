@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { openBrowser, started } from "./browser.ts";
+import { diagnose } from "./diagnostics.ts";
 import { mcpFailure, type Gateway, type Live, type Mcp } from "./hub.ts";
 import type { Actions } from "./panel.ts";
 import { sessionUsage, type SessionRecords } from "./session-usage.ts";
@@ -48,12 +49,13 @@ interface ServerConfig {
 interface Host {
   getMcpServers?(): readonly { name: string; config?: ServerConfig }[];
   getPendingNamespaces?(): readonly { namespace: Namespace; ready: Promise<void> }[];
-  getAllTools?(): readonly { name: string; exposure: string; namespace?: Namespace }[];
+  getAllTools?(): readonly { name: string; exposure: string; namespace?: Namespace; parameters?: unknown }[];
   getActiveTools?(): readonly string[];
   setModel?(model: Model): Promise<boolean>;
   getCommands?(): readonly { name: string; source: string; sourceInfo?: { path: string } }[];
   sendUserMessage?(text: string, options: { expandPromptTemplates: boolean }): void;
   on?(event: "input", handler: (event: { source: string; text: string }) => { action: "handled" } | void): void;
+  on?(event: "tool_result", handler: (event: { toolName: string; isError: boolean }) => void): void;
 }
 
 type Tried = Pick<Gateway, "state" | "why">;
@@ -87,8 +89,7 @@ function gateway(ctx: PiContext, provider: string, tried: Tried | undefined, sel
   // Pi's snapshot says that a sign-in is stored, not that it works.
   const auth = registry?.getProviderAuthStatus(provider);
   const count = slugs.length;
-  const stored = (): Tried => tried?.state === "ready" ? count ? tried : { state: "failed", why: "your workspace lists no models" }
-    : tried ?? (testable(ctx) ? { state: "pending" } : { state: "unchecked", why: process.env.PI_OFFLINE === undefined ? undefined : "Pi is offline, so the stored sign-in was not tried." });
+  const stored = (): Tried => tried?.state === "ready" && !count ? { state: "failed", why: "your workspace lists no models" } : tried ?? (testable(ctx) ? { state: "pending" } : { state: "unchecked", why: process.env.PI_OFFLINE === undefined ? undefined : "Pi is offline, so the stored sign-in was not tried." });
   return {
     id: selected?.id, slugs, model: selected && (selected.name || selected.id), provider: selected?.provider, ours, count, gone: ours && count > 0 && !listed,
     ...(!registry?.getProvider(provider) ? { state: "missing" } : auth && !auth.configured ? { state: auth.source === "stored" ? "expired" : "signed_out" } : stored()),
@@ -150,7 +151,7 @@ async function hepm(host: Host, ctx: PiContext, server: string, url: string, con
   if (config?.enabled === false) return { state: "off", why: file ? "mcp.json turns it off." : "Pi has it turned off." };
   if (entry.name !== server || config?.url !== url || config.auth || config.headers || config.oauth) return { state: "other" };
   const namespace = `mcp__${name}`;
-  const { pending, outcome } = watch();
+  const { pending, outcome, since, asked } = watch();
   if (pending) return { state: "connecting", pending };
   // A tool can stay registered after a disconnect, so Pi's list is not proof of a connection.
   const active = host.getActiveTools?.();
@@ -161,29 +162,49 @@ async function hepm(host: Host, ctx: PiContext, server: string, url: string, con
     if (tool.exposure !== "hidden" && (active?.includes(tool.name) || (indirect && (active?.includes("codemode") || active?.includes("tool_search"))))) tools++;
     else hidden++;
   }
-  // Pi declares a server's connection only while it has no tools from it. So tools after a failure mean that it connected since.
-  if (tools) return outcome ? { state: "connected", tools, hidden, at: outcome.state === "connected" ? outcome.at : undefined } : { state: "unknown", why: `${tools} tools listed, not tested` };
+  if (tools && asked) return { state: "unknown", tools, told: true };
+  if (tools) return { state: "connected", tools, hidden, ...(outcome?.state === "connected" ? { at: outcome.at } : { since }) };
   if (hidden || config.exposure === "hidden") return { state: "off", why: "Pi hides its tools in this session." };
   return outcome && outcome.state !== "connected" ? outcome : { state: "unknown" };
 }
 const named = (ns: Namespace, server: string) => ns.name === `mcp__${normalized(server)}` && (!ns.aliases || ns.aliases.includes(server));
 
-interface Watched { pending?: Promise<void>; outcome?: Mcp }
-// Pi tells how a connection went only through this promise, and forgets it at once.
-function watcher(host: Host, server: string): (again?: boolean) => Watched {
-  let latest: Promise<void> | undefined, outcome: Mcp | undefined;
-  return (again = false) => {
-    // Pi does not tell how a new attempt went while it has tools from an earlier one. What was known no longer holds.
-    if (again && host.getAllTools?.().some(tool => tool.namespace && tool.exposure !== "hidden" && named(tool.namespace, server))) outcome = undefined;
+interface Watched {
+  pending?: Promise<void>;
+  outcome?: Mcp;
+  // Pi has tools from a server only after it connected in this session. This is no later than that.
+  since: number;
+  // A new connection was asked for, and nothing shows yet that it worked.
+  asked: boolean;
+}
+interface Watch { (): Watched; ask(): void; answered(): void }
+// Pi tells how a connection went only through the promise of a pending namespace, and forgets it at once. With tools
+// from an earlier connection there is no promise. But Pi then takes over the tools that the server lists again.
+function watcher(host: Host, server: string): Watch {
+  let latest: Promise<void> | undefined, outcome: Mcp | undefined, since = Date.now(), before: Set<unknown> | undefined;
+  const listed = () => host.getAllTools?.().filter(tool => tool.namespace && tool.exposure !== "hidden" && named(tool.namespace, server)).map(tool => tool.parameters) ?? [];
+  const answered = (at: number) => { outcome = { state: "connected", at }; before = undefined; };
+  const watch = () => {
     const pending = host.getPendingNamespaces?.().find(({ namespace }) => named(namespace, server))?.ready;
     if (pending && pending !== latest) {
       latest = pending;
-      outcome = undefined;
-      const settle = (result: Mcp) => { if (latest === pending) outcome = result; };
-      pending.then(() => settle({ state: "connected", at: Date.now() }), (error: unknown) => settle(mcpFailure(error instanceof Error ? error.message : "")));
+      since = Date.now();
+      outcome = before = undefined;
+      pending.then(() => { if (latest === pending) answered(Date.now()); }, (error: unknown) => {
+        if (latest === pending) outcome = mcpFailure(error instanceof Error ? error.message : "");
+      });
     }
-    return { pending, outcome };
+    // The person can look much later, so this counts from when it was asked.
+    if (before && listed().some(tool => !before!.has(tool))) answered(since);
+    return { pending, outcome, since, asked: before !== undefined };
   };
+  return Object.assign(watch, {
+    ask() {
+      const now = listed();
+      if (now.length) { before = new Set(now); since = Date.now(); }
+    },
+    answered: () => answered(Date.now()),
+  });
 }
 
 // Pi's own helper also knows Windows from WSL, Termux and remote terminals. It rejects when nothing took the text.
@@ -194,18 +215,37 @@ async function terminalCopy(text: string): Promise<boolean> {
 }
 const browse = (address: string) => openBrowser(address, () => started("rundll32", "url.dll,FileProtocolHandler", address));
 
-export function piActions(host: Host, provider: string, server: string, url: string, conflict: boolean): Actions<PiContext> & { watch(): void } {
-  const watch = conflict ? () => ({}) : watcher(host, server);
-  let tried: Tried | undefined;
+export function piActions(host: Host, provider: string, server: string, url: string, conflict: boolean, environment: "prod" | "qa"): Actions<PiContext> & { watch(): void } {
+  const watch: Watch = conflict ? Object.assign(() => ({ since: 0, asked: false }), { ask() {}, answered() {} }) : watcher(host, server);
+  let tried: Tried | undefined, listing: Promise<Tried> | undefined;
   // Pi's shortcut hands over the model of that moment, so a model chosen since then is kept here.
   const picked = new WeakMap<PiContext, Model>();
-  // Lists the models, which also renews the sign-in. No model answers anything.
+  // An answer to one of the agent's own calls is the best proof that hepm works.
+  host.on?.("tool_result", ({ toolName, isError }) => { if (!isError && toolName.startsWith(`mcp__${normalized(server)}__`)) watch.answered(); });
+  // Lists the models, which also renews the sign-in. No model answers anything. Stopping it would leave a failure in
+  // hep's report that never happened, so only its own limit ends it, and everybody who asks meanwhile gets the same one.
+  function list({ modelRegistry: registry, cwd }: PiContext): Promise<Tried> {
+    const attempt = async (last: boolean): Promise<Tried> => {
+      const started = Date.now();
+      const { aborted, errors } = await registry!.refresh!({ providers: [provider], signal: AbortSignal.timeout(10_000) });
+      if (aborted) return { state: "unreachable" };
+      if (errors.has(provider)) return failure(errors.get(provider)!);
+      // Pi says the same nothing after a new list, after a refresh that another one replaced, and with a key, for which
+      // it lists nothing. hep's extension notes each list that it got.
+      const { checks } = await diagnose({ harness: "pi", environment }, cwd, AbortSignal.timeout(5000)), note = checks.get("gateway.catalog");
+      const fresh = note?.age_seconds !== undefined && note.age_seconds * 1000 <= Date.now() - started + 1000;
+      if (fresh && (note.reason === "reported_models_listed" || note.reason === "reported_empty_catalog")) return { state: "ready" };
+      return note?.source === "extension_report" && !last ? attempt(true) : { state: "unchecked" };
+    };
+    return listing ??= attempt(false).catch(failure).finally(() => { listing = undefined; });
+  }
   async function refreshModels(ctx: PiContext, signal: AbortSignal) {
     if (!testable(ctx)) return;
-    const registry = ctx.modelRegistry!, limit = AbortSignal.timeout(10_000);
-    const result: Tried = await registry.refresh!({ providers: [provider], signal: AbortSignal.any([signal, limit]) }).then(
-      ({ aborted, errors }) => aborted ? { state: "unreachable" } : errors.has(provider) ? failure(errors.get(provider)!) : { state: "ready" }, failure);
-    if (signal.aborted) return;
+    const { promise, resolve } = Promise.withResolvers<undefined>(), stop = () => resolve(undefined);
+    signal.addEventListener("abort", stop, { once: true });
+    const result = await Promise.race([list(ctx), promise]);
+    signal.removeEventListener("abort", stop);
+    if (!result || signal.aborted) return;
     tried = result;
     // The person can sign in or out before the panel opens again.
     signal.addEventListener("abort", () => { tried = undefined; }, { once: true });
@@ -237,11 +277,11 @@ export function piActions(host: Host, provider: string, server: string, url: str
       return live(ctx);
     },
     // Pi gives extensions no Gateway sign-in, so that row prepares /login.
-    can: ctx => ({ mcp: known("mcp"), gatewayRefresh: testable(ctx), gatewayTest: true, gatewaySignIn: false, models: host.setModel !== undefined }),
+    can: ctx => ({ mcp: known("mcp"), gatewayRefresh: testable(ctx), gatewayTest: true, gatewayProbe: testable(ctx), gatewaySignIn: false, models: host.setModel !== undefined }),
     send(command) {
       if (!known(command.slice(1).split(" ", 1)[0]!)) return false;
       sent = command;
-      if (command === `/mcp reconnect ${server}`) watch(true);
+      if (command === `/mcp reconnect ${server}`) watch.ask();
       host.sendUserMessage!(command, { expandPromptTemplates: true });
       return true;
     },

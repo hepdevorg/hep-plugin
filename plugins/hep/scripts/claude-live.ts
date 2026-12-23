@@ -26,7 +26,8 @@ export function readGateway({ model, cloud, baseUrl, setUp, models }: Session, e
   const at = (url: string | undefined) => url && URL.canParse(url) ? (["prod", "qa"] as const).find(name => new URL(url).origin === gateways[name]) : undefined;
   const now = cloud ? undefined : at(baseUrl), other = env === "prod" ? "qa" : "prod";
   const facts = { id: model, model: model || undefined, slugs: models, count: models.length, ours: now === env };
-  if (now === env) return { ...facts, state: "ready" };
+  // In use, as the address says. Whether hepos answers there is for hep to find out.
+  if (now === env) return { ...facts, state: "unchecked" };
   if (now === other) return { ...facts, provider: `hepos ${other.toUpperCase()}`, state: "off", wrong: true,
     why: `This session uses the ${other.toUpperCase()} Gateway. Claude Code has one Gateway for both.` };
   const provider = cloud ?? (baseUrl && !/^https:\/\/api\.anthropic\.com\/?$/.test(baseUrl) ? "another address" : "Anthropic");

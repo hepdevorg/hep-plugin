@@ -101,6 +101,8 @@ spending, Brain setup, approvals and workspaces holds here too. In Claude Code:
   omp's section says about the clipboard holds here too.
 - **Gateway:** *Set up* lists the files, asks, and runs `hep install gateway`. The running session uses it
   without a restart. You choose the model in Claude Code's own `/model`, which the panel opens.
+  Claude Code does not say whether the Gateway answers, so the panel counts it as fine only after hep heard from
+  it with the same sign-in or key.
 - **Workspace:** Claude Code's Gateway uses hep's sign-in, so it follows a switch within ten minutes, unless it
   uses a workspace key.
 - **Brain:** the details say whether your own settings let the agent read Brain without asking, and
@@ -146,6 +148,10 @@ works before you choose a model and makes no model request. Add `doctor`, `setup
 terminal that delivers the chord. Arrow keys move, Enter does what the row offers, → shows its details,
 `r` reads everything again and Esc goes back or stops the step under way. Opening it and `r` only read:
 they never reconnect an MCP server, and the other rows stay usable meanwhile.
+
+The headline says "Nothing needs you" only when nothing known is wrong and everything that matters has an answer. Otherwise
+it counts what needs you, or names what nobody could check. Something you may not see, turned off or did
+not set up is no alarm; its row says so.
 
 - **It does the step itself where omp lets it.** It asks first when a step opens your browser to sign in,
   writes files, spends a model turn, shares something, reconnects hepm or changes a setting other terminals
@@ -216,14 +222,16 @@ The install follows `main`. When the plugin says that a new version is out, run
 
 Run `/hep` (`/hep-qa` on QA) for the same panel as omp, without the Lesson row. Opening it makes no
 model request. It asks Pi to list your hepos models, which shows whether the Gateway sign-in works.
-Whatever it could not check, it names instead of saying that nothing needs you. From there you can:
+With a workspace key, hep tries the key instead. Whatever nobody could check, the panel names instead of saying
+that nothing needs you. From there you can:
 
 - **hepm:** sign in or connect again. After your yes the panel runs Pi's own `/mcp login hepm` or
   `/mcp reconnect hepm`, and only while Pi is idle. Pi does not tell extensions when a connection drops
-  later, so the row says when hepm last connected.
+  later, so the row says when hepm last answered, and an hour later it counts as not checked. If you
+  reconnect while hepm has tools, Pi reports the result in its chat.
 - **Gateway:** set up hepos models, reload Pi and choose a model for this session. Pi gives extensions no
   Gateway sign-in: the panel puts `/login hep` (`/login hep-qa-infra` on QA) in the prompt, and you press
-  Enter. To use a hepos model in new sessions too, run `/model` and press Ctrl+S on it.
+  Enter. With a workspace key it needs no sign-in. To use a hepos model in new sessions too, run `/model` and press Ctrl+S on it.
 - **Approvals, Decisions, Brain and Spend:** open their pages in your browser. Where none opens, the
   address goes to your clipboard and `a` shows it.
 
@@ -237,9 +245,12 @@ Gateway). Then quit Pi and run in a terminal:
 
 ```sh
 hep uninstall gateway --harness pi --env prod
+hep uninstall registry --harness pi --env prod
 pi remove git:github.com/hepdevorg/hep-plugin
 ```
 
+Skip what you never installed. On QA use `/mcp logout hepm-qa`, `--env qa` and
+`pi remove git:github.com/hepdevorg/hep-plugin@pi-qa`.
 `pi remove` alone leaves the Gateway extension and both sign-ins, so hepos models keep working.
 
 ### OpenCode

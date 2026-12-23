@@ -203,7 +203,7 @@ export function claudeActions<C>($: EngineInterface, target: Target & { plugin: 
     return { state: "signed_out", why: signal.aborted ? undefined : "The sign-in did not finish" };
   };
   return {
-    can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: false, gatewaySignIn: true, models: false }),
+    can: () => ({ mcp: false, mcpSignIn: true, gatewayRefresh: false, gatewayProbe: true, gatewaySignIn: true, models: false }),
     async live(): Promise<Live> {
       const [state, model, other, baseUrl, set] = await Promise.all([mcp($, target.plugin), $.session.model(), cloud($), $.env.get("ANTHROPIC_BASE_URL"), heposModels($)]);
       return { mcp: state.state === "signed_out" ? { ...state, own } : state, gateway: readGateway({ model, cloud: other, baseUrl, ...set }, target.environment, gateways) };
@@ -244,7 +244,7 @@ export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: st
   const id = `${target.plugin}@hepos`;
   // The newest plugin release the session start has seen, and the one that waits for a reload.
   let newer: string | undefined, installed: string | undefined;
-  const base = { id: "extra", label: "Updates", group: "glance" as const, tone: "note" as const };
+  const base = { id: "extra", label: "Updates", health: "fine" as const, group: "glance" as const, tone: "note" as const };
   return {
     async item(_, signal): Promise<Item | undefined> {
       if (installed) return { ...base, tone: "wait", value: `Plugin ${installed} is installed`, detail: "Claude Code loads it as soon as this session is idle. Then open the panel again.", facts: [] };

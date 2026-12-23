@@ -163,7 +163,7 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     footer([["↑↓", "Move"], ["⏎", active?.action ?? "Details"], ...(active?.action && active.id !== "spend" ? [["→", "Details"] as [string, string]] : []), ["r", "Refresh"], ["Esc", "Close"]], width);
   const fold = (items: Item[], width: number): Line => {
     const names = (list: Item[], what: string) => list.length ? [`${list.map(i => i.label).join(", ")}: ${what}`] : [];
-    const busy = items.filter(i => i.tone === "busy"), unknown = items.filter(i => i.untested), fine = items.filter(i => i.tone !== "busy" && !i.untested);
+    const busy = items.filter(i => i.health === "checking"), fine = items.filter(i => i.health === "fine" || i.health === "unavailable"), unknown = items.filter(i => !busy.includes(i) && !fine.includes(i));
     // What nobody checked comes first: a narrow screen cuts the end.
     const words = [...names(unknown, "not checked"), ...names(busy, "checking"), ...names(fine, "nothing to do")].join(" · ");
     return [["  "], mark(unknown.length ? "off" : busy.length ? "busy" : "ok"), [" "], muted(fit(words, width - 4, cells))];

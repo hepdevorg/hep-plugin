@@ -35,25 +35,28 @@ function pi(t, { error, reload = false, checks = "", installed = true, connectio
     approvals: { state: "ok", waiting: 0, items: [], url: "https://approvals.hep.dev/" }, todo: { state: "unsupported" } };
   program("hep", `case "$1 $2" in
 "overview "*) echo '${JSON.stringify(overview)}';;
-"doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"pi","environment":"prod","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}${checks}]}';;
+"doctor "*) echo '{"schema_version":1,"observed_at":"'$(date -u +%FT%TZ)'","harness":"pi","environment":"prod","checks":[{"id":"cli.session","state":"ok","reason":"credential_present","source":"credential_store"},{"id":"brain.config","state":"ok","reason":"configured","source":"checkout"},{"id":"registry.installs","state":"ok","reason":"empty","source":"manifest"}'"$(case " $* " in *--probe*) cat ${root}/probe;; *) cat ${root}/checks; [ -f ${root}/listed ] && echo ',{"id":"gateway.catalog","state":"unknown","reason":"'$(cat ${root}/listed)'","source":"extension_report","age_seconds":'$(($(date +%s) - $(date -r ${root}/listed +%s)))'}';; esac)"']}'; echo "$@" >> ${root}/log;;
 "install gateway") echo '{"files":["~/.pi/x"]}';;
 esac`);
+  const put = (name, text) => writeFileSync(join(root, name), text);
+  put("checks", checks); put("probe", "");
 
   // Pi: a namespace is pending while it connects without tools, and forgotten the moment that ends.
   const sent = [], models = [ours("gpt-5.6", { cost: { input: 1.25, output: 10 }, contextWindow: 400_000, input: ["text", "image"] }), ours("glm-5")];
   const commands = [{ name: "mcp", source: "extension", sourceInfo: { path: "builtin:mcp" } }, { name: "hep", source: "extension", sourceInfo: { path: "/x/hep.ts" } }];
-  const inputs = [], registered = {}, state = { error, idle: true, connection, reloads: 0, listings: 0, tools: 0, prompts: [] };
+  const inputs = [], results = [], registered = {}, state = { error, idle: true, connection, reloads: 0, listings: 0, tools: 0, prompts: [], schema: {} };
   let pending;
   const connect = () => {
-    if (state.tools) return;
+    // With tools from before there is no promise, only new definitions of the tools once hepm listed them again.
+    if (state.tools) { if (!state.connection) setImmediate(() => { state.schema = {}; }); return; }
     const refusal = state.connection, ready = new Promise((resolve, reject) => setImmediate(() => { if (refusal) return reject(new Error(refusal)); state.tools = 14; resolve(); }));
     pending = { namespace, ready };
     ready.then(() => { pending = undefined; }, () => { pending = undefined; });
   };
   const host = {
-    registerCommand(name, config) { registered[name] = config; }, on(event, handler) { if (event === "input") inputs.push(handler); },
+    registerCommand(name, config) { registered[name] = config; }, on(event, handler) { if (event === "input") inputs.push(handler); else if (event === "tool_result") results.push(handler); },
     getMcpServers: () => [{ name: server, config: { url } }], getPendingNamespaces: () => pending ? [pending] : [], getActiveTools: () => ["codemode"],
-    getAllTools: () => Array.from({ length: state.tools }, (_, i) => ({ name: `mcp__hepm__t${i}`, namespace, exposure: "codemode" })),
+    getAllTools: () => Array.from({ length: state.tools }, (_, i) => ({ name: `mcp__hepm__t${i}`, namespace, exposure: "codemode", parameters: state.schema })),
     // The shortcut's context keeps the model it was made with.
     setModel: async () => !state.stuck, getCommands: () => commands,
     sendUserMessage(text, options) {
@@ -71,7 +74,8 @@ esac`);
     cwd, hasUI: true, mode: "tui", isIdle: () => state.idle, model: models[0], ...(reload ? { async reload() { state.reloads++; } } : {}),
     modelRegistry: {
       getProvider: id => installed && id === provider ? {} : undefined, getProviderAuthStatus: () => ({ configured: true, source: "stored" }), getAll: () => installed ? models : [],
-      async refresh() { state.listings++; return { aborted: false, errors: new Map(state.error ? [[provider, new Error(state.error)]] : []) }; },
+      // hep's extension notes each list. With a key there is no extension, and Pi says nothing.
+      async refresh() { state.listings++; if (!state.quiet) put("listed", state.error ? "reported_catalog_failure" : "reported_models_listed"); return { aborted: false, errors: new Map(state.error ? [[provider, new Error(state.error)]] : []) }; },
     },
     ui: {
       notify: message => notices.push(message), setStatus() {}, getEditorText: () => prompt, setEditorText(s) { prompt = s; },
@@ -83,7 +87,7 @@ esac`);
       },
     },
   };
-  const actions = piActions(host, provider, server, url, false);
+  const actions = piActions(host, provider, server, url, false, "prod");
   const panel = registerPanel(host, "hep", { harness: "pi", environment: "prod", provider, server }, actions, async () => s => s.length, { project: () => "launch", beforeReload() {} });
   if (connection !== undefined) connect();
   actions.watch();
@@ -93,7 +97,7 @@ esac`);
     assert.match(shown(), pattern);
   };
   const press = (...keys) => { for (const key of keys) component.handleInput({ up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", enter: "\r", esc: "\x1b" }[key] ?? key); };
-  return { ctx, state, sent, commands, inputs, notices, registered, panel, actions, program, read, shown, until, press, root, size: (cols, rows) => { size = { cols, rows }; }, prompt: () => prompt, isOpen: () => component !== undefined,
+  return { ctx, state, sent, commands, inputs, put, result: event => results.forEach(handler => handler(event)), notices, registered, panel, actions, program, read, shown, until, press, root, size: (cols, rows) => { size = { cols, rows }; }, prompt: () => prompt, isOpen: () => component !== undefined,
     open: () => registered.hep.handler("", ctx),
     async focus(label) { await until(/Connections/); for (let i = 0; i < 12 && !new RegExp(`› . ${label}`).test(shown()); i++) press("down"); await until(new RegExp(`› . ${label}`)); },
     async closed() { for (let i = 0; i < 100 && component; i++) await sleep(5); assert.equal(component, undefined); } };
@@ -160,7 +164,7 @@ test("a refused hepm sign-in from the session start asks once, starting on Cance
   f.state.idle = true;
   f.press("enter"); await f.until(/› +Cancel/); f.press("up", "enter"); await done; await sleep(5);
   assert.deepEqual([f.sent, f.state.prompts, f.isOpen()], [["/mcp login hepm"], [], false]);
-  // Pi connected in the end: its tools are there only since then.
+  // Pi has tools from hepm only once it connected.
   f.state.tools = 14;
   done = f.open();
   await f.until(/Nothing needs you[^]*● hepm +14 tools ready/);
@@ -179,10 +183,78 @@ test("a hepm that failed connects again inside the panel, which says how it went
   f.state.connection = ""; await again();
   await f.until(/● hepm +14 tools, connected just now +⏎ Reconnect/);
   assert.deepEqual([f.sent, f.state.prompts], [["/mcp reconnect hepm", "/mcp reconnect hepm"], []]);
-  // With tools, Pi keeps the outcome of the next attempt to its chat. Then the old one proves nothing.
-  await again(); await done; await sleep(5);
+  await again(); await done; await sleep(20);
+  let next = f.open();
+  await f.until(/Nothing needs you[^]*● hepm +14 tools, connected just now/);
+  // Pi reports a failure only in its chat. The old connection then proves nothing, and nobody is asked to test in a loop.
+  await f.focus("hepm");
+  f.state.connection = "MCP HTTP request failed with status 503"; await again(); await next; await sleep(20);
+  next = f.open();
+  await f.until(/Not checked: hepm[^]*· hepm +14 tools, see Pi's chat/);
+  assert.doesNotMatch(f.shown(), /Test/);
+  await f.focus("hepm"); assert.match(f.shown(), /⏎ Reconnect[^]*Pi reports the result in its chat/);
+  // The agent's own calls settle it: an error does not, an answer does.
+  f.result({ toolName: "mcp__hepm__brain_recall", isError: true }); f.press("r"); await f.until(/see Pi's chat/);
+  f.result({ toolName: "mcp__hepm__brain_recall", isError: false }); f.press("r");
+  await f.until(/Nothing needs you[^]*● hepm +14 tools, connected just now/);
+  f.press("esc"); await next;
+});
+
+test("a hepm connection from over an hour ago is not fine any more, until the agent hears from it again", async t => {
+  const f = pi(t, { connection: "" });
+  await sleep(20);
+  const { now } = Date;
+  t.after(() => { Date.now = now; });
+  Date.now = () => now() + 3_601_000;
+  const done = f.open();
+  await f.until(/Not checked: hepm[^]*· hepm +14 tools, connected 1 h ago/);
+  f.result({ toolName: "mcp__hepm__todo_ready", isError: false }); f.press("r");
+  await f.until(/Nothing needs you[^]*● hepm +14 tools, connected just now/);
+  f.press("esc"); await done;
+});
+
+const keyed = `,{"id":"gateway.session","state":"ok","reason":"key_present","source":"credential_store"}`;
+const tried = (state, reason) => ["session", "catalog"].map(id => `,{"id":"gateway.${id}","state":"${state}","reason":"${reason}","source":"gateway"}`).join("");
+test("a Gateway key, for which Pi lists nothing, counts only after hep tried it", async t => {
+  const f = pi(t, { connection: "", checks: keyed });
+  f.state.quiet = true;
+  f.put("probe", tried("failed", "credential_refused"));
+  const done = f.open();
+  await f.until(/1 thing needs you[^]*✕ Gateway +[^\n]*⏎ Try again/);
+  assert.match(f.shown().replace(/\n +/g, " "), /its workspace key does not work/);
+  f.put("probe", tried("unavailable", "service_unreachable")); f.press("enter");
+  await f.until(/▲ Gateway/);
+  f.put("probe", `${keyed},{"id":"gateway.catalog","state":"ok","reason":"models_listed","source":"gateway"}`); f.press("enter");
+  await f.until(/Nothing needs you[^]*● Gateway/);
+  f.put("probe", keyed); f.press("r");
+  await f.until(/Not checked: Gateway[^]*· Gateway/);
+  f.press("esc"); await done;
+});
+
+test("a refresh that another one replaced is no result: the panel asks once more, and then says that it does not know", async t => {
+  const f = pi(t, { connection: "" });
+  f.state.quiet = true;
+  f.put("listed", "reported_catalog_failure");
+  const done = f.open();
+  await f.until(/Not checked: Gateway/);
+  assert.equal(f.state.listings, 2);
+  f.state.quiet = false; f.press("r");
+  await f.until(/Nothing needs you/);
+  f.press("esc"); await done;
+});
+
+test("closing the panel stops waiting for the list, but never the list itself", async t => {
+  const f = pi(t, { connection: "" });
+  const given = [], release = Promise.withResolvers(), { refresh } = f.ctx.modelRegistry;
+  f.ctx.modelRegistry.refresh = async options => { given.push(options.signal); await release.promise; return refresh(options); };
+  const done = f.open();
+  await f.until(/◌ Gateway/);
+  f.press("esc"); await done;
   const next = f.open();
-  await f.until(/Not checked: hepm[^]*· hepm +14 tools listed, not tested/);
+  await f.until(/◌ Gateway/);
+  assert.deepEqual(given.map(signal => signal.aborted), [false], "one list for both, still running");
+  release.resolve();
+  await f.until(/● Gateway/);
   f.press("esc"); await next;
 });
 
@@ -267,13 +339,13 @@ test("choosing a model shows price, context and images, names the current one an
   f.press("esc"); await done;
 });
 
-test("the workspace row says where the Gateway was last seen, and claims less once that is old", async t => {
+test("another workspace on purpose is a fact on the row, not something that needs the person", async t => {
   const seen = (state, age) => `,{"id":"gateway.workspace","state":"${state}","reason":"last_catalog_workspace","source":"extension_report","age_seconds":${age},"workspace_id":"${beta}"}`;
   const f = pi(t, { connection: "", checks: seen("unknown", 60) }), done = f.open();
-  await f.until(/1 thing needs you[^]*▲ Workspace +Acme · Gateway last seen in another workspace/);
-  assert.match(f.shown(), /run \/login hep/);
+  await f.until(/Nothing needs you[^]*○ Workspace +Acme · Gateway last seen in another workspace/);
+  await f.focus("Workspace"); assert.match(f.shown().replace(/\n +/g, " "), /To move the Gateway to Acme too, run \/login hep\./);
   f.press("esc"); await done;
   const g = pi(t, { connection: "", checks: seen("stale", 7200) }), old = g.open();
-  await g.until(/Not checked: Workspace[^]*○ Workspace +Acme · Gateway last seen in another workspace/);
+  await g.until(/Nothing needs you[^]*○ Workspace +Acme · Gateway last seen in another workspace/);
   g.press("esc"); await old;
 });

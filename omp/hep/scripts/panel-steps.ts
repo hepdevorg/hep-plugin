@@ -2,7 +2,7 @@
 // draws comes from the harness. No runtime import of its own: Claude Code loads this file into a mod, which has no Node.js.
 import { setupBrain, type Checkout } from "./brain-setup.ts";
 import { deferred, type HepTools } from "./hep-tools.ts";
-import { apps, describe, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
+import { apps, describe, gatewayProof, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
 import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, text, verified, type Target } from "./panel-state.ts";
 import type { Address, Model, Page } from "./panel-layout.ts";
 import type { Copied } from "./clipboard.ts";
@@ -278,9 +278,30 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         });
         const report = await diagnose(target, cwd, signal);
         if (!newest()) return;
-        update({ report });
+        state.keyed = report.checks.get("gateway.session")?.reason === "key_present";
+        // The overview can prove more than the report, so the row waits for it.
+        state.report = report;
+        update({ probing: unproven() });
+        if (state.probing) {
+          await overview;
+          if (!newest()) return;
+          state.probing = false;
+          await probeGateway();
+          if (!newest()) return;
+          update();
+        }
         // An older hep has no overview. Then the person asks for the workspace on its row.
         if (probe && !(await overview)?.workspace && newest()) await checkWorkspace();
+      };
+      // This session uses the Gateway, and neither the harness nor a report says whether it works. Then hep tries it.
+      const unproven = () => state.can.gatewayProbe === true && state.live.gateway.state === "unchecked" && gatewayProof(state) === undefined &&
+        ["key_present", "uses_cli_session"].includes(state.report?.checks.get("gateway.session")?.reason ?? "");
+      const probeGateway = async () => {
+        if (state.probing || !unproven()) return;
+        const turn = reading;
+        update({ probing: true });
+        const report = await diagnose(target, cwd, signal, true);
+        update({ probing: false, ...(turn === reading && report.status === "ok" ? { report } : {}) });
       };
       const checkWorkspace = async (expected?: string) => {
         if (switching) return update({ notice: "hep is still finishing the last switch" });
@@ -383,7 +404,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         if (!actions.reconnectMcp) return;
         const { state: was, tools } = state.live.mcp, again = was === "connected" ? "Reconnect" : was === "unknown" ? "Test" : "Try again";
         if (target.harness === "pi") {
-          if (!await control.ask("Connect to hepm again?", ["No model call.", ...(tools ? ["A hepm request that is running stops. Pi says in the chat if it worked."] : [])], again)) return;
+          if (!await control.ask("Connect to hepm again?", ["No model call.", ...(tools ? ["A hepm request that is running stops. Pi reports the result in its chat."] : [])], again)) return;
           // Pi tells the panel how a connection went only while it has no tools from it.
           if (tools) return leave(`/mcp reconnect ${target.server}`);
           if (!ctx.isIdle()) return update({ notice: busy });
@@ -428,11 +449,12 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         if (quietly) await actions.refreshModels(ctx, signal);
         else if (!await control.run("Gateway", async (step, say) => { say("Refreshing the hepos model list…"); await actions.refreshModels!(ctx, step); return true; })) return;
         await readLive();
+        await probeGateway();
       };
       // hep's provider renews an expired sign-in while it lists the models, so trying again can repair it.
       const renewable = (again = false) => {
         const { can, live: { gateway: { state: now } } } = state;
-        return can.gatewayRefresh && (["stale", "unreachable", "expired", "refused", "failed"].includes(now) || (can.gatewayTest === true && (now === "pending" || (again && now === "ready"))));
+        return can.gatewayRefresh && (["stale", "unreachable", "expired", "refused", "failed"].includes(now) || (can.gatewayTest === true && (now === "pending" || (again && (now === "ready" || now === "unchecked")))));
       };
       const signInGateway = async () => {
         if (!await control.ask("Sign in to the Gateway?", [`Opens your browser. ${app} keeps the sign-in.`, "No request goes to a model."], "Sign in")) return;
@@ -569,6 +591,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         case "hepm Test": return actions.reconnectMcp && state.can.mcp ? reconnectMcp() : stage(item.command!);
         case "gateway Sign in": return item.command ? stage(item.command) : signInGateway();
         case "gateway Reload Pi": return reloadPi();
+        case "gateway Try again": return readHep();
         case "gateway Refresh": return item.command ? stage(item.command) : refreshModels();
         case "gateway Choose a model": return item.command ? stage(item.command) : chooseModel();
         case "gateway Set up": return install();
