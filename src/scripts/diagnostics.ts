@@ -61,7 +61,7 @@ export const { runHep, askHep, brainWorkspaceId, guardsWorkspace, brainWorkspace
 export async function diagnose(scope: Scope, cwd: string, signal: AbortSignal, probe = false): Promise<Report> {
   const { harness, environment } = scope;
   if (signal.aborted) return { status: "cancelled", checks: new Map() };
-  if ((harness !== "omp" && harness !== "pi") || (environment !== "prod" && environment !== "qa")) {
+  if ((harness !== "omp" && harness !== "pi" && harness !== "opencode") || (environment !== "prod" && environment !== "qa")) {
     return { status: "failed", checks: new Map() };
   }
   let profile = scope.profile;

@@ -55,6 +55,9 @@ export interface Lesson<C> {
 // What the harness lets the panel do. A missing step leaves the row with a prepared command.
 export interface Actions<C> {
   can(ctx: C): Can;
+  // True when the harness works on another computer. The panel then neither runs hep nor reads a file here: both
+  // would answer for the wrong computer.
+  away?(ctx: C): boolean;
   // Only reads what the harness knows. It never connects or restarts a server.
   live(ctx: C, reload?: AbortSignal): Promise<Live>;
   reconnectMcp?(ctx: C, signal: AbortSignal): Promise<Mcp>;
@@ -110,7 +113,7 @@ export const releases = "https://github.com/hepdevorg/hep-cli/releases/latest";
 export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: string, target: Target, actions: Actions<C>,
   { hep, diagnose, checkout, delay, copy, unfinished, show }: Tools<C>, { project, beforeReload, lesson, extra }: Extras<C>) {
   const env = target.environment, app = apps[target.harness];
-  const skill = target.harness === "claude-code" ? `/${name}:brain-init` : `/skill:${name}-brain-init`;
+  const skill = target.harness === "claude-code" ? `/${name}:brain-init` : `${target.harness === "opencode" ? "@" : "/skill:"}${name}-brain-init`;
   const { askHep, runHep, startHep } = hep;
   let active: AbortController | undefined;
   // A switch hep has not finished, kept when the panel closes: until its process ends, a listing could still name the old workspace.
@@ -135,14 +138,14 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       return ui.notify("Check the running omp profile before opening the panel.", "warning");
     }
     const controller = active = new AbortController();
-    const { signal } = controller;
+    const { signal } = controller, away = actions.away?.(ctx) === true;
     try {
       const draw = await show(ctx), earlier = switching ? undefined : await unfinished?.();
       if (earlier) hold(earlier.exited);
-      const state: State = { target, live: await actions.live(ctx, reloaded ? signal : undefined), can: actions.can(ctx), now: Date.now(),
+      const state: State = { target, away, live: await actions.live(ctx, reloaded ? signal : undefined), can: actions.can(ctx), now: Date.now(),
         lesson: lesson?.row(ctx), session: actions.session?.(ctx), cost: await actions.cost?.(ctx), switching: switching !== undefined, notice: reloaded ? "Pi reloaded" : undefined };
       const readBrain = async () => (await brainHere(checkout, cwd)).off === true;
-      state.brainOff = await readBrain();
+      state.brainOff = !away && await readBrain();
       if (signal.aborted) return;
       const askOverview = async (): Promise<Overview | null> => {
         const slug = await project(cwd);
@@ -266,6 +269,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       let reading = 0;
       // Until then the rows keep what they said. Only a switch makes that wrong, and clears it itself.
       const readHep = async (probe = false) => {
+        if (away) return;
         const turn = ++reading;
         const newest = () => turn === reading && !signal.aborted;
         if (switching) {
@@ -306,12 +310,16 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       // This session uses the Gateway, and neither the harness nor a report says whether it works. Then hep tries it.
       const unproven = () => state.can.gatewayProbe === true && state.live.gateway.state === "unchecked" && gatewayProof(state) === undefined &&
         ["key_present", "uses_cli_session"].includes(state.report?.checks.get("gateway.session")?.reason ?? "");
+      // What is known about a key without a try. While that stays the same, so does what the last try found.
+      let tried: string | undefined;
+      const setup = ({ checks }: Report) => JSON.stringify([{ ...state.live.gateway, last: undefined }, checks.get("gateway.config"), checks.get("gateway.session")]);
       const probeGateway = async () => {
         if (state.probing || !unproven()) return;
-        const turn = reading;
+        const turn = reading, untried = state.report!;
         update({ probing: true });
-        const report = await diagnose(target, cwd, signal, true);
-        update({ probing: false, ...(turn === reading && report.status === "ok" ? { report } : {}) });
+        const report = await diagnose(target, cwd, signal, true), counts = turn === reading && report.status === "ok";
+        update({ probing: false, ...(counts ? { report } : {}) });
+        tried = counts && gatewayProof(state) ? setup(untried) : undefined;
       };
       const checkWorkspace = async (expected?: string) => {
         if (switching) return update({ notice: "hep is still finishing the last switch" });
@@ -408,11 +416,24 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
           update({ live: { ...state.live, mcp }, ...(news ? { notice: "hepm is connected" } : {}) });
         }).catch(none).finally(() => { awaiting = false; });
       };
-      const readLive = async () => { update({ live: await actions.live(ctx) }); follow(); };
+      const readLive = async () => {
+        update({ live: await actions.live(ctx) });
+        // Whether hepos accepts OpenCode's sign-in is in hep's report, and the last one is older than this change.
+        if (target.harness === "opencode" && state.report && !state.probing && !state.live.lost && state.live.gateway.state === "unchecked") {
+          const turn = reading, report = await diagnose(target, cwd, signal);
+          if (turn === reading && !state.probing && report.status === "ok" && setup(report) !== tried) {
+            update({ report, keyed: report.checks.get("gateway.session")?.reason === "key_present" });
+            await probeGateway();
+          }
+        }
+        follow();
+      };
       const hint = target.harness === "omp" ? ["omp may ask your model once for a one-line hint about the new tools."] : [];
       const reconnectMcp = async () => {
         if (!actions.reconnectMcp) return;
         const { state: was, tools } = state.live.mcp, again = was === "connected" ? "Reconnect" : was === "unknown" ? "Test" : "Try again";
+        // Only offered for a connection that failed, so nothing stops.
+        if (target.harness === "opencode") return connectMcp();
         if (target.harness === "pi") {
           if (!await control.ask("Connect to hepm again?", ["No model call.", ...(tools ? ["A hepm request that is running stops. Pi reports the result in its chat."] : [])], again)) return;
           // Pi tells the panel how a connection went only while it has no tools from it.
@@ -440,7 +461,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         // Another omp session can have signed in already. Then connecting is enough.
         const choice = await control.page({ title: "Sign in to hepm?", index: 2, lines: [`Opens your browser. ${app} keeps the sign-in.`, "Your agent gets hepos tools in this session, without a restart.", ...hint],
           short: { effect: `Opens your browser. ${app} keeps the sign-in.` },
-          options: [...(actions.reconnectMcp ? [{ id: "check", label: "Check again", note: "if you signed in in another omp session" }] : []), { id: "yes", label: "Sign in" }, { id: "no", label: "Cancel" }] });
+          options: [...(actions.reconnectMcp ? [{ id: "check", label: "Check again", note: `if you signed in in another ${app} session` }] : []), { id: "yes", label: "Sign in" }, { id: "no", label: "Cancel" }] });
         if (choice === "check") return connectMcp();
         if (choice !== "yes") return;
         const mcp = await control.run("Sign in to hepm", async (step, say) => {
@@ -497,7 +518,8 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         if (!await control.ask("Set up hepos models?", ["hep writes:", ...files, "", effect], "Set up", { effect })) return;
         const done = await control.run("Set up hepos models", async (step, say) => { say("Writing the files…"); return runHep([...base, "--yes"], cwd, step, 60_000); });
         const [head, next] = target.harness === "claude-code" ? ["Done. Choose a model next.", "Claude Code reads its changed settings by itself. Restart it only if this panel still shows no hepos models."]
-          : pi ? ["Done. Pi loads the models when it reloads.", "This panel then opens again, so that you can sign in. No model call."] : ["Done. Restart to load the models.", "omp loads them when it starts. Then open this panel to sign in."];
+          : pi ? ["Done. Pi loads the models when it reloads.", "This panel then opens again, so that you can sign in. No model call."]
+          : target.harness === "opencode" ? ["Done. OpenCode loads the models by itself.", "The Gateway row then offers the sign-in. No model call."] : ["Done. Restart to load the models.", "omp loads them when it starts. Then open this panel to sign in."];
         const choice = await control.page({ ...(pi && done?.code === 0 ? { index: 1, options: [{ id: "reload", label: "Reload Pi now" }, { id: "no", label: "Later" }] } : {}),
            title: "Set up hepos models", tone: done?.code === 0 ? "ok" : "warn", head: done?.code === 0 ? head : "hep did not confirm this.", lines: [done?.code === 0 ? next! : "Refresh to see what is installed."] });
         if (choice === "reload") await reloadPi(true);
@@ -576,6 +598,10 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         return part?.state === "ok" && part.url && actions.openPage ? [{ id: part.url, label: "Open in the browser" }] : [];
       };
 
+      // OpenCode's own list can stand on another server or provider, and a second Enter would choose that one.
+      const openList = async (title: string, choose: string, { command }: Item) => {
+        if (await control.ask(title, [`${app}'s own list opens. ${choose}`, "It takes the address that your browser ends on, also from another computer."], "Open the list")) await stage(command!);
+      };
       const act = async (id: string): Promise<void> => {
         const item = model.hub.items.find(i => i.id === id);
         if (!item) return;
@@ -596,10 +622,13 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         if (id === "registry") return void await control.page({ title: "Registry", head: item.detail, tone: item.tone,
           lines: ["hep picks them in a terminal, because it asks about each one there. Run:", "", item.command!, "", "Nothing is installed before you confirm."] });
         switch (`${id} ${item.action}`) {
-        case "hepm Sign in": return (actions.signInMcp || target.harness === "pi") && (state.can.mcpSignIn ?? state.can.mcp) ? signInMcp() : stage(item.command!);
+        case "hepm Sign in": if (target.harness === "opencode" && !state.can.mcpSignIn) return openList("Sign in to hepm?", `Choose ${target.server}.`, item);
+          return (actions.signInMcp || target.harness === "pi") && (state.can.mcpSignIn ?? state.can.mcp) ? signInMcp() : stage(item.command!);
         case "hepm Try again": case "hepm Reconnect": return reconnectMcp();
         case "hepm Test": return actions.reconnectMcp && state.can.mcp ? reconnectMcp() : stage(item.command!);
-        case "gateway Sign in": return item.command ? stage(item.command) : signInGateway();
+        case "gateway See spending": return act("spend");
+        case "gateway Sign in": if (target.harness === "opencode" && item.command) return openList("Sign in to the Gateway?", "Type hep and choose hepos Gateway.", item);
+          return item.command ? stage(item.command) : signInGateway();
         case "gateway Reload Pi": return reloadPi();
         case "gateway Try again": return readHep();
         case "gateway Refresh": return item.command ? stage(item.command) : refreshModels();
@@ -641,7 +670,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         const busy = "Refreshing…";
         update({ notice: busy, lesson: receipt ?? lesson?.row(ctx), session: actions.session?.(ctx) });
         void Promise.all([readHep(), readExtra(), readLive().then(() => renewable(true) ? refreshModels(true) : undefined)])
-          .then(() => undefined, () => "That did not work. Try again")
+          .then(() => state.live.lost ? `${app}'s server does not answer` : undefined, () => "That did not work. Try again")
           .then(notice => { refreshing = false; if (notice || state.notice === busy) update({ notice }); });
       };
 

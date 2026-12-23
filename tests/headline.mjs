@@ -1,4 +1,4 @@
-// The headline's rule, as a table over every row, what can be known about it, and the three harnesses.
+// The headline's rule, as a table over every row, what can be known about it, and the four harnesses.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { describe, gatewayStates, mcpStates, patience, readOverview, sectionStates } from "../src/scripts/hub.ts";
@@ -10,10 +10,11 @@ const targets = {
   omp: { harness: "omp", profile: "default", environment: "prod", provider: "hep", server: "hep:hepm" },
   pi: { harness: "pi", environment: "prod", provider: "hep", server: "hepm" },
   "claude-code": { harness: "claude-code", environment: "prod", provider: "hep", server: "plugin:hep:hepm" },
+  opencode: { harness: "opencode", environment: "prod", provider: "hep", server: "hepm" },
 };
 // What each harness knows at a healthy start.
 const healthy = harness => ({
-  target: targets[harness], now, can: { mcp: harness !== "claude-code", gatewayRefresh: harness !== "claude-code", gatewayTest: harness === "pi", gatewayProbe: harness !== "omp", gatewaySignIn: harness !== "pi", models: harness !== "claude-code" },
+  target: targets[harness], now, can: { mcp: harness !== "claude-code", gatewayRefresh: harness !== "claude-code" && harness !== "opencode", gatewayTest: harness === "pi", gatewayProbe: harness !== "omp", gatewaySignIn: harness !== "pi", models: harness !== "claude-code" && harness !== "opencode" },
   live: { mcp: { state: "connected", tools: 14, ...(harness === "pi" ? { at: now } : {}) }, gateway: { id: "opus", model: "opus", slugs: ["opus"], provider: "hep", ours: true, count: 1, state: harness === "claude-code" ? "unchecked" : "ready" } },
   report: { status: "ok", checks: new Map(Object.entries({
     "cli.session": ok("credential_present"), "brain.config": ok("configured"), "brain.render": ok("managed_block_present"), "registry.installs": ok("empty"),
@@ -27,7 +28,7 @@ const mcp = value => s => { s.live.mcp = value; }, gateway = value => s => { Obj
 const section = (id, value) => s => { s.overview[id] = value; }, probe = value => s => { gateway({ state: "unchecked" })(s); s.overview.spending = { state: "unsupported" }; check("gateway.session", value)(s); check("gateway.catalog", value)(s); };
 const budgets = (...list) => section("spending", { state: "ok", today: 1, month: 2, budgets: list.map(b => ({ name: "x", least: false, ...b })) });
 const changedSettings = s => { gateway({ state: "unchecked" })(s); check("gateway.config", bad("configuration_changed"))(s); check("gateway.session", { state: "skipped", reason: "configuration_unconfirmed" })(s); };
-const none = value => gateway({ id: undefined, model: undefined, provider: undefined, ours: false, ...value }), stuck = other => ({ omp: "needs", pi: "needs", "claude-code": other });
+const none = value => gateway({ id: undefined, model: undefined, provider: undefined, ours: false, ...value }), stuck = other => ({ omp: "needs", pi: "needs", opencode: "needs", "claude-code": other });
 const elsewhere = [undefined, "unavailable", "signed_out", "unsupported"];
 const differs = state => ({ state, reason: state === "ok" ? "authenticated" : "last_catalog_workspace", workspace_id: beta });
 
@@ -44,7 +45,7 @@ const table = [
   ["gateway", "turned off", gateway({ state: "off", ours: false }), "fine"], ["gateway", "the wrong one", gateway({ state: "off", wrong: true }), "needs"],
   // Without any model the harness cannot work, whatever stands between it and a hepos one. Claude Code always has one.
   ...["ready", "unchecked", "signed_out", "missing", "off"].flatMap(state => [["gateway", `no model, ${state}`, none({ state }), stuck("fine")],
-    ["gateway", `no model, ${state}, another provider ready`, none({ state, elsewhere: true }), state === "unchecked" ? { omp: "unchecked", pi: "unchecked", "claude-code": "fine" } : "fine"]]),
+    ["gateway", `no model, ${state}, another provider ready`, none({ state, elsewhere: true }), state === "unchecked" ? { omp: "unchecked", pi: "unchecked", opencode: "fine", "claude-code": "fine" } : "fine"]]),
   ["gateway", "no model, pending", none({ state: "pending" }), "checking"], ["gateway", "no model, expired", none({ state: "expired", elsewhere: true }), "needs"],
   ["gateway", "in use, nobody tried", probe(undefined), "unchecked"], ["gateway", "a stored key", probe(ok("key_present")), "unchecked"], ["gateway", "being tried", s => { probe(ok("key_present"))(s); s.probing = true; }, "checking"],
   ["gateway", "tried, models listed", probe(ok("models_listed")), "fine"], ["gateway", "tried, no models", probe(ok("empty")), "needs"], ["gateway", "tried, refused", probe(bad("credential_refused")), "needs"],
@@ -78,7 +79,7 @@ const table = [
   ["gateway", "changed settings, no answer", s => { probe({ state: "skipped", reason: "configuration_unconfirmed" })(s); check("gateway.config", bad("configuration_changed"))(s); }, "unchecked"],
   // Spending answers to hep's own sign-in. Only the harness can still say that the Gateway uses that one, and no key.
   ["gateway", "changed settings, spending answers", s => changedSettings(s), "unchecked"],
-  ["gateway", "changed settings, spending answers, with hep's sign-in", s => { changedSettings(s); s.live.gateway.login = true; }, "fine"],
+  ["gateway", "changed settings, spending answers, with hep's sign-in", s => { changedSettings(s); s.live.gateway.login = true; }, { omp: "fine", pi: "fine", "claude-code": "fine", opencode: "unchecked" }],
   ["gateway", "a key, spending answers", s => { gateway({ state: "unchecked" })(s); check("gateway.session", ok("key_present"))(s); }, "unchecked"],
   ["gateway", "changed settings, models listed", s => { gateway({ state: "ready" })(s); check("gateway.config", bad("configuration_changed"))(s); }, "fine"],
   // A section that did not come, did not answer, is out of reach for this person, or that hepos does not have yet.
@@ -132,10 +133,13 @@ const decisions = {
   "gateway.config": { setup: unset, row: "gateway", fine: ["unavailable different_config_root", "failed configuration_changed", "failed not_installed"], needs: ["pending install_incomplete", "ok configured"], unchecked: ["unavailable manifest_unreadable"] },
   "gateway.provider": native, "gateway.selection": native, "gateway.turn": "hep never asks a model",
   // With spending that answers. What a try found is in gateway.catalog.
-  "gateway.session": { setup: gateway({ state: "unchecked" }), row: "gateway", fine: ["ok uses_cli_session"],
+  // OpenCode has a sign-in of its own, so neither hep's nor its spending proves that one.
+  "gateway.session": { setup: gateway({ state: "unchecked" }), row: "gateway", fine: ["ok uses_cli_session"], opencode: { "ok uses_cli_session": "unchecked" },
     unchecked: [...open, ...unread, ...wrong, "ok authenticated", "ok key_present", "unknown reported_signed_in", "stale reported_signed_in", "unknown reported_signed_out", "stale reported_signed_out"] },
   "gateway.workspace": { row: "workspace", fine: [...open, ...unread, ...wrong, "ok authenticated", "unknown last_catalog_workspace", "stale last_catalog_workspace"] },
-  "gateway.catalog": { setup: probe(undefined), row: "gateway", fine: ["ok models_listed"], needs: [...wrong, "ok empty", "failed catalog_refused"],
+  // The Gateway plugin in OpenCode is the only one that says there how the last listing went. After an hour a good one
+  // still counts while nothing failed since, and a bad one does not.
+  "gateway.catalog": { setup: probe(undefined), row: "gateway", opencode: { "unknown reported_models_listed": "fine", "stale reported_models_listed": "fine", "unknown reported_empty_catalog": "needs", "unknown reported_catalog_failure": "needs" }, fine: ["ok models_listed"], needs: [...wrong, "ok empty", "failed catalog_refused"],
     unchecked: [...open, ...unread, "skipped no_signed_in_report", "pending awaiting_catalog_report", ...["reported_catalog_failure", "reported_models_listed", "reported_empty_catalog"].flatMap(reason => [`unknown ${reason}`, `stale ${reason}`])] },
   "gateway.comparison": "gateway.workspace says which one",
   "hepm.stdio": native, "hepm.registration": native, "hepm.session": native, "hepm.workspace": native, "hepm.discovery": native, "hepm.read": native,
@@ -149,17 +153,17 @@ const decisions = {
 test("every state and reason hep can give has a decision, and the row follows it", () => {
   assert.deepEqual(Object.keys(decisions).sort(), Object.keys(facts).sort());
   for (const [id, list] of Object.entries(facts)) {
-    const { row, setup, ...by } = decisions[id], given = list.map(([state, reason]) => `${state} ${reason}`);
+    const { row, setup, opencode = {}, ...by } = decisions[id], given = list.map(([state, reason]) => `${state} ${reason}`);
     if (typeof decisions[id] !== "string") assert.deepEqual(Object.values(by).flat().sort(), [...given].sort(), `${id}: each fact has one decision`);
     for (const harness of Object.keys(targets)) for (const [state, reason, source] of list) {
       const now = healthy(harness), told = `${id}: ${state} ${reason} in ${harness}`;
       setup?.(now);
       now.report.checks.delete(id);
       const without = describe(now);
-      now.report.checks.set(id, { state, reason, source, ...(reason === "last_catalog_workspace" ? { workspace_id: beta } : {}) });
+      now.report.checks.set(id, { state, reason, source, ...(reason === "last_catalog_workspace" ? { workspace_id: beta } : {}), ...(reason.startsWith("reported_") ? { age_seconds: state === "stale" ? 5 * 3600 : 5 } : {}) });
       const { headline, items } = describe(now);
       if (row === undefined) { assert.deepEqual({ headline, items }, { headline: without.headline, items: without.items }, `${told}: a row uses it`); continue; }
-      const health = Object.keys(by).find(health => by[health].includes(`${state} ${reason}`));
+      const health = (harness === "opencode" && opencode[`${state} ${reason}`]) || Object.keys(by).find(health => by[health].includes(`${state} ${reason}`));
       assert.equal(items.find(i => i.id === row).health, health, told);
       assert.equal(headline === "Nothing needs you", health === "fine", `${told}, ${headline}`);
     }
@@ -205,6 +209,71 @@ test("the table above has every row, and every state that a harness or a section
   for (const [row, id] of [["spend", "spending"], ["approvals", "approvals"], ["todo", "todo"], ["brain", "brain"]]) {
     assert.deepEqual(sectionStates.filter(state => !seen((r, s) => r === row && s.overview?.[id]?.state).has(state)), [], row);
   }
+});
+test("on another computer only what the harness knows there is told, and what it cannot know is no alarm", () => {
+  const state = { ...healthy("opencode"), away: true, report: undefined, overview: undefined };
+  const { headline, scope, items } = describe(state);
+  assert.deepEqual([headline, scope, items.map(({ id, health }) => `${id} ${health}`)], ["Nothing needs you in OpenCode", "OpenCode on another computer", ["spend unavailable", "gateway fine", "hepm fine"]]);
+  assert.match(items[0].detail, /runs on another computer\. Its spending, approvals, decisions, workspace and Brain are only known there/);
+  assert.equal(items.filter(item => /known there/.test(`${item.value} ${item.detail}`)).length, 1, "one row says it");
+  unset(state);
+  const { action, command, facts } = describe(state).items.find(item => item.id === "gateway");
+  assert.deepEqual([action, command, facts.slice(-2)], [undefined, undefined, ["To add them, run on that computer:", "hep install gateway --harness opencode --env prod"]]);
+  gateway({ state: "unchecked", ours: true, why: "Not known there." })(state);
+  assert.equal(describe(state).headline, "Not checked: Gateway");
+});
+test("the newest answer of hepos decides over OpenCode's Gateway, and older proof only while nothing failed since", () => {
+  const minute = 60_000, day = 24 * hour, now = 100 * day, note = (reason, age) => ({ state: age >= hour ? "stale" : "unknown", reason, age_seconds: age / 1000 }), limit = (...used) => used.map(n => ({ name: "x", own: true, least: false, used: n }));
+  const listed = age => check("gateway.catalog", note("reported_models_listed", age)), last = (age, failed) => gateway({ last: { at: now - age, failed } }), spending = (state, more) => section("spending", { state, today: 1, month: 2, budgets: [], ...more });
+  const elsewhere = s => { s.live.gateway.last.away = true; }, keyed = reason => s => { s.keyed = true; gateway({ key: true })(s); check("gateway.catalog", { state: "unknown", reason })(s); };
+  const gone = "needs", open = "unchecked", good = "fine";
+  for (const [told, health, says, action, ...changes] of [
+    ["an answer just now", good, /available\.$/, "Choose a model", last(minute)], ["a list just now", good, /available\.$/, "Choose a model", listed(minute)],
+    ["a refused message after a good list", gone, /because a budget is used up/, "See spending", listed(5 * minute), last(minute, "budget")],
+    ["a budget that is still used up", gone, /because a budget is used up/, "See spending", last(minute, "budget"), spending("ok", { budgets: limit(45, 100) })],
+    ["a budget that was raised since", open, /failed 1 min ago/, "Choose a model", last(minute, "budget"), spending("ok", { budgets: limit(45) })],
+    ["a refused sign-in", gone, /did not accept the sign-in/, "Sign in", listed(5 * minute), last(minute, "sign-in")],
+    ["a refused sign-in, and a list with it since", open, /failed 5 min ago/, "Choose a model", listed(minute), last(5 * minute, "sign-in")],
+    ["a refused sign-in with a key, which hep tries", open, /failed 1 min ago/, "Choose a model", last(minute, "sign-in"), gateway({ key: true })],
+    ["a refused model", gone, /you cannot use this model/, "Choose a model", last(minute, "model")],
+    ["another failure", open, /failed 1 min ago\. The session says why/, "Choose a model", listed(5 * minute), last(minute, "other")],
+    ["another failure, in another session", open, /failed 1 min ago in another session\. That session says why/, "Choose a model", last(minute, "other"), elsewhere],
+    ["a budget, in another session", gone, /refused your last message in another session, because a budget/, "See spending", last(minute, "budget"), elsewhere],
+    ["a refused sign-in, in another session", gone, /with your last message in another session\./, "Sign in", last(minute, "sign-in"), elsewhere],
+    ["a refused model, in another session", gone, /refused your last message in another session, because you/, "Choose a model", last(minute, "model"), elsewhere],
+    ["messages that OpenCode did not give", open, /did not give its messages/, "Choose a model", listed(minute), gateway({ last: null })],
+    ["a refused key after a good answer", gone, /workspace key does not work/, "Try again", last(2 * day), keyed("credential_refused")],
+    ["a refused key after a 401", gone, /workspace key does not work/, "Try again", last(minute, "sign-in"), keyed("credential_refused")],
+    ["a good key, and a message that failed", open, /failed 1 min ago/, "Choose a model", last(minute, "other"), keyed("models_listed")],
+    ["a good key, and an old failure", good, /needs no sign-in/, "Choose a model", last(5 * hour, "other"), keyed("models_listed")],
+    ["an old failure", open, /failed 5 h ago/, "Choose a model", listed(9 * hour), last(5 * hour, "budget")], ["an old failure, and a list since", good, /5 h ago, and nothing failed since/, "Choose a model", listed(5 * hour), last(9 * hour, "budget")],
+    ["an answer yesterday", good, /last answered OpenCode 1 day ago, and nothing failed since/, "Choose a model", last(day)],
+    ["a list last week", open, /last answered OpenCode 8 days ago/, "Choose a model", listed(8 * day)],
+    ["a sign-in renewed a minute ago after an old list", good, /available\.$/, "Choose a model", listed(8 * day), check("gateway.session", note("reported_signed_in", minute))],
+    ["an old answer while hepos does not answer now", open, /no answer right now/, "Choose a model", last(day), spending("unavailable")],
+    ["a failed list after an answer", gone, /did not list them/, "Try again", last(5 * minute), check("gateway.catalog", note("reported_catalog_failure", minute))],
+    ["an answer after a failed list", good, /available\.$/, "Choose a model", last(minute), check("gateway.catalog", note("reported_catalog_failure", 5 * minute))],
+    ["nothing at all", open, /nobody could check/, "Choose a model"],
+    ["another provider, whatever hepos said", good, /outside hepos/, "Choose a model", last(minute, "budget"), gateway({ ours: false, provider: "other", model: "pickle", id: "pickle" })],
+    ["another provider, and nothing known", good, /outside hepos/, "Choose a model", gateway({ ours: false, provider: "other", model: "pickle", id: "pickle" })],
+  ]) {
+    const state = { ...healthy("opencode"), now };
+    gateway({ state: "unchecked" })(state); check("gateway.session")(state);
+    for (const change of changes) change(state);
+    const { headline, items } = describe(state), row = items.find(item => item.id === "gateway");
+    assert.deepEqual([row.health, row.action], [health, action], told);
+    assert.match(row.detail, says, told);
+    assert.equal(/Gateway/.test(headline), health === "unchecked" && !/reached/.test(headline), `${told}: ${headline}`);
+    if (health !== "fine") assert.notEqual(row.tone, "ok", told);
+  }
+});
+test("without its server OpenCode's rows are not known, and ask for nothing", () => {
+  const state = healthy("opencode");
+  state.live = { lost: true, mcp: { state: "unknown" }, gateway: { ...state.live.gateway, state: "unchecked" } };
+  const { headline, items } = describe(state), [gatewayRow, hepmRow] = ["gateway", "hepm"].map(id => items.find(item => item.id === id));
+  assert.equal(headline, "Not checked: Gateway, hepm");
+  for (const { action, command, detail, tone } of [gatewayRow, hepmRow]) assert.deepEqual([action, command, tone, detail], [undefined, undefined, "off", "OpenCode lost its server and tries to reach it again."]);
+  assert.equal(hepmRow.value, "Not known");
 });
 test("a Brain that the repository turned off asks for nothing, also before hep answers", () => {
   for (const harness of Object.keys(targets)) for (const report of [undefined, { status: "failed", checks: new Map() }, { status: "missing", checks: new Map() }]) {

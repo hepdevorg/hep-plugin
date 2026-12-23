@@ -46,8 +46,9 @@ export interface Ink {
 type Env = Record<string, string | undefined>;
 // Claude Code loads this file too, and there is no process there: it passes both.
 const host = (globalThis as { process?: { env: Env; platform: string } }).process;
+export const colored = (env: Env) => !env.NO_COLOR && env.TERM !== "dumb";
 export function inks(theme: Theme, env: Env = host?.env ?? {}, platform = host?.platform ?? ""): Ink {
-  const color = !env.NO_COLOR && env.TERM !== "dumb";
+  const color = colored(env);
   // Without a locale, macOS and Windows still use UTF-8, and Linux does not.
   const locale = env.LC_ALL || env.LC_CTYPE || env.LANG;
   const emoji = color && theme.symbols?.preset !== "ascii" && (locale ? /utf-?8/i.test(locale) : platform !== "linux");

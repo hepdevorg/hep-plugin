@@ -27,7 +27,7 @@ use `hep status --json --env prod` for install details; it can contact services.
 connections and the selected model in the harness. A listed model does not prove inference.
 
 The Setup and Doctor skills are instructions for the agent, so each use is a normal, paid model turn.
-The checks above, `hep` in a terminal and the `/hep` panel of Claude Code, omp and Pi are not.
+The checks above, `hep` in a terminal and the `/hep` panel of Claude Code, omp, Pi and OpenCode are not.
 
 ### Claude Code
 
@@ -270,16 +270,27 @@ opencode plugin add 'github:hepdevorg/hep-plugin#main::path:opencode/hep'
 ```
 
 It installs `opencode/hep`, whose server part (`server.ts`) adds the skills `hep-setup` and so on
-(mention one as `@hep-setup`), hepm and the session start. Because the target names the branch
-`main`, OpenCode updates it on its own: it checks at server start and every 24 hours, installs the new
-commit and reloads the plugin, keeping the previous one if the new one fails to load.
+(mention one as `@hep-setup`), hepm and the session start. Its terminal part (`tui.ts`) adds the panel. Because
+the target names the branch `main`, OpenCode updates both on its own: it checks at server start and every 24
+hours, installs the new commit and reloads the plugin, keeping the previous one if the new one fails to load.
 `opencode plugin update` does it now.
 It lists the plugin by commit in `/plugins`, not by version.
 
-Sign in to hepm in `/mcps`. For hepos models run `@hep-setup` or `hep install gateway --harness opencode`;
-OpenCode loads the Gateway plugin without a restart. Then open `/connect`, type `hep` and choose **hepos
-Gateway** to sign in, and `/models` to choose a model. As in omp, hep's Gateway plugin lists the models
-live, so there is no Model refresh.
+In OpenCode's terminal app, `/hep` (`/hep-qa` on QA, also in the command palette) opens the same panel as in
+[omp](#omp), without the Lesson row. It needs OpenCode 2.3 or later and makes no model request when it opens.
+
+- **hepm and the Gateway:** sign in to each through OpenCode's own sign-in. The Gateway row also sets hepos models up,
+  and OpenCode loads them without a restart. To choose a model or manage hepm, the panel opens OpenCode's `/models`
+  or `/mcps`. Over SSH it leaves the sign-ins to `/mcps` and `/connect`, which take the address your browser ends on.
+  The Gateway row follows the newest answer from hepos. If your last message was refused, it says why and what to do.
+- **Another folder:** the panel is about the folder of the open session, and begins again when that changes.
+- **A server on another computer** (`opencode --server`): the panel shows the model, the Gateway and hepm there. It
+  does not run the hep on your computer or read its files instead, so spending, approvals, workspace and Brain stay
+  unknown. Both computers need the plugin.
+
+Without the panel, sign in to hepm in `/mcps`. For hepos models run `@hep-setup` or
+`hep install gateway --harness opencode`. Then open `/connect`, type `hep` and choose **hepos Gateway** to sign in,
+and `/models` to choose a model. As in omp, hep's Gateway plugin lists the models live, so there is no Model refresh.
 
 OpenCode shows you no notice from a plugin. What this one has to say goes to the agent, with the first
 message of a session, and the agent is asked to pass it on.
@@ -797,8 +808,8 @@ when hep is released, or when someone runs `scripts/package-branches` on an up-t
 `pi-qa` ([package branches](#package-branches)). Pi knows a git package by its URL without the ref, so `hep` and
 `hep-qa` cannot be installed side by side in Pi: installing one replaces the other.
 
-In OpenCode, install `opencode/hep-qa` (skills `@hep-qa-setup` and so on, MCP server `hepm-qa`), which
-follows `main` like `hep`:
+In OpenCode, install `opencode/hep-qa` (skills `@hep-qa-setup` and so on, panel `/hep-qa`, MCP server
+`hepm-qa`), which follows `main` like `hep`:
 
 ```sh
 opencode plugin add 'github:hepdevorg/hep-plugin#main::path:opencode/hep-qa'
@@ -1073,8 +1084,9 @@ src/                              the Plugin source; edit only here
   hooks/hooks.json                  Claude Code's hooks
   hooks/panel.ts                    Claude Code's /hep panel (a template): draws it and takes its keys
   scripts/                          session-start, the Brain line (brain-line, subagent), task recall, the commit note, brain-decline and apart, which runs hep and the browser for the panel out of Claude Code's reach (both Claude Code only)
-  extension.ts                      the omp and Pi extension (a template). scripts/panel.ts and panel-view.ts run and draw their panel; hub.ts, panel-steps.ts and panel-layout.ts word it, take its steps and lay it out for Claude Code too; only omp gets lesson.ts
+  extension.ts                      the omp and Pi extension (a template). scripts/panel.ts and panel-view.ts run and draw their panel; hub.ts, panel-steps.ts and panel-layout.ts word it, take its steps and lay it out for Claude Code and OpenCode too; only omp gets lesson.ts
   opencode.ts                       the OpenCode plugin's server part (a template)
+  opencode-tui.ts                   its terminal part (a template): draws the panel in OpenCode's own dialog and takes its keys
   kiro-instructions.md              the Kiro power's dev.kiro/INSTRUCTIONS.md (a template)
   copilot/, cursor/                 native manifest, MCP server and hook templates
   hermes/, openclaw/                native plugin and provider templates
@@ -1112,9 +1124,9 @@ for omp, `pi/<plugin>` for Pi, `opencode/<plugin>` for OpenCode, `codex/<plugin>
 Claude Code also `.claude-plugin/plugin.json` (`hep-qa`'s named `hep-qa` and without a `version`, so
 Claude Code follows `main` by commit SHA), `hooks/hooks.json`, `brain-decline` and the panel
 `hooks/panel.ts` with the scripts it shares with omp and Pi; for omp and Pi
-`package.json` and the extension `<plugin>.ts`; for OpenCode `package.json` and `server.ts` from
-`src/opencode.ts`; for Codex `.codex-plugin/plugin.json` (from `src/plugin.json`, `hep-qa`'s without a
-`version`) and `hooks/hooks.json`; for Kiro the Agent Plugins 1.1 `plugin.json`
+`package.json` and the extension `<plugin>.ts`; for OpenCode `package.json`, `server.ts` from
+`src/opencode.ts`, and `tui.ts` from `src/opencode-tui.ts` with the panel's scripts; for Codex
+`.codex-plugin/plugin.json` (from `src/plugin.json`, `hep-qa`'s without a `version`) and `hooks/hooks.json`; for Kiro the Agent Plugins 1.1 `plugin.json`
 (with the release version in both plugins), `mcp.json`, `hooks.json` and `dev.kiro/INSTRUCTIONS.md`
 from `src/kiro-instructions.md`; for Antigravity the native `plugin.json` (with the release version in
 both plugins), `mcp_config.json` and `hooks.json`.
@@ -1204,7 +1216,8 @@ make check   # the plugins are current, scripts/validate, tests/run, perl -c and
 ```
 
 `tests/run` runs the hook against fake `hep` executables and local git repositories, with no network,
-loads the omp and Pi extensions, the OpenCode plugin and the Claude Code panel into fake APIs, and tests the generator, `scripts/validate`
+loads the omp and Pi extensions, both parts of the OpenCode plugin and the Claude Code panel into fake APIs, and
+tests the generator, `scripts/validate`
 (against a fake `claude`) and the release flow. It needs `python3`, `perl`, `git` and Node.js 22.18 or
 later. `tests/run tests/<file>.sh` runs one file. Set `HERMES_PYTHON` to the Python of a Hermes Agent
 1.0.8 install to also load the plugins in the real Hermes; without it, as in CI, those tests are skipped.

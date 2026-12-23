@@ -196,9 +196,11 @@ check 'opencode/hep-qa: the skills pass hep the qa environment and the opencode 
   contains "$(cat "$tree/opencode/hep-qa/skills/hep-qa-setup/SKILL.md")" 'hep install registry --harness opencode --env qa --skill <name>,… --agent <name>,… --yes'
 check 'opencode/hep-qa: a skill names the other skills as OpenCode starts them' \
   contains "$(cat "$tree/opencode/hep-qa/skills/hep-qa-setup/SKILL.md")" '`@hep-qa-brain-init` skill'
-check 'opencode/hep: its package.json loads server.ts as the server part, with the release version' \
+check 'opencode/hep: its package.json loads server.ts as the server part and tui.ts as the terminal part, with the release version' \
   eq "$(json_field "$tree/opencode/hep/package.json" '(j["exports"], j["version"])')" \
-  "({'.': './server.ts'}, '$(json_field "$tree/src/plugin.json" 'j["version"]')')"
+  "({'.': './server.ts', './tui': './tui.ts'}, '$(json_field "$tree/src/plugin.json" 'j["version"]')')"
+check 'opencode/hep: the server part needs nothing of the terminal part' \
+  eq "$(grep -c 'tui\|opentui\|solid-js\|scripts/panel\|opencode-live' "$tree/opencode/hep/server.ts")" 0
 check 'opencode/hep-qa: its package.json has no version' eq "$(json_field "$tree/opencode/hep-qa/package.json" '"version" in j')" False
 check 'omp/hep: the Built-in skill is copied as it is, but for its name' \
   eq "$(sed 1,2d "$tree/omp/hep/skills/hep-brain/SKILL.md")" "$(sed 1,2d "$tree/src/skills/hepos-brain/SKILL.md")"

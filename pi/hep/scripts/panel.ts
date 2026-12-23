@@ -13,9 +13,9 @@ export type { Actions, Control, Extras, Lesson, PanelHost, Saved } from "./panel
 export interface PanelContext extends Context { ui: Context["ui"] & { custom?: Custom } }
 
 // A long wait only ends "Checking…". It must not keep the harness from quitting.
-const delay = (ms: number) => sleep(ms, undefined, { ref: ms < 10_000 });
+export const delay = (ms: number) => sleep(ms, undefined, { ref: ms < 10_000 });
 
-async function copy(text: string, signal: AbortSignal, terminalCopy?: (text: string) => Promise<boolean>): Promise<Copied | undefined> {
+export async function copy(text: string, signal: AbortSignal, terminalCopy?: (text: string) => Promise<boolean>): Promise<Copied | undefined> {
   const { env, platform, stdout } = process;
   const says = env.TMUX ? await new Promise<string>(resolve => { execFile(asksTmux[0]!, asksTmux.slice(1), { timeout: 1000 }, (_, stdout) => resolve(stdout)); }) : undefined;
   const tools = clipboardTools({ platform: platform === "darwin" ? "macos" : platform === "win32" ? "windows" : "linux", ssh: remote({ ssh: env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY, tmux: env.TMUX, other: env.STY || env.ZELLIJ }, says),
@@ -38,10 +38,13 @@ async function copy(text: string, signal: AbortSignal, terminalCopy?: (text: str
   return "sent";
 }
 
+// What the panel does on this computer.
+export const local = { hep: { askHep, brainWorkspace, brainWorkspaceId, guardsWorkspace, runHep, startHep }, diagnose, checkout, delay };
+
 export function registerPanel<C extends PanelContext>(host: PanelHost<C>, name: string, target: Target, actions: Actions<C>,
   measure: () => Promise<(s: string) => number>, extras: Extras<C>) {
   return createPanel(host, name, target, actions, {
-    hep: { askHep, brainWorkspace, brainWorkspaceId, guardsWorkspace, runHep, startHep }, diagnose, checkout, delay, copy: (text, signal) => copy(text, signal, actions.terminalCopy),
+    ...local, copy: (text, signal) => copy(text, signal, actions.terminalCopy),
     async show({ ui }) {
       const cells = await measure();
       if (!ui.custom) return;
