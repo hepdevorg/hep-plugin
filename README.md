@@ -1,7 +1,7 @@
 # hep-plugin
 
-The `hepos` plugin marketplace for Claude Code, omp, Codex, [GitHub Copilot CLI](#github-copilot-cli)
-and [Cursor CLI](#cursor-cli), the `hep` package for Pi, the `hep`
+The `hepos` plugin marketplace for Claude Code, omp, Codex and [GitHub Copilot CLI](#github-copilot-cli),
+a plugin to copy for [Cursor CLI](#cursor-cli), the `hep` package for Pi, the `hep`
 plugin for OpenCode, the `hep` power for Kiro and native plugins for Antigravity,
 [Hermes Agent](#hermes-agent) and [OpenClaw](#openclaw). All include skills and support hepm's
 tools, including Brain. hepos Gateway models work in all of them except Cursor CLI, Kiro and the
@@ -363,9 +363,15 @@ copilot plugin install hep@hepos
 ```
 
 It reads `.github/plugin/marketplace.json`, which installs `copilot/hep`: the skills `/hep:hep-setup`
-and so on, hepm, a session start and opt-in [task recall](#automatic-task-recall). Sign in to hepm with
-`/mcp auth hepm`. The skills keep the `hep-` prefix because a personal skill named `setup` would
-otherwise hide the plugin's.
+and so on, hepm, a session start and opt-in [task recall](#automatic-task-recall). The skills keep the
+`hep-` prefix because a personal skill named `setup` would otherwise hide the plugin's.
+
+**Sign in to hepm.** Copilot CLI opens the sign-in page in your browser by itself, at every interactive start,
+until you have signed in. `/mcp auth hepm` opens it again. If you don't want hepm, for example because you only
+want the models, run `copilot mcp disable hepm` in a terminal; `copilot mcp enable hepm` undoes it.
+
+Copilot CLI asks before a Brain read, and lets you allow it for the repository. An unattended run
+(`copilot -p`) cannot ask, so allow it there with `--allow-tool='hepm(brain_recall)'`.
 
 For the workspace's models run `/hep:hep-setup`, or in a terminal:
 
@@ -374,31 +380,76 @@ hep login
 hep install gateway --harness copilot
 ```
 
-Restart Copilot CLI and pick a model of the provider `hep` or `hep-messages` with `/model`, or make it
-the default with `/config model`. Until you do, Copilot CLI stays on its own default, which can be a
-model GitHub hosts and bills. hep adds its entries to your `providers.json` and leaves your own
+Restart Copilot CLI. Choose a model by its full name: `/model hep/<id>` for this session, or `/config model
+hep/<id>` as the default. The list that `/model` alone opens shows names without their provider, so a
+hepos model can look the same as one that GitHub bills. Claude models are under `hep-messages/<id>`. Until you
+choose, Copilot CLI stays on its own default, which can be a model GitHub hosts and bills. hep adds its entries to your `providers.json` and leaves your own
 providers alone; the file holds no credential. The session start refreshes the models at most every
 6 h. `hep install registry --harness copilot` installs approved skills and agents.
-Update with `copilot plugin update hep@hepos`, then restart.
+
+Update with `copilot plugin update hep@hepos`, then restart. To update by itself at each start, add
+`"autoUpdate": true` to the `hepos` entry under `extraKnownMarketplaces` in `~/.copilot/settings.json`.
+
+To remove everything, first choose another default model with `/config model` if yours is a hepos one, or
+Copilot CLI will ask for a model that is gone. Then run in a terminal:
+
+```sh
+hep uninstall gateway --harness copilot --env prod
+hep uninstall registry --harness copilot --env prod
+copilot plugin uninstall hep@hepos
+copilot plugin marketplace remove hepos
+rm -rf ~/.copilot/plugin-data/hepos
+```
+
+Skip what you never installed. This leaves hepm's sign-in, because Copilot CLI has no command that ends it.
+Sign it out in [hepos Accounts](https://app.accounts.hep.dev/profile#harness-sessions), under **Profile and
+sign-in**. Its files are in `~/.copilot/mcp-oauth-config/`, together with those of your other MCP servers.
 
 ### Cursor CLI
 
-In Cursor CLI (`cursor-agent`), add the marketplace, then install `hep` from `/plugin`:
+This covers the `cursor-agent` command whose `--version` starts with a year, such as `2026.12.15`. Cursor now
+calls it the legacy CLI. **Grok Build, its successor, is not supported yet.** If `cursor-agent --version`
+starts with `2.`, that command runs Grok Build; `cursor-agent update --channel cursor` switches back.
+
+Cursor cannot add this repository as a marketplace: it accepts only commit IDs of 40 characters, and this
+repository's have 64. Copy the plugin instead:
 
 ```sh
-cursor-agent plugin marketplace add https://github.com/hepdevorg/hep-plugin.git
+git clone https://github.com/hepdevorg/hep-plugin
+mkdir -p ~/.cursor/plugins/local
+cp -R hep-plugin/cursor/hep ~/.cursor/plugins/local/hep
 ```
 
-It reads `.cursor-plugin/marketplace.json`, which offers `cursor/hep`: the skills `/hep-setup` and so
-on, hepm and a session start. A team policy can block marketplaces; from a checkout,
-`cursor-agent --plugin-dir "$PWD/cursor/hep"` loads the plugin for one session. Sign in to hepm with
-`/mcp list`: select `hepm` and choose Login. `cursor-agent mcp` in a terminal does not list a
-plugin's servers. `hep install registry --harness cursor` installs approved skills.
+It must be a copy: Cursor ignores a link to the checkout. Every new session then has the skills `/hep-setup` and
+so on, hepm and a session start. In an Enterprise team an administrator may have to allow local plugins.
+
+To update, pull and copy again from the same directory, then restart Cursor CLI:
+
+```sh
+git -C hep-plugin pull --ff-only
+rm -rf ~/.cursor/plugins/local/hep
+cp -R hep-plugin/cursor/hep ~/.cursor/plugins/local/hep
+```
+
+**Sign in to hepm once in each repository and worktree.** Open `/mcp list`, select `hepm` and choose Login.
+Cursor keeps this sign-in per repository, and says nothing when another one lacks it: hepm's tools are just not
+there. While you are signed in the menu has no Login, so to change the workspace choose Logout first.
+`cursor-agent mcp` in a terminal does not list a plugin's servers. `hep install registry --harness cursor`
+installs approved skills.
 
 Cursor CLI does **not** get hepos models: it has no setting for another model provider. Nor does it
 get Registry agents, which only Cursor's editor reads from your home directory, or automatic task
 recall, because it does not run a prompt hook that only a plugin declares.
-Update with `cursor-agent plugin marketplace update hepos`, then restart.
+
+To remove everything, sign out of hepm first, in each repository: `/mcp list`, `hepm`, **Manage Server**,
+Logout. Then run in a terminal:
+
+```sh
+hep uninstall registry --harness cursor --env prod
+rm -rf ~/.cursor/plugins/local/hep ~/.local/state/hep-plugin/cursor-hep
+```
+
+Skip the first line if you never installed Registry skills.
 
 ### Kiro
 
@@ -682,8 +733,8 @@ can be installed next to `hep`.
 
 In Copilot CLI, `copilot plugin install hep-qa@hepos` installs `copilot/hep-qa` (skills
 `/hep-qa:hep-qa-setup` and so on, MCP server `hepm-qa`, providers `hep-qa-infra` and
-`hep-qa-infra-messages`); in Cursor CLI, install `hep-qa` from `/plugin` (skills `/hep-qa-setup` and so
-on, MCP server `hepm-qa`). Both carry hep's release version and can be installed next to `hep`.
+`hep-qa-infra-messages`); in Cursor CLI, copy `cursor/hep-qa` to `~/.cursor/plugins/local/hep-qa` (skills
+`/hep-qa-setup` and so on, MCP server `hepm-qa`). Both carry hep's release version and can be installed next to `hep`.
 
 In Hermes, install `hepdevorg/hep-plugin/hermes/hep-qa` and `hepdevorg/hep-plugin/hermes/hep-qa/provider`, and
 update `hep-qa` and `hep-qa-infra-gateway`. In OpenClaw, install
@@ -762,7 +813,7 @@ on the plugin's page in the App. Antigravity's OAuth client is a client ID metad
 (`https://antigravity.google/oauth/client-metadata.json`, redirect
 `https://antigravity.google/oauth-callback`): the CLI prints the sign-in address and asks for the
 authorization code the callback page shows. Copilot CLI and Cursor CLI name the server `hepm`
-(`hepm-qa`), signed in with `/mcp auth hepm` and from `/mcp list`; Copilot CLI's plugin server takes
+(`hepm-qa`), signed in with `/mcp auth hepm` and from `/mcp list` (in Cursor CLI once in each repository and worktree); Copilot CLI's plugin server takes
 precedence over a same-name one of your own.
 The plugin never runs `hep install hepm`. An existing stdio server can shadow the plugin's server
 or appear alongside it. OpenCode preserves existing entries, including disabled servers, timeouts,
@@ -858,11 +909,12 @@ not who you are. omp and Pi use only a fresh answer. An offer is not a decision:
 remember a decline suppresses future Brain offers across profiles for that repository.
 
 You read these notices yourself in omp and Pi. In Claude Code and Codex you read those about an ended
-sign-in and a newer release. Everything else goes to the agent, which is asked to pass it on in a sentence.
+sign-in and a newer release, and in Copilot CLI the one about an ended sign-in. Everything else goes to the agent, which is asked to pass it on in a sentence.
 Unattended runs hear nothing in Claude Code (`claude -p`), Codex (`codex exec`) and Cursor's background
 agents, and the next session with you still does. Where Claude Code is not sure that nobody is there, as in a
 background session, you still read what it shows you itself, and only the agent hears nothing. The other tools do not tell a plugin that a run is
-unattended; there the agent is asked to leave the notices out.
+unattended; there the agent is asked to leave the notices out. Such a run, `cursor-agent -p` for example, can
+use up a notice that comes once.
 
 In a repository with `.brain.yaml` the agent also gets a Brain line: a fixed statement that its agents
 recall from Brain before relevant work and that this needs no request. It names hepm's `brain_recall` and, where
@@ -870,9 +922,9 @@ recall from Brain before relevant work and that this needs no request. It names 
 (`--env qa` for `hep-qa`). In OpenCode it says how to reach the tool inside `execute`, in Codex to look again
 for a tool that is still connecting, and in Antigravity how you sign in to hepm when the tool is missing. The slug is the only thing it takes from `.brain.yaml`, and only when it is a valid
 one, besides `enabled`. It adds no Brain content and needs neither `hep` nor a Gateway install. The session start adds it, and again after `/clear` or compaction where the harness
-reports them. In omp and Pi, whose notices go to you, the extension adds it to the system prompt instead, with
-nothing to see. Subagents get it in Claude Code, omp, Codex and Copilot CLI (not Copilot's built-in
-`general-purpose`, which runs no subagent hook).
+reports them. Copilot CLI forgets it when you resume a session, so there the plugin adds it again. After
+`/compact` Copilot CLI tells the plugin nothing, so the line is gone until you resume or start a session. In omp and Pi, whose notices go to you, the extension adds it to the system prompt instead, with
+nothing to see. Subagents get it in Claude Code, omp, Codex and Copilot CLI.
 
 After the first successful `git commit` of a session in such a repository, Claude Code, Codex and Copilot CLI
 add one note beside the command's result: if the commit holds a verified reusable fix, the agent can offer to
@@ -898,7 +950,8 @@ changes and incomplete checks prevent that refresh. A timeout does not count as 
   Both show you the hook's `systemMessage`, the notices of an ended sign-in and a newer release. Trust the Codex hooks in
   `/hooks` first, after each update of the plugin again. Resume and compaction are not new setups.
 
-- **Copilot CLI:** the `sessionStart` hook answers `{"additionalContext": "…"}` and keeps its state in
+- **Copilot CLI:** the `sessionStart` hook answers `{"additionalContext": "…"}`, after a
+  `{"type": "progress", "message": "…"}` line for you when hep's sign-in has ended, and keeps its state in
   the plugin's data directory, `~/.copilot/plugin-data/hepos/hep/`.
 - **Cursor CLI:** the `sessionStart` hook answers `{"additional_context": "…"}` or `{}`, looks for a Git
   repository in the first workspace root, and uses the same state layout as Pi.
@@ -924,7 +977,7 @@ that connected, `~/.gemini/antigravity-cli/mcp/hep_hepm` (`~/.gemini/antigravity
 .omp-plugin/marketplace.json      the same marketplace for omp (generated)
 .agents/plugins/marketplace.json  the same marketplace for Codex (generated)
 .github/plugin/marketplace.json   the same marketplace for Copilot CLI (generated)
-.cursor-plugin/marketplace.json   the same marketplace for Cursor CLI (generated)
+.cursor-plugin/marketplace.json   the same marketplace for Cursor CLI (generated), which cannot add a repository with 64-character commit IDs yet
 package.json                      the prod Pi package, loading pi/hep (generated)
 .antigravity-plugin/plugin.json, mcp_config.json, hooks.json  antigravity/hep as the plugin of the repository root (generated)
 src/                              the Plugin source; edit only here

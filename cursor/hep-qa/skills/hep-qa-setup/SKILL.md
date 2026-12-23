@@ -77,7 +77,7 @@ step pending. A canceled flow stays canceled until the user chooses to resume.
 Check `hepm-qa` (https://gw.mcp.qa.hep.dev/) in Cursor CLI using Doctor's native checks. The plugin supplies
 this remote server. Preserve disabled, conflicting, overridden or duplicate entries for review; never
 add a second server or widen permissions. If authentication is required, offer the native flow now:
-run `/mcp list` in Cursor CLI, select `hepm-qa` (its identifier is `plugin-hep-qa-hepm-qa`) and choose Login; `cursor-agent mcp` in a terminal does not see a plugin's servers. Choose the intended workspace there. If declined, mark skipped.
+run `/mcp list` in Cursor CLI, select `hepm-qa` (its identifier is `plugin-hep-qa-hepm-qa`) and choose Login, once in each repository and worktree, as Cursor keeps this sign-in per repository; `cursor-agent mcp` in a terminal does not see a plugin's servers. Choose the intended workspace there. If declined, mark skipped.
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
 Separate hidden or deferred tools from missing registration and denied access. On a connected grant,

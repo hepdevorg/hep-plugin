@@ -18,15 +18,22 @@ print(hook["bash"])
       COPILOT_PLUGIN_ROOT="$case_dir/plugin" COPILOT_PLUGIN_DATA="$case_dir/data" COPILOT_PROJECT_DIR="$case_dir/project" \
       bash -c "$command_line" < "$case_dir/in" > "$case_dir/out"
   ) || exit 1
-  context=$("$python" -c '
+  # Copilot CLI reads one JSON object per line: progress lines for the person, then the hook's answer.
+  read_output='
 import json, sys
-text = sys.stdin.read().strip()
-if text:
-    output = json.loads(text)
-    if output != {}:
+kind, shown, context = sys.argv[1], [], ""
+for line in sys.stdin:
+    output = json.loads(line)
+    if output.get("type") == "progress":
+        assert set(output) == {"type", "message"} and not context
+        shown.append(output["message"])
+    elif output != {}:
         assert list(output) == ["additionalContext"] and isinstance(output["additionalContext"], str)
-        print(output["additionalContext"])
-' < "$case_dir/out") || exit 1
+        context = output["additionalContext"]
+print("\n".join(shown) if kind == "shown" else context)
+'
+  context=$("$python" -c "$read_output" context < "$case_dir/out") || exit 1
+  shown=$("$python" -c "$read_output" shown < "$case_dir/out") || exit 1
 }
 
 new_case 'copilot missing' copilot/hep
@@ -49,8 +56,9 @@ copilot_install='{"harness":"copilot","name":"GitHub Copilot CLI","auth":"login"
 new_case copilot-signed-out copilot/hep
 signed_out prod "$copilot_install"
 run_copilot_hook
-check 'Copilot: a login Gateway without a sign-in asks for hep login' \
-  contains "$context" 'use hep'"'"'s sign-in, which has ended. To sign in again, run `hep login --env prod` in a terminal.'
+check 'Copilot: the person sees that the sign-in has ended, as the agent needs it to answer' \
+  contains "$shown" 'use hep'"'"'s sign-in, which has ended. To sign in again, run `hep login --env prod` in a terminal.'
+check 'Copilot: and the agent is not asked to pass it on' eq "$context" ''
 check 'Copilot: no Model refresh while signed out' eq "$(calls 'models-only')" 0
 
 new_case copilot-refresh copilot/hep-qa
@@ -89,6 +97,9 @@ check 'Copilot: the project path stays private' lacks "$context" "$case_dir/proj
 run_copilot_hook new s3
 check 'Copilot: no repeated Brain offer on a fresh session' eq "$context" ''
 : > "$case_dir/project/.brain.yaml"
+run_copilot_hook resume s5
+check 'Copilot: a resumed session, which keeps no hook text, gets the Brain line again and nothing else' \
+  eq "$(contains "$context" 'this needs no request' && lines "$context")" 1
 run_copilot_hook new s4 subagentStart ',"agentName":"explore"'
 check 'Copilot: a subagent hears that recall needs no request' contains "$context" 'this needs no request'
 

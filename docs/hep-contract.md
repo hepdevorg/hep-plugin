@@ -228,7 +228,10 @@ with exit 0 when offline. The hook also runs it at most once a day.
 - **Codex's own Gateway sign-in**: Codex 0.166 and later keep their Gateway sign-in themselves, and
   `hep status` cannot see it or check `/v1/models` with it, so the doctor reports both checks as not
   run and asks the user.
-- **Cursor CLI**: it has no setting for another model provider, so no hepos models. It reads user
+- **Cursor CLI**: it adds a marketplace only from a repository whose commit IDs have 40 characters, and this
+  one's have 64, so people copy `cursor/hep` to `~/.cursor/plugins/local/hep`. A mirror with 40-character IDs
+  would make the marketplace work. Its successor, Grok Build, is not supported.
+  It has no setting for another model provider, so no hepos models. It reads user
   agents only in the editor, so no Registry agents. It runs a prompt hook only when the user's or
   project's own `hooks.json` declares one, so no automatic task recall.
 - **Hermes Agent and OpenClaw**: no automatic task recall or session notices. Hermes 1.0.8 and OpenClaw

@@ -109,12 +109,15 @@ ChatGPT login, Gateway authorization and MCP OAuth.
 Use `/plugin` for `{{plugin}}@hepos` and `/mcp` for `{{hepm}}`; `copilot mcp get {{hepm}} --json` in a
 terminal reports its source, which is this plugin even when the user's own configuration has a server
 of that name. If missing: {{install_command}}.
+Copilot CLI gives you no way to read an MCP resource, so skip `hepm://workspace/identity` below: which
+workspace hepm uses stays unknown here. The user sees it on the page where they sign in.
 {{/if}}
 {{#if cursor}}
-Check `/plugin` for `{{plugin}}` and `/mcp list` in this session; `/mcp list-tools plugin-{{plugin}}-{{hepm}}`
+Check `~/.cursor/plugins/local/{{plugin}}`, which must be a copy and not a link, and `/mcp list` in this session; `/mcp list-tools plugin-{{plugin}}-{{hepm}}`
 shows hidden tools. `cursor-agent mcp` in a terminal reads only `mcp.json` files, so an empty list
-there is not a missing plugin. Never copy the server into one. If the plugin is absent, suggest the
-user {{install_command}}. Do not load both copies.
+there is not a missing plugin. Never copy the server into one. A sign-in counts for one repository or
+worktree only, so `hepm` can need one here and work elsewhere. If the plugin is absent, suggest the
+user {{install_command}}. Do not load a second copy with `--plugin-dir`.
 {{/if}}
 {{#if kiro}}
 Check the Powers panel or `/powers` for `{{plugin}}`, activation, custom-agent inclusion and trust.

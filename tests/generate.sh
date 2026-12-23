@@ -137,8 +137,8 @@ for plugin_dir in plugins/hep plugins/hep-qa omp/hep omp/hep-qa pi/hep pi/hep-qa
         "[('$server', {'url': '$mcp'})]:"
       check "$plugin_dir: no automatic prompt hook or recall scripts" \
         eq "$(json_field "$dir/hooks/hooks.json" 'list(j["hooks"])'):$(find "$dir/scripts" \( -name 'prompt*' -o -name task-recall.mjs \) -print)" "['sessionStart']:"
-      check "$plugin_dir: Doctor offers the marketplace first" \
-        contains "${doctor%%--plugin-dir*}" 'cursor-agent plugin marketplace add https://github.com/hepdevorg/hep-plugin.git'
+      check "$plugin_dir: Doctor installs a copy, as Cursor cannot add this repository" \
+        contains "$doctor" "cp -R hep-plugin/cursor/$plugin ~/.cursor/plugins/local/$plugin\`"
       ;;
     pi/* | opencode/*) check "$plugin_dir: no .mcp.json (the harness reads none; the extension or plugin registers hepm)" [ ! -e "$dir/.mcp.json" ] ;;
     kiro/*) check "$plugin_dir: hepm is the only server of the 1.1 mcp.json, streamable HTTP at the $env URL, and no .mcp.json" \

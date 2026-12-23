@@ -170,13 +170,23 @@ add a second server or widen permissions. If authentication is required, offer t
 {{#if kiro,antigravity}}
 To move hepm to another workspace: {{hepm_switch}}, and choose the workspace there.
 {{/if}}
+{{#if copilot}}
+Copilot CLI also opens the sign-in page by itself at every interactive start until the user has signed in. If they
+do not want hepm, offer `copilot mcp disable {{hepm}}` for their own terminal; `copilot mcp enable {{hepm}}` undoes it.
+{{/if}}
 {{/if}}
 
 Recheck in this session. OAuth awaiting completion or background discovery is pending, not connected.
+{{#if copilot}}
+Separate hidden or deferred tools from missing registration and denied access. Copilot CLI gives you no way to
+read an MCP resource, so which workspace hepm uses stays unknown here; the user sees it on the page where they
+sign in. A pending or unavailable connection need not block an independent CLI-only action.
+{{else}}
 Separate hidden or deferred tools from missing registration and denied access. On a connected grant,
 with permission read `hepm://workspace/identity` via MCP `resources/read` as in Doctor. A confirmed
 workspace alone does not prove a product read. A pending or unavailable connection need not block an
 independent CLI-only action.
+{{/if}}
 {{#if codex}}
 Codex can start a turn before hepm has connected: go on and look for its tools again at the next step.
 {{/if}}
@@ -343,10 +353,11 @@ Start a new Claude Code session after settings change. For a login-mode helper u
 above; check `/model`. For just a stale model mapping use the `{{skill:reload-models}}` skill.
 {{/if}}
 {{#if copilot}}
-Restart Copilot CLI: it reads `providers.json` only at start. Choose a hepos model with `/model` for
-the session, or with `/config model` as the default. Until then it stays on its own default, which can
-be a model GitHub hosts and bills. In login mode requests use the CLI's sign-in and workspace. Models
-refresh in the background every six hours; for a stale list now, run
+Restart Copilot CLI: it reads `providers.json` only at start. Give the user the full name of a hepos
+model: `/model {{provider}}/<id>` for the session, or `/config model {{provider}}/<id>` as the default (Claude
+models: `{{provider}}-messages/<id>`). The list of `/model` alone does not show whose a model is. Until then
+it stays on its own default, which can be a model GitHub hosts and bills. In login mode requests use the
+CLI's sign-in and workspace. Models refresh in the background every six hours; for a stale list now, run
 `hep install gateway --harness copilot --env {{env}} --models-only` and restart.
 {{/if}}
 {{#if omp}}
@@ -374,9 +385,16 @@ first sign-in.
 {{#if claude-code,omp,pi,opencode,codex,copilot,cursor,plugin_provider}}
 ## Optional Registry {{registry_kinds}}
 
+{{#if copilot}}
+Only with `registry` access and a request for picks. You cannot check here which workspace hepm uses, so do not
+offer picks from its catalogue. Go straight to hep's picker, in the user's own terminal, after confirming the
+CLI's workspace:
+
+`hep install registry --harness {{harness}} --env {{env}}`
+{{else}}
 Only with `registry` access and a request for picks: use the connected hepm catalogue **only** after
 confirming its workspace matches the CLI's. With permission search `state: approved` via
-{{#if claude-code,opencode,codex,copilot}}
+{{#if claude-code,opencode,codex}}
 `registry_skill_search` and `registry_agent_search`.
 {{else}}
 {{#if omp}}
@@ -393,6 +411,7 @@ the CLI-only picker in the user's own terminal after confirming that CLI destina
 `hep install registry --harness {{harness}} --env {{env}} --omp-profile "<profile>"`
 {{else}}
 `hep install registry --harness {{harness}} --env {{env}}`
+{{/if}}
 {{/if}}
 
 No picks is valid; skip the install. An explicit decline stays skipped, not pending.
