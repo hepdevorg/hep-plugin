@@ -13,7 +13,7 @@ const PANE = "hep";
 const pane = { id: PANE, title: "hepos", focus: true, closeOnEscape: true, rows: 28, columns: 72 } as const;
 const target = { harness: "claude-code" as const, environment: "prod" as const, provider: "hep", server: "plugin:hep:hepm", plugin: "hep" };
 const gateways = { prod: "https://gw.llm.hep.dev", qa: "https://gw.llm.qa.hep.dev" };
-const loaded: string | undefined = "0.10.2";
+const loaded: string | undefined = "0.11.0";
 // The first Claude Code this was tested on. The one before it gives the facts as text. Older ones cannot start hep.
 const drawable = "2.1.337", readable = "2.1.336";
 
