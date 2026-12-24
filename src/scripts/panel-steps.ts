@@ -2,7 +2,7 @@
 // draws comes from the harness. No runtime import of its own: Claude Code loads this file into a mod, which has no Node.js.
 import { brainHere, setupBrain, type Checkout } from "./brain-setup.ts";
 import { deferred, type HepTools } from "./hep-tools.ts";
-import { apps, describe, gatewayProof, patience, readOverview, unanswered, type Can, type Item, type Live, type Mcp, type Overview, type State } from "./hub.ts";
+import { apps, describe, gatewayProof, patience, readOverview, unanswered, type Can, type Item, type Live, type Mcp, type Notice, type Overview, type State } from "./hub.ts";
 import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, text, verified, type Target } from "./panel-state.ts";
 import { support, type Address, type Model, type Page } from "./panel-layout.ts";
 import type { Copied } from "./clipboard.ts";
@@ -234,26 +234,48 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       };
       // Says at once what opens. The address is copied too, for another browser than the one that opens.
       // The result is whether the address has to be shown, because nothing else has it.
-      let opening: { url: string; at: number; notice: string[] } | undefined, copying: Promise<unknown> = Promise.resolve(), sent: string | undefined;
+      let opening: { url: string; notice: Notice } | undefined, copying: Promise<unknown> = Promise.resolve();
+      // The page whose address may have reached nobody. Whoever opens it again gets the address itself.
+      let owed: string | undefined;
+      const tabs = new Map<string, { at: number; pending: boolean; opened: Promise<boolean> }>();
+      const browse = (url: string) => {
+        const last = tabs.get(url);
+        // One tab is enough for two quick presses, and for a browser that is still starting.
+        if (last && (last.pending || Date.now() - last.at < 1500)) return last.opened;
+        const tab = { at: Date.now(), pending: true, opened: Promise.resolve(actions.openPage?.(url)).catch(() => false).then(opened => {
+          tab.pending = false;
+          // What failed can be tried again at once.
+          if (!opened) tabs.delete(url);
+          return !!opened;
+        }) };
+        tabs.set(url, tab);
+        return tab.opened;
+      };
       const openPage = async (url: string, name = "the page") => {
-        // The second of two quick presses. One tab is enough.
-        if (opening?.url === url && Date.now() - opening.at < 1500) { update({ notice: opening.notice }); return false; }
-        const now = opening = { url, at: Date.now(), notice: [] as string[] };
-        const say = (...notice: string[]) => update({ notice: now.notice = notice });
-        say(`Opening ${name} in your browser`, `Opening ${name}`);
+        const before = tabs.get(url)?.opened, opened = browse(url);
+        if (opened === before && opening?.url === url) { update({ notice: opening.notice }); return false; }
+        const now = opening = { url, notice: "" as Notice };
+        let refused = false;
+        const say = (failed: boolean, ...words: string[]) => update({ notice: now.notice = { words, failed } });
+        say(false, `Opening ${name} in your browser`, `Opening ${name}`);
         // One after the other, so that the clipboard ends with the last address.
         const copied = copying = copying.then(() => copy(text(url), signal)).catch(() => undefined).then(how => {
-          if (how && state.notice === now.notice) say(`Opening ${name} in your browser · address ${how}${how === "sent" ? " to your clipboard" : ""}`, `Opening ${name} · address ${how}`);
+          if (how && !refused && state.notice === now.notice) say(false, `Opening ${name} in your browser · address ${how}${how === "sent" ? " to your clipboard" : ""}`, `Opening ${name} · address ${how}`);
           return how;
         });
-        const [opened, how] = await Promise.all([actions.openPage?.(url), copied]);
         // A page that the person chose after this one tells how it went.
-        if (opened || signal.aborted || opening !== now) return false;
-        // A terminal does not say whether it copied. Whoever comes back for the same page gets the address itself.
-        const again = how === "sent" && sent === url;
-        sent = how === "sent" ? url : undefined;
-        if (how && !again) say(`No browser opened here. The address ${how === "copied" ? "is in" : "was sent to"} your clipboard`, `No browser · address ${how === "copied" ? "in your" : "sent to"} clipboard`);
-        return !how || again;
+        const over = () => signal.aborted || opening !== now;
+        if (await opened || over()) return false;
+        refused = true;
+        // A clipboard can take seconds to answer.
+        say(true, "No browser opened here");
+        const how = await copied;
+        if (over()) return false;
+        // A terminal does not say whether it copied.
+        const unseen = !how || owed === url;
+        owed = how === "copied" ? undefined : url;
+        if (!unseen) say(true, `No browser opened here. The address ${how === "copied" ? "is in" : "was sent to"} your clipboard`, `No browser · address ${how === "copied" ? "in your" : "sent to"} clipboard`);
+        return unseen;
       };
       const showAddress = async (url: string) => {
         update({ notice: undefined });
@@ -262,7 +284,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       const openHere = async (url: string, name?: string) => { if (await openPage(url, name)) await showAddress(url); };
       // From a row: the panel stays usable while the browser starts.
       const openBeside = ({ url, name }: { url: string; name: string }) => void openPage(url, name)
-        .then(failed => failed && (acting ? update({ notice: "No browser opened here" }) : start(() => showAddress(url))))
+        .then(unseen => unseen && (acting ? update({ notice: { words: [`No browser opened here. Open ${name} again for the address`, "No browser · open it again for the address"], failed: true } }) : start(() => showAddress(url))))
         .catch(() => update({ notice: "That did not work. Try again" }));
       // For where no browser opened, or not the right one: the address is in the clipboard before anybody asks.
       const byHand = (url: string, step: AbortSignal, lead = ""): Address => {

@@ -41,8 +41,10 @@ export interface Item {
   // What the harness counted in this session, the longest first. Never added to the amounts above it.
   session?: string[];
 }
+// What the last step did. An object is about a page that opens: the best words first, for where they do not fit.
+export type Notice = string | { words: string[]; failed: boolean };
 // start is the row to focus: the first that needs the person, or else the spending on top.
-export interface Hub { env: string; scope: string; headline: string; tone: Tone; items: Item[]; start: string; notice?: string | string[] }
+export interface Hub { env: string; scope: string; headline: string; tone: Tone; items: Item[]; start: string; notice?: Notice }
 
 // Lists, so that the test of the headline can ask for a decision on every one.
 export const mcpStates = ["connected", "connecting", "signed_out", "failed", "off", "other", "unknown"] as const;
@@ -242,8 +244,7 @@ export interface State {
   session?: SessionUsage;
   // Of a harness that tells what the session cost, but not its tokens.
   cost?: { usd: number };
-  // The best words first, for where they do not fit.
-  notice?: string | string[];
+  notice?: Notice;
 }
 
 const lostServer = ({ harness }: Target) => `${apps[harness]} lost its server and tries to reach it again.`;

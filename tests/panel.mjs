@@ -455,6 +455,59 @@ test("while the browser starts, the other rows work, and the last page chosen is
   f.press("esc"); await done;
 });
 
+test("a browser that is still starting gets no second page, however late the second Enter", async t => {
+  const f = opening(t, async () => { await sleep(1900); return true; }), done = f.open();
+  await f.focus("Approvals"); f.press("enter"); await sleep(1650); f.press("enter"); await sleep(20);
+  assert.equal(f.opened.length, 1);
+  assert.match(f.shown(), /Opening hepos Approvals in your browser · address copied/);
+  f.press("esc"); await done;
+});
+
+test("a page that could not open can be tried again at once", async t => {
+  for (const clipboard of ["exit 1", "cat > $d/copy"]) {
+    let works = false;
+    const f = opening(t, () => works, clipboard), done = f.open();
+    await f.focus("Approvals"); f.press("enter");
+    if (clipboard === "exit 1") { await f.until(/a Show address/); f.press("esc"); await f.until(/At a glance/); f.press("enter"); await f.until(/a Show address/); f.press("esc"); await f.until(/At a glance/); }
+    else { await f.until(/in your clipboard/); f.press("enter"); await f.until(/in your clipboard/); }
+    assert.equal(f.opened.length, 2);
+    works = true; f.press("enter"); await sleep(20);
+    assert.equal(f.opened.length, 3);
+    assert.match(f.shown(), /Opening hepos Approvals in your browser/);
+    f.press("esc"); await done;
+  }
+});
+
+test("a browser that refuses is told at once, and the slow clipboard after it", async t => {
+  const f = opening(t, () => false, "cat > $d/copy; while [ ! -f $d/go ]; do sleep .02; done"), done = f.open();
+  await f.focus("Approvals"); f.press("enter"); await sleep(50);
+  assert.match(f.shown(), /No browser opened here/); assert.doesNotMatch(f.shown(), /Opening|clipboard/);
+  f.put("go", ""); await f.until(/No browser opened here\. The address is in your clipboard/);
+  f.press("esc"); await done;
+});
+
+test("a failure that comes while another page is open says how to get the address, and that works", async t => {
+  const answers = [], f = opening(t, () => new Promise(resolve => answers.push(resolve)), "exit 1"), done = f.open();
+  await f.focus("Approvals"); f.press("enter"); await sleep(10); f.press("right"); await f.until(/› +Open/);
+  answers[0](false); await sleep(50); f.press("esc");
+  await f.until(/No browser opened here\. Open hepos Approvals again for the address/);
+  f.size(48, 24); assert.match(f.shown(), /No browser · open it again for the address/); f.size(80, 24);
+  // The address comes also when the clipboard works by then.
+  f.bin("xclip", "#!/bin/sh\ncat > $d/copy\n");
+  f.press("enter"); await sleep(5); answers[1](false); await f.until(/The address is in your clipboard[^]*a Show address/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
+});
+
+test("a page that opens is told in normal text, a failure in the color of a warning, and other notes stay quiet", () => {
+  const cells = s => s.length, draw = layout(cells, { sign: () => "" });
+  const role = (notice, width, height) => draw.pane({ hub: { ...hub(), notice }, focus: "approvals" }, width, height).flatMap(row => row.line).find(([s]) => /Opening|No browser|Refreshing/.test(s))[1];
+  const opens = { words: ["Opening it"], failed: false }, refused = { words: ["No browser opened here"], failed: true };
+  for (const width of [48, 80]) {
+    assert.deepEqual([opens, refused, "Refreshing…"].map(notice => role(notice, width, 24)), [undefined, "warn", "quiet"]);
+    assert.deepEqual([opens, refused, "Refreshing…"].map(notice => role(notice, width, 8)), [undefined, "warn", undefined]);
+  }
+});
+
 test("Esc right after Enter closes the panel, and nothing comes back", async t => {
   const f = opening(t, async () => { await sleep(100); return false; }, "exit 1"), done = f.open();
   await f.focus("Approvals"); f.press("enter", "esc"); await done;
