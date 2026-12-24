@@ -526,10 +526,6 @@ test("an update that changed nothing is not called one", async t => {
   await f.escape();
 });
 
-<<<<<<< HEAD
-test("Enter on Approvals opens the page once and copies its address, and says so on the first screen", async t => {
-  const url = "https://approvals.qa.hep.dev/proposals?queue=mine", f = await fixture(t);
-=======
 test("an update leaves a copy of the marketplace alone that git cannot bring forward, and installs nothing", async t => {
   const told = /The hepos plugin could not be updated\. .*Nothing was installed\. .*git -C ~\/\.claude\/plugins\/marketplaces\/hepos pull --ff-only/;
   const start = () => fixture(t, { plugin: "hep", caches: { "startup-a": "1 99.0.1 -\n" } });
@@ -561,9 +557,8 @@ test("an update follows CLAUDE_CONFIG_DIR", async t => {
   await f.escape();
 });
 
-test("a proposal opens in the browser", async t => {
-  const f = await fixture(t);
->>>>>>> origin/main
+test("Enter on Approvals opens the page once and copies its address, and says so on the first screen", async t => {
+  const url = "https://approvals.qa.hep.dev/proposals?queue=mine", f = await fixture(t);
   await f.ready();
   await f.to("Approvals");
   await f.key("return", "return");
