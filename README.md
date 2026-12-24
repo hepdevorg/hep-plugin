@@ -171,11 +171,16 @@ not answered after 12 seconds counts as not checked.
   writes files, spends a model turn, shares something, reconnects hepm or changes a setting other terminals
   use. Every question starts on Cancel. On an omp without the needed API it puts the command in the prompt
   instead, never over a draft. Over SSH or without a display it opens no browser.
-- **No browser:** after you agree to a sign-in, or when a page you chose cannot open, the panel puts the
-  address in your clipboard and says so. It uses this computer's own program (`pbcopy`, `wl-copy`, `xclip`,
-  `xsel`, or `clip.exe` under WSL). Over SSH or without one it asks your terminal to copy; a terminal does not
-  confirm that, so the panel says "sent". Inside tmux, tmux knows whether you are there over SSH. `c` copies again. `a` shows the address alone on the screen, so
-  that you can select it in one piece. Opening or refreshing the panel never touches the clipboard.
+- **Approvals, Decisions and Brain:** Enter opens the page in your browser, copies its address and says so on the
+  panel. Where Brain has to be set up or repaired, Enter does that first. → shows the other steps, such as *Check
+  files*. *Open in the browser* in the details of Spend works the same way.
+- **No browser:** after you agree to a sign-in, or when no browser opens for a page you chose, the
+  address is in your clipboard and the panel says so. It uses this computer's own program (`pbcopy`,
+  `wl-copy`, `xclip`, `xsel`, or `clip.exe` under WSL). Over SSH or without one it asks your terminal to copy;
+  a terminal does not confirm that, so the panel says "sent". Inside tmux, tmux knows whether you are there
+  over SSH. During a sign-in, `c` copies again and `a` shows the address alone on the screen, so that you can
+  select it in one piece. `a` is there too when a page could be neither opened nor copied, and when
+  you press Enter again after "sent". Opening or refreshing the panel never touches the clipboard.
 - **hepm:** signing in uses omp's own OAuth and brings the tools into the running session. The panel does
   this only for the server name and address the plugin ships. *Reconnect* and *Try again* restart the
   connection for every omp session that shares it. omp may ask your model once for a one-line
@@ -247,8 +252,8 @@ that nothing needs you. From there you can:
 - **Gateway:** set up hepos models, reload Pi and choose a model for this session. Pi gives extensions no
   Gateway sign-in: the panel puts `/login hep` (`/login hep-qa-infra` on QA) in the prompt, and you press
   Enter. With a workspace key it needs no sign-in. To use a hepos model in new sessions too, run `/model` and press Ctrl+S on it.
-- **Approvals, Decisions, Brain and Spend:** open their pages in your browser. Where none opens, the
-  address goes to your clipboard and `a` shows it.
+- **Approvals, Decisions, Brain and Spend:** open their pages in your browser and copy the address, as in
+  [omp](#omp).
 
 A reload waits up to five seconds for the models and hepm. If hepm takes longer, its row updates when
 it connects. In a terminal, `pi mcp` does not see hepm, because it loads no extensions. hepm in your own

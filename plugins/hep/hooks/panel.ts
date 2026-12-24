@@ -5,7 +5,7 @@ import type { EngineInterface, EventOf, On, RenderSurface } from "claude-code";
 import { after, brainProject, claudeActions, claudeCheckout, claudeExtra, copy, startHep, unfinished, type Session } from "../scripts/claude-host.ts";
 import { deferred, hepTools } from "../scripts/hep-tools.ts";
 import { brandName, inks, type Role, type Span } from "../scripts/ink.ts";
-import { layout, matching, type Address, type Layout, type Model, type Page, type Row } from "../scripts/panel-layout.ts";
+import { layout, matching, wording, type Address, type Layout, type Model, type Page, type Row } from "../scripts/panel-layout.ts";
 import { graphemes, sections } from "../scripts/panel-state.ts";
 import { createPanel, type PanelContext } from "../scripts/panel-steps.ts";
 
@@ -79,7 +79,7 @@ function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" 
   if (e.props.placement === "full") {
     now.alone = true;
     // Here only Esc works, and no key reaches the panel.
-    return Box({ flexDirection: "column", children: (address?.shown === "alone" ? [page?.head ?? "", " ", "Open the address below.", " "] : [page?.head ?? model.hub.notice ?? model.hub.headline, " ", "Esc Back"])
+    return Box({ flexDirection: "column", children: (address?.shown === "alone" ? [page?.head ?? "", " ", "Open the address below.", " "] : [page?.head ?? wording(model.hub.notice)[0] ?? model.hub.headline, " ", "Esc Back"])
       .map(s => Text({ children: [s] })).concat(address?.shown === "alone" ? [Text({ children: [Link({ href: address.url })] })] : []) });
   }
   if (now.alone) {

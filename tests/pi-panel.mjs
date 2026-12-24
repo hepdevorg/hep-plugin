@@ -338,12 +338,12 @@ test("setting up hepos models ends with the reload it needs, on Later first, and
 test("pages open in the browser, or else the address is in the clipboard and the panel says so", async t => {
   const f = pi(t, { connection: "" }), done = f.open();
   await f.focus("Approvals"); f.press("enter");
-  await f.until(/Opened in your browser/);
-  assert.equal(f.read("opened"), "https://approvals.hep.dev/\n");
+  await f.until(/Opening hepos Approvals in your browser · address copied/);
+  assert.deepEqual([f.read("opened"), f.read("clipboard")], ["https://approvals.hep.dev/\n", "https://approvals.hep.dev/"]);
   for (const name of ["xdg-open", "open"]) f.program(name, "exit 3");
-  f.press("enter"); await f.until(/No browser could be opened from here[^]*in your clipboard/);
-  assert.equal(f.read("clipboard"), "https://approvals.hep.dev/");
-  f.press("esc", "esc"); await done;
+  // A little later, so that it is not the second of two quick presses.
+  await sleep(1600); f.press("enter"); await f.until(/No browser opened here\. The address is in your clipboard[^]*Connections/);
+  f.press("esc"); await done;
 });
 
 test("choosing a model shows price, context and images, names the current one and how to keep it", async t => {

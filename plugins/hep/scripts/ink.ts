@@ -13,7 +13,7 @@ const roles = {
   quiet: "muted", // labels, notes and other words around the facts
   faint: "dim", // not known, or off
   rule: "dim", // the line between two sections, less than any word
-  ok: "success", warn: "warning", bad: "error", // a status, always beside a shape
+  ok: "success", warn: "warning", bad: "error", // a status, always beside a shape or in words
   byok: "mdLink", // the person's own keys and subscriptions, and the workspace's key
 };
 // hepos is what hepos charged. It has the brand's green, which is never a status.

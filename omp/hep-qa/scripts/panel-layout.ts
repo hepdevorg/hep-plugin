@@ -1,6 +1,6 @@
 // What the panel's screens say and where, as colored text without escape codes. panel-view.ts draws it in a
 // terminal, and Claude Code's panel turns it into its own elements.
-import type { Hub, Item, Tone } from "./hub.ts";
+import type { Hub, Item, Notice, Tone } from "./hub.ts";
 import { signs, type Ink, type Line, type Role, type Span } from "./ink.ts";
 import { fit, text, wrap, type Cells } from "./panel-state.ts";
 import { clip, length, summary, table, type Spending } from "./spend-view.ts";
@@ -56,6 +56,9 @@ export const marks: Record<Tone, [string, Role]> = {
 };
 // What a page is about, told from its title. The first match wins.
 const topics: [RegExp, string][] = [[/\b(?:lesson|entries|compare)\b/i, signs.lesson!], [/\bspend\b/i, signs.spend!], [/\bbrain\b|guidance/i, signs.brain!], [/approvals/i, signs.approvals!], [/decisions/i, signs.todo!]];
+export const wording = (notice?: Notice): string[] => !notice ? [] : typeof notice === "string" ? [notice] : notice.words;
+// A page that opens is what the person just asked for, so it is no quiet note. The words say a failure without the color too.
+const noted = (notice?: Notice, other?: Role): Role | undefined => typeof notice === "object" ? notice.failed ? "warn" : undefined : other;
 // The heading over what only helps somebody who looks for a fault.
 export const support = "For support:";
 const headings = { glance: "At a glance", connections: "Connections" };
@@ -133,8 +136,9 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const active = items.find(i => i.id === focus);
     // The row, its action and the way out stay on any screen: a very short one drops the session first, then the bar.
     const fixed = [plain(top(model, width)), ...spend(items[0]!, focus === items[0]!.id, width, name, indent)].slice(0, Math.max(2, height - 3));
-    const beside = notice !== undefined && cells(headline) + cells(notice) + 5 <= width;
-    const state: Row[] = [plain([mark(tone), [" "], [headline, undefined, true], ...(beside ? [muted(`   ${notice}`)] : [])]), ...(notice && !beside ? [plain([muted(`  ${fit(notice, width - 2, cells)}`)])] : [])];
+    const said = notice ? longest(wording(notice), width - 2) : undefined, beside = said !== undefined && cells(headline) + cells(said) + 5 <= width;
+    const role = noted(notice, "quiet");
+    const state: Row[] = [plain([mark(tone), [" "], [headline, undefined, true], ...(beside ? [[`   ${said}`, role] as Span] : [])]), ...(said && !beside ? [plain([[`  ${fit(said, width - 2, cells)}`, role]])] : [])];
     // Not even both lines fit: the notice is the news.
     if (state.length > 1 && fixed.length + 4 > height) state.shift();
     state[0] = ruled(state[0]!.line, width);
@@ -256,7 +260,7 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const { name, indent } = names(width);
     const at = Math.max(0, items.findIndex(i => i.id === focus)), active = items[at]!;
     const title = `hepos · ${env}`;
-    const head = height < 5 ? [] : [plain([[title, undefined, true], ["   "], mark(tone), [" "], [fit(notice ?? headline, width - cells(title) - 5, cells), undefined, !notice]])];
+    const head = height < 5 ? [] : [plain([[title, undefined, true], ["   "], mark(tone), [" "], [fit(longest(notice ? wording(notice) : [headline], width - cells(title) - 5), width - cells(title) - 5, cells), noted(notice), !notice]])];
     const foot = height < 6 ? [] : [plain(hints(active, width))];
     const one = (item: Item) => row(item, item === active, width, name, item.spending && amounts(item, width - 4 - name));
     // The spending stays on top while the keys are on another row.
