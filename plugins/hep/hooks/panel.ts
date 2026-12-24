@@ -79,7 +79,7 @@ function draw($: EngineInterface, e: EventOf["ui.render"] & { component: "Pane" 
   if (e.props.placement === "full") {
     now.alone = true;
     // Here only Esc works, and no key reaches the panel.
-    return Box({ flexDirection: "column", children: (address?.shown === "alone" ? [page?.head ?? "", " ", "Open the address below.", " "] : [page?.head ?? model.hub.notice ?? model.hub.headline, " ", "Esc Back"])
+    return Box({ flexDirection: "column", children: (address?.shown === "alone" ? [page?.head ?? "", " ", "Open the address below.", " "] : [page?.head ?? [model.hub.notice ?? model.hub.headline].flat()[0]!, " ", "Esc Back"])
       .map(s => Text({ children: [s] })).concat(address?.shown === "alone" ? [Text({ children: [Link({ href: address.url })] })] : []) });
   }
   if (now.alone) {

@@ -27,6 +27,10 @@ export interface Item {
   brief?: string[]; group: Group; detail: string;
   // What Enter does. Without it Enter shows the facts.
   action?: string;
+  // Another step, offered with the facts.
+  also?: string;
+  // The hepos page about this. Enter opens it where the row needs nothing else.
+  opens?: { name: string; url: string };
   facts?: string[];
   // What to put in the prompt where the harness gives the panel no way to do it.
   command?: string;
@@ -38,7 +42,7 @@ export interface Item {
   session?: string[];
 }
 // start is the row to focus: the first that needs the person, or else the spending on top.
-export interface Hub { env: string; scope: string; headline: string; tone: Tone; items: Item[]; start: string; notice?: string }
+export interface Hub { env: string; scope: string; headline: string; tone: Tone; items: Item[]; start: string; notice?: string | string[] }
 
 // Lists, so that the test of the headline can ask for a decision on every one.
 export const mcpStates = ["connected", "connecting", "signed_out", "failed", "off", "other", "unknown"] as const;
@@ -102,7 +106,6 @@ export interface Live { mcp: Mcp; gateway: Gateway; lost?: boolean }
 export interface Can { mcp: boolean; mcpSignIn?: boolean; gatewayRefresh: boolean; gatewayTest?: boolean; gatewayProbe?: boolean; gatewaySignIn: boolean; models: boolean }
 
 type Section<T> = ({ state: "ok" } & T) | { state: Exclude<(typeof sectionStates)[number], "ok"> };
-export interface Link { title: string; url?: string; note?: string }
 // unknown is how many requests the number leaves out, because nobody knows theirs.
 export interface Known { n: number; unknown: number }
 export interface Usage {
@@ -115,9 +118,9 @@ export interface Overview {
   workspace?: { id: string; name: string };
   spending?: Section<{ today?: number; month?: number; unpriced?: number; openToday: boolean; budgets: { name: string; own: boolean; period?: string; used?: number; least: boolean; limit?: number; resets?: string }[]; url?: string;
     usage?: { since?: string; today?: Usage; month?: Usage; models: ModelRow[]; others?: Usage & { count: number } } }>;
-  approvals?: Section<{ waiting?: number; more: boolean; items: Link[]; url?: string }>;
+  approvals?: Section<{ waiting?: number; more: boolean; oldest: string; url?: string }>;
   brain?: Section<{ entries?: number; attention?: number; changed?: number; more: boolean; project?: { slug: string; exists?: boolean }; url?: string }>;
-  todo?: Section<{ decisions?: number; more: boolean; all: boolean; items: Link[]; url?: string }>;
+  todo?: Section<{ decisions?: number; more: boolean; all: boolean; oldest: string; url?: string }>;
 }
 
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -132,22 +135,15 @@ const link = (value: unknown) => {
 // The shape hep promises, with every value still to be checked.
 type Maybe<K extends string> = { [key in K]?: unknown };
 type WireUsage = { [key: string]: unknown };
-type WireLink = Maybe<"id" | "title" | "project" | "url"> | null;
+type WireItem = Maybe<"id" | "title"> | null;
 interface Wire extends Maybe<"schema" | "env"> {
   workspace?: Maybe<"id" | "name">;
   spending?: Maybe<"state" | "today_usd" | "month_usd" | "unpriced_requests" | "today_unpriced_requests" | "url"> & { budgets?: (Maybe<"name" | "kind" | "period" | "used_percent" | "limit_usd" | "unpriced_requests" | "resets_at"> | null)[]; usage?: { since?: unknown; today?: WireUsage; month?: WireUsage; models?: (WireUsage & Maybe<"model" | "paid_by"> | null)[]; other_models?: WireUsage & Maybe<"count"> } };
-  approvals?: Maybe<"state" | "waiting" | "more" | "url"> & { items?: WireLink[] };
+  approvals?: Maybe<"state" | "waiting" | "more" | "url"> & { items?: WireItem[] };
   brain?: Maybe<"state" | "entries" | "needs_attention" | "changed_7d" | "changed_7d_more" | "url"> & { project?: Maybe<"slug" | "exists"> };
-  todo?: Maybe<"state" | "scope" | "decisions" | "more" | "url"> & { items?: WireLink[] };
+  todo?: Maybe<"state" | "scope" | "decisions" | "more" | "url"> & { items?: WireItem[] };
 }
-function links(items: WireLink[] | undefined): Link[] {
-  const result: Link[] = [];
-  for (const item of Array.isArray(items) ? items.slice(0, 5) : []) {
-    const url = link(item?.url), title = words(item?.title) || words(item?.id);
-    if (title) result.push({ title, url, note: words(item?.project, 40) || words(item?.id, 40) || undefined });
-  }
-  return result;
-}
+const oldest = (items: WireItem[] | undefined) => Array.isArray(items) ? words(items[0]?.title) || words(items[0]?.id) : "";
 
 function known(value: unknown): Known | undefined {
   const { count: n, micros, unknown } = (value ?? {}) as Maybe<"count" | "micros" | "unknown">;
@@ -193,13 +189,13 @@ export function readOverview(stdout: string, env: string, now: number): Overview
         others: s.usage.other_models && count(s.usage.other_models.count) ? { ...usage(s.usage.other_models), count: count(s.usage.other_models.count)! } : undefined,
       } };
     }),
-    approvals: section(data.approvals, a => ({ waiting: count(a.waiting), more: a.more === true, items: links(a.items), url: link(a.url) })),
+    approvals: section(data.approvals, a => ({ waiting: count(a.waiting), more: a.more === true, oldest: oldest(a.items), url: link(a.url) })),
     brain: section(data.brain, b => {
       const slug = words(b.project?.slug, 63), exists = b.project?.exists;
       return { entries: count(b.entries), attention: count(b.needs_attention), changed: count(b.changed_7d), more: b.changed_7d_more === true, url: link(b.url),
         project: slug ? { slug, exists: typeof exists === "boolean" ? exists : undefined } : undefined };
     }),
-    todo: section(data.todo, t => ({ decisions: count(t.decisions), more: t.more === true, all: t.scope === "workspace", items: links(t.items), url: link(t.url) })),
+    todo: section(data.todo, t => ({ decisions: count(t.decisions), more: t.more === true, all: t.scope === "workspace", oldest: oldest(t.items), url: link(t.url) })),
   };
 }
 
@@ -246,7 +242,8 @@ export interface State {
   session?: SessionUsage;
   // Of a harness that tells what the session cost, but not its tokens.
   cost?: { usd: number };
-  notice?: string;
+  // The best words first, for where they do not fit.
+  notice?: string | string[];
 }
 
 const lostServer = ({ harness }: Target) => `${apps[harness]} lost its server and tries to reach it again.`;
@@ -480,7 +477,15 @@ function reads(report: Report | undefined): string[] {
   return [];
 }
 
+const opening = (name: string, url: string | undefined): Pick<Item, "action" | "opens"> => url ? { action: "Open", opens: { name, url } } : {};
+
+// Enter opens Brain's page, unless something has to be set up or repaired first. The other steps stay with the facts.
 function brainItem(state: State): Item {
+  const item = brainRow(state), brain = state.overview?.brain, { action, opens } = opening("hepos Brain", brain?.state === "ok" ? brain.url : undefined);
+  if (!opens || item.health === "checking") return item;
+  return item.action === "Set up" || item.health === "needs" ? { ...item, opens } : { ...item, action, opens, also: item.action };
+}
+function brainRow(state: State): Item {
   const { target, report, overview } = state;
   const base = { id: "brain", label: "Brain", group: "glance" as const };
   const config = report?.checks.get("brain.config"), render = report?.checks.get("brain.render");
@@ -533,19 +538,19 @@ function overviewItems(state: State): Item[] {
     items.push({ id, label, value, tone: "off", health: why === "unsupported" || (why === "signed_out" && lacking === "access") ? "unavailable" : "unchecked", group: "glance", detail });
   };
   if (approvals?.state === "ok") {
-    const { waiting, more, items: open, url } = approvals;
-    const action = url || open.some(item => item.url) ? "Open" : undefined;
-    items.push(waiting ? { id: "approvals", label: "Approvals", health: "needs", tone: "wait", group: "needs", action,
-      value: `${waiting}${more ? "+" : ""} waiting for you`, detail: open[0] ? `Unchanged longest: ${open[0].title}` : "Decide in hepos Approvals." }
+    const { waiting, more, oldest, url } = approvals, action = opening("hepos Approvals", url);
+    items.push(waiting ? { id: "approvals", label: "Approvals", health: "needs", tone: "wait", group: "needs", ...action,
+      value: `${waiting}${more ? "+" : ""} waiting for you`, detail: oldest ? `Unchanged longest: ${oldest}` : "Decide in hepos Approvals." }
       : { id: "approvals", label: "Approvals", health: waiting === 0 ? "fine" : "unchecked", tone: waiting === 0 ? "ok" : "off", group: "glance", value: waiting === 0 ? "Nothing waiting for you" : "Count not known",
-        detail: "Proposals you can decide show up here.", action });
+        detail: "Proposals you can decide show up here.", ...action });
   } else silent("approvals", "Approvals", approvals?.state ?? "unavailable");
   if (todo?.state === "ok") {
-    const { decisions, more, all, items: open, url } = todo, action = url || open.some(item => item.url) ? "Open" : undefined;
+    const { decisions, more, all, oldest, url } = todo, action = opening("hepos Todo", url), where = all ? "in the workspace" : "for you";
     // The workspace's open questions include ones for somebody else, so they do not count as this person's work.
-    if (decisions) items.push({ id: "todo", label: "Decisions", health: all ? "fine" : "needs", tone: "wait", group: all ? "glance" : "needs", action,
-      value: `${decisions}${more ? "+" : ""} open ${all ? "in the workspace" : "for you"}`, detail: open[0] ? `Unchanged longest: ${open[0].title}` : "Todo work waits for an answer." });
-    else if (decisions === undefined) items.push({ id: "todo", label: "Decisions", health: "unchecked", tone: "off", group: "glance", action, value: "Count not known", detail: "Questions that Todo work waits for show up here." });
+    if (decisions) items.push({ id: "todo", label: "Decisions", health: all ? "fine" : "needs", tone: "wait", group: all ? "glance" : "needs", ...action,
+      value: `${decisions}${more ? "+" : ""} open ${where}`, detail: oldest ? `Unchanged longest: ${oldest}` : "Todo work waits for an answer." });
+    else items.push({ id: "todo", label: "Decisions", health: decisions === 0 ? "fine" : "unchecked", tone: decisions === 0 ? "ok" : "off", group: "glance", ...action, value: decisions === 0 ? `None open ${where}` : "Count not known",
+      detail: "Questions that Todo work waits for show up here." });
   } else silent("todo", "Decisions", todo?.state ?? "unavailable");
   return items;
 }
@@ -641,7 +646,8 @@ function spent({ today, month, unpriced, openToday, usage: u, budgets }: Extract
 // Always the first block. What is not known keeps its place and says why.
 function spendItem(state: State): Item {
   const { overview, report, target, away } = state;
-  const base = { id: "spend", label: "Spend", group: "spend" as const, action: "Details", detail: "", session: sessionLine(state) };
+  const page = overview?.spending?.state === "ok" ? overview.spending.url : undefined;
+  const base = { id: "spend", label: "Spend", group: "spend" as const, action: "Details", opens: page ? { name: "your spending", url: page } : undefined, detail: "", session: sessionLine(state) };
   const without = (value: string, brief: string, health: Health = "unchecked"): Item => ({ ...base, health, value, brief: [brief], tone: health === "checking" ? "busy" : "off" });
   // The one place that says it. Approvals and the others have no row then.
   if (away) return { ...without("Only known there, like approvals and Brain", "Not known from here", "unavailable"),

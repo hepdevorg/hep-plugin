@@ -133,8 +133,8 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const active = items.find(i => i.id === focus);
     // The row, its action and the way out stay on any screen: a very short one drops the session first, then the bar.
     const fixed = [plain(top(model, width)), ...spend(items[0]!, focus === items[0]!.id, width, name, indent)].slice(0, Math.max(2, height - 3));
-    const beside = notice !== undefined && cells(headline) + cells(notice) + 5 <= width;
-    const state: Row[] = [plain([mark(tone), [" "], [headline, undefined, true], ...(beside ? [muted(`   ${notice}`)] : [])]), ...(notice && !beside ? [plain([muted(`  ${fit(notice, width - 2, cells)}`)])] : [])];
+    const said = notice?.length ? longest([notice].flat(), width - 2) : undefined, beside = said !== undefined && cells(headline) + cells(said) + 5 <= width;
+    const state: Row[] = [plain([mark(tone), [" "], [headline, undefined, true], ...(beside ? [muted(`   ${said}`)] : [])]), ...(said && !beside ? [plain([muted(`  ${fit(said, width - 2, cells)}`)])] : [])];
     // Not even both lines fit: the notice is the news.
     if (state.length > 1 && fixed.length + 4 > height) state.shift();
     state[0] = ruled(state[0]!.line, width);
@@ -256,7 +256,7 @@ export function layout(cells: Cells, ink: Pick<Ink, "sign">) {
     const { name, indent } = names(width);
     const at = Math.max(0, items.findIndex(i => i.id === focus)), active = items[at]!;
     const title = `hepos · ${env}`;
-    const head = height < 5 ? [] : [plain([[title, undefined, true], ["   "], mark(tone), [" "], [fit(notice ?? headline, width - cells(title) - 5, cells), undefined, !notice]])];
+    const head = height < 5 ? [] : [plain([[title, undefined, true], ["   "], mark(tone), [" "], [fit(longest([notice ?? headline].flat(), width - cells(title) - 5), width - cells(title) - 5, cells), undefined, !notice]])];
     const foot = height < 6 ? [] : [plain(hints(active, width))];
     const one = (item: Item) => row(item, item === active, width, name, item.spending && amounts(item, width - 4 - name));
     // The spending stays on top while the keys are on another row.

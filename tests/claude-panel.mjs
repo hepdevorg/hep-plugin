@@ -24,7 +24,7 @@ const overview = (env, more = {}) => ({
   schema: "hep.overview/v1", env, checked_at: "2026-12-22T20:00:00Z", workspace: { id: acme, name: "Acme" },
   spending: { state: "ok", today_usd: "1.23", month_usd: "45.6", budgets: [], url: "https://gateway.qa.hep.dev/s",
     usage: { today: { requests: 3, own_connection_estimate: { micros: 4750000, unknown: 0 } }, month: { requests: 9, own_connection_estimate: { micros: 98800000, unknown: 0 } }, models: [] } },
-  approvals: { state: "ok", waiting: 2, more: false, items: [{ id: "a", title: "First", url: "https://approvals.qa.hep.dev/a" }, { id: "b", title: "Second", url: "https://approvals.qa.hep.dev/b" }] },
+  approvals: { state: "ok", waiting: 2, more: false, items: [{ id: "a", title: "First" }, { id: "b", title: "Second" }], url: "https://approvals.qa.hep.dev/proposals?queue=mine" },
   brain: { state: "ok", entries: 128, changed_7d: 12, needs_attention: 4 }, todo: { state: "unsupported" }, ...more,
 });
 let loads = 0;
@@ -509,16 +509,29 @@ test("an update that changed nothing is not called one", async t => {
   await f.escape();
 });
 
-test("a proposal opens in the browser", async t => {
-  const f = await fixture(t);
+test("Enter on Approvals opens the page once and copies its address, and says so on the first screen", async t => {
+  const url = "https://approvals.qa.hep.dev/proposals?queue=mine", f = await fixture(t);
   await f.ready();
   await f.to("Approvals");
-  await f.key("return");
-  await f.until(/Second/);
-  await f.key("down", "return");
-  await f.until(/Opened in your browser/);
-  assert.deepEqual(f.opened, ["https://approvals.qa.hep.dev/b"]);
+  await f.key("return", "return");
+  await f.until(/Opening hepos Approvals in your browser · address copied[^]*At a glance/);
+  for (let i = 0; i < 100 && !f.opened.length; i++) await sleep(10);
+  assert.deepEqual([f.opened, f.copied()], [[url], url]);
   await f.escape();
+  // Over SSH there is no browser, and the terminal has the clipboard.
+  const far = await fixture(t, { env: { SSH_CONNECTION: "1" } });
+  await far.ready();
+  await far.to("Approvals");
+  await far.key("return");
+  await far.until(/No browser opened here\. The address was sent to your clipboard[^]*At a glance/);
+  assert.deepEqual([far.opened, far.asked], [[], [["terminal", url]]]);
+  // A terminal does not confirm it. When nothing is there, Enter again offers the address itself.
+  await sleep(1600);
+  await far.to("Approvals");
+  await far.key("return");
+  await far.until(/No browser could be opened from here[^]*a Show address/);
+  await far.key("escape");
+  await far.escape();
 });
 
 test("Refresh looks for updates again", async t => {
@@ -578,8 +591,10 @@ test("other apps get buttons for what the keys do", async t => {
   const press = async key => { const button = f.nodes().find(n => n.type === "Button" && n.key === key); assert.ok(button, key); button.onPress(); await sleep(20); };
   assert.match(f.nodes().find(n => n.key === "row-hepm").label, /hepm +Signed out/);
   await press("row-approvals");
-  await f.until(/First/);
-  await press("back");
+  await f.until(/Opening hepos Approvals in your browser · address copied/);
+  assert.deepEqual(f.asked, [["vscode", "https://approvals.qa.hep.dev/proposals?queue=mine"]]);
+  for (let i = 0; i < 100 && !f.opened.length; i++) await sleep(10);
+  await sleep(50);
   await press("row-workspace");
   await f.until(/Beta/);
   f.nodes().find(n => n.type === "Input").onInput("zz");
@@ -598,17 +613,18 @@ test("Tab moves the one choice that Enter takes, in every question, list and row
   await f.tab();
   assert.match(chosen(), /Approvals/);
   assert.equal(f.ring(), undefined);
-  await f.enter();
-  await f.until(/Second/);
   // A list.
-  assert.match(chosen(), /First/);
+  await f.to("Workspace");
+  await f.key("right");
+  await f.until(/Check again/);
+  assert.match(chosen(), /Switch/);
   await f.tab();
-  assert.match(chosen(), /Second/);
+  assert.match(chosen(), /Check again/);
   await f.tab(true);
-  assert.match(chosen(), /First/);
+  assert.match(chosen(), /Switch/);
   await f.key("escape");
   // A question: from Sign in back to Cancel, as the review did it.
-  await f.tab(true);
+  await f.to("hepm");
   await f.enter();
   await f.until(/Sign in to hepm\?/);
   await f.key("up");
@@ -671,9 +687,8 @@ test("nothing ends the browser: not Claude Code, and not a time limit", async t 
   await f.ready();
   await f.to("Approvals");
   await f.key("return");
-  await f.until(/Second/);
-  await f.key("return");
-  await f.until(/Opened in your browser/);
+  await f.until(/Opening hepos Approvals in your browser/);
+  for (let i = 0; i < 100 && !f.opened.length; i++) await sleep(10);
   assert.ok(await f.end() > 0, "it is still open");
   for (let i = 0; i < 40 && !/closed/.test(readFileSync(join(f.dir, "browser"), "utf8")); i++) await sleep(100);
   assert.equal(readFileSync(join(f.dir, "browser"), "utf8"), "closed\n");

@@ -231,11 +231,37 @@ test("an amount or a share with unpriced requests is only a lower bound", () => 
 });
 
 test("titles cannot steer the terminal and addresses only lead to hepos", () => {
-  const items = [{ id: "a", title: "\x1b[31mHi\n\u202e", url: "https://approvals.qa.hep.dev/a" }, { id: "b", title: "b", url: "https://evil.example/hep.dev" },
-    { id: "c", title: "c", url: "http://approvals.qa.hep.dev/" }, { id: "d", title: "d", url: "https://user@x.hep.dev/" }, { id: "e", title: "e", url: "https://evilhep.dev/" }];
-  const { approvals } = readOverview(JSON.stringify(overview({ approvals: { state: "ok", waiting: 5, items } })), "qa", 0);
-  assert.deepEqual(approvals.items.map(i => i.url), ["https://approvals.qa.hep.dev/a", undefined, undefined, undefined, undefined]);
-  assert.equal(approvals.items[0].title, "Hi");
+  const page = "https://approvals.qa.hep.dev/proposals?queue=mine", row = (id, part) => hub({ [id]: { state: "ok", ...part } }).items.find(item => item.id === id);
+  assert.equal(row("approvals", { waiting: 5, items: [{ id: "a", title: "\x1b[31mHi\n\u202e" }], url: page }).detail, "Unchanged longest: Hi");
+  for (const id of ["approvals", "brain", "todo"]) {
+    assert.deepEqual([row(id, { entries: 1, url: page }).action, row(id, { entries: 1, url: page }).opens.url], ["Open", page]);
+    for (const url of ["https://evil.example/hep.dev", "http://approvals.qa.hep.dev/", "https://user@x.hep.dev/", "https://evilhep.dev/", "file:///etc/passwd", undefined]) {
+      const { action, opens } = row(id, { entries: 1, url });
+      assert.deepEqual([action === "Open", opens], [false, undefined], `${id} ${url}`);
+    }
+  }
+});
+
+test("Enter on Brain opens it, except where something has to be set up or repaired", () => {
+  const url = "https://brain.qa.hep.dev/brain", facts = (config, render) => ({ report: { status: "ok", checks: new Map([["brain.config", config], ["brain.render", render]].filter(([, c]) => c).map(([id, [state, reason]]) => [id, { state, reason }])) } });
+  const configured = ["ok", "configured"], brain = more => ({ brain: { state: "ok", entries: 128, url, ...more } });
+  for (const [told, action, also, state, more] of [
+    ["fine", "Open", "Check files", facts(configured, ["ok", "managed_block_present"])], ["no guidance yet", "Open", "Write guidance", facts(configured, ["skipped", "no_managed_block"])],
+    ["no repository", "Open", undefined, facts(["unavailable", "no_accessible_checkout"])], ["turned off", "Open", undefined, facts(["skipped", "turned_off"])],
+    ["not set up", "Set up", undefined, facts(["skipped", "not_configured"])], ["a broken block", "Check files", undefined, facts(configured, ["failed", "invalid_managed_block"])],
+    ["a broken file", undefined, undefined, facts(["failed", "invalid_configuration"])], ["no such project", undefined, undefined, facts(configured, ["ok", "managed_block_present"]), { project: { slug: "x", exists: false } }],
+    ["no page known", "Check files", undefined, facts(configured, ["ok", "managed_block_present"]), { url: undefined }],
+  ]) {
+    const item = hub(brain(more), state).items.find(({ id }) => id === "brain");
+    assert.deepEqual([item.action, item.also], [action, also], told);
+  }
+});
+
+test("Approvals and Decisions can be opened also when nothing waits", () => {
+  const { items, headline } = hub({ approvals: { state: "ok", waiting: 0, items: [], url: "https://approvals.qa.hep.dev/" }, todo: { state: "ok", scope: "workspace", decisions: 0, items: [], url: "https://todo.qa.hep.dev/inbox" } });
+  assert.deepEqual(["approvals", "todo"].map(id => { const { value, action, health } = items.find(item => item.id === id); return [value, action, health]; }),
+    [["Nothing waiting for you", "Open", "fine"], ["None open in the workspace", "Open", "fine"]]);
+  assert.equal(headline, "Nothing needs you");
 });
 
 test("the Gateway row names the model in use, its provider, the hepos count and the reason", () => {
@@ -266,7 +292,7 @@ test("a 401 leads to one question, then the sign-in, then the tools, with no res
   f.yes();
   await f.until(/Finish the sign-in in your browser/);
   await f.until(/hepm +14 tools ready/);
-  assert.match(f.shown(), /Nothing needs you +hepm is connected/);
+  await f.until(/Nothing needs you +hepm is connected/);
   f.press("esc"); await done;
 });
 
@@ -375,14 +401,100 @@ test("choosing a hepos model switches this session after a pick, not before", as
   f.press("esc"); await done;
 });
 
-test("one approval of several opens the chosen page and only that", async t => {
-  const f = fixture(t);
-  const done = f.open();
-  await f.until(/› ◆ Approvals/);
-  f.press("enter"); await f.until(/Second/);
-  f.press("down", "enter"); await f.until(/Opened in your browser/);
-  assert.deepEqual(f.opened, ["https://approvals.qa.hep.dev/b"]);
+const linked = { approvals: { state: "ok", waiting: 2, more: false, items: [{ title: "First" }, { title: "Second" }], url: "https://approvals.qa.hep.dev/proposals?queue=mine" },
+  brain: { state: "ok", entries: 128, project: { slug: "launch", exists: true }, url: "https://brain.qa.hep.dev/brain" }, todo: { state: "ok", scope: "workspace", decisions: 1, items: [{ title: "Which region?" }], url: "https://todo.qa.hep.dev/inbox" } };
+// A panel with those pages, on a computer with a clipboard, or one whose program fails.
+function opening(t, openPage, clipboard = "cat > $d/copy") {
+  process.env.DISPLAY = ":77"; t.after(() => { delete process.env.DISPLAY; });
+  const opened = [], f = fixture(t, { answer: overview(linked), actions: { openPage: async url => { opened.push(url); return openPage?.(); } } });
+  f.bin("xclip", `#!/bin/sh\n${clipboard}\n`);
+  const { focus } = f;
+  return Object.assign(f, { opened, async focus(row) { await f.until(/● Brain +128 entries/); await focus(row); }, copied: () => f.has("copy") ? readFileSync(join(f.ctx.cwd, "..", "copy"), "utf8") : "" });
+}
+
+test("Enter on Approvals, Brain and Decisions opens the page and copies its address, on the main page and at once", async t => {
+  // The browser does not say how it went until the end.
+  const waits = [];
+  const f = opening(t, () => new Promise(resolve => waits.push(resolve))), done = f.open();
+  for (const [row, name, { url }] of [["Approvals", "Approvals", linked.approvals], ["Brain", "Brain", linked.brain], ["Decisions", "Todo", linked.todo]]) {
+    await f.focus(row);
+    assert.match(f.shown(), new RegExp(`› . ${row}[^\n]*⏎ Open`));
+    f.press("enter");
+    assert.match(f.shown(), new RegExp(`Opening hepos ${name} in your browser`));
+    await f.until(new RegExp(`At a glance[^]*Connections`)); await f.until(new RegExp(`Opening hepos ${name} in your browser · address copied`));
+    assert.deepEqual([f.opened.at(-1), f.copied()], [url, url]);
+    f.size(48, 24); assert.match(f.shown(), new RegExp(`Opening hepos ${name} · address copied`)); f.size(80, 24);
+    waits.pop()(true); await sleep(20);
+    assert.match(f.shown(), new RegExp(`Opening hepos ${name} in your browser · address copied`));
+  }
+  assert.equal(f.opened.length, 3);
   f.press("esc"); await done;
+});
+
+test("two quick Enters open one tab, whether or not the browser answered in between", async t => {
+  for (const slow of [0, 100]) {
+    const f = opening(t, async () => { await sleep(slow); return true; }), done = f.open();
+    await f.focus("Approvals");
+    f.press("enter", "enter"); await sleep(60); f.press("enter"); await f.until(/address copied/);
+    await sleep(150); f.press("enter"); await sleep(20);
+    assert.equal(f.opened.length, 1);
+    assert.match(f.shown(), /Opening hepos Approvals in your browser · address copied/);
+    f.press("esc"); await done;
+  }
+});
+
+test("while the browser starts, the other rows work, and the last page chosen is the one that is told and copied", async t => {
+  const answers = [], f = opening(t, () => new Promise(resolve => answers.push(resolve)), "a=$(cat); case $a in *approvals*) sleep .1;; esac; printf %s \"$a\" > $d/copy"), done = f.open();
+  await f.focus("Approvals"); f.press("enter"); await sleep(10);
+  await f.focus("Brain"); f.press("enter"); await f.until(/Opening hepos Brain in your browser · address copied/);
+  assert.deepEqual([f.opened, f.copied()], [[linked.approvals.url, linked.brain.url], linked.brain.url]);
+  answers[0](false); await sleep(20);
+  assert.match(f.shown(), /Opening hepos Brain in your browser/);
+  f.press("right"); await f.until(/Check files/);
+  answers[1](false); f.press("esc"); await f.until(/No browser opened here\. The address is in your clipboard/);
+  f.press("esc"); await done;
+});
+
+test("Esc right after Enter closes the panel, and nothing comes back", async t => {
+  const f = opening(t, async () => { await sleep(100); return false; }, "exit 1"), done = f.open();
+  await f.focus("Approvals"); f.press("enter", "esc"); await done;
+  await sleep(200);
+  assert.deepEqual([f.isOpen(), f.opened.length, f.notices], [false, 1, []]);
+});
+
+test("without a browser the main page says so and where the address is", async t => {
+  const f = opening(t, () => false), done = f.open();
+  await f.focus("Approvals"); f.press("enter");
+  await f.until(/No browser opened here\. The address is in your clipboard[^]*At a glance/);
+  assert.equal(f.copied(), linked.approvals.url);
+  assert.doesNotMatch(f.shown(), /Opening|https:/);
+  f.size(48, 24); assert.match(f.shown(), /No browser · address in your clipboard/);
+  f.press("esc"); await done;
+});
+
+test("without a clipboard nothing is called copied, and without a browser too there is the address to show", async t => {
+  const f = opening(t, () => true, "exit 1"), done = f.open();
+  await f.focus("Brain"); f.press("enter"); await sleep(100);
+  assert.match(f.shown(), /Opening hepos Brain in your browser/); assert.doesNotMatch(f.shown(), /copied|clipboard/);
+  f.press("esc"); await done;
+  const g = opening(t, () => false, "exit 1"), end = g.open();
+  await g.focus("Brain"); g.press("enter");
+  await g.until(/No browser could be opened from here[^]*Show the address and open it yourself[^]*a Show address/);
+  g.press("esc"); await g.until(/At a glance/);
+  assert.doesNotMatch(g.shown(), /Opening|clipboard/);
+  g.press("esc"); await end;
+});
+
+test("the details keep the other steps, and name no list", async t => {
+  const f = opening(t, () => true), done = f.open();
+  await f.focus("Approvals"); f.press("right"); await f.until(/2 waiting for you[^]*› +Open/);
+  assert.doesNotMatch(f.shown(), /Second|See all/);
+  f.press("enter"); await f.until(/At a glance/); await f.until(/Opening hepos Approvals/);
+  await f.focus("Brain"); f.press("right"); await f.until(/› +Open[^]*Check files/);
+  assert.equal(f.shown().match(/\bOpen\b/g).length, 1, "one way to open it");
+  f.press("down", "enter"); await f.until(/This checkout is up to date/);
+  assert.match(f.log(), /brain sync --check/);
+  f.press("esc"); await f.until(/At a glance/); f.press("esc"); await done;
 });
 
 for (const [where, ssh, pages] of [["here", "", 1], ["over SSH", "10.0.0.1 1 10.0.0.2 22", 0]]) test(`hep signs in from the panel ${where}: ${pages} pages, and always the code and a way without that browser`, async t => {
@@ -692,16 +804,6 @@ test("the Gateway's device code stays beside its address", async t => {
   await f.focus("Gateway"); f.press("enter"); await f.until(/Sign in to the Gateway\?/); f.yes();
   await f.until(/Confirm the code WXYZ-1234 in your browser[^]*Nothing opened\?[^]*a Show address/);
   f.press("esc"); await f.until(/canceled/); f.press("esc"); await done;
-});
-
-test("where no browser opens, the panel offers the address instead of a claim", async t => {
-  const f = fixture(t, { actions: { openPage: async () => false } });
-  const done = f.open();
-  await f.until(/› ◆ Approvals/); f.press("enter"); await f.until(/Second/); f.press("enter");
-  await f.until(/No browser could be opened from here[^]*Show the address and open it yourself[^]*a Show address/);
-  f.press("esc"); await f.until(/At a glance/);
-  assert.doesNotMatch(f.shown(), /Open(ed|ing)/);
-  f.press("esc"); await done;
 });
 
 // A sign-in whose address is ready, with the clipboard programs of the test.

@@ -28,7 +28,7 @@ registerHooks({
 });
 
 const acme = "99999999-1111-2222-3333-aaaaaaaaaaaa", provider = "hep-qa-infra", hepm = "hepm-qa";
-const signIn = "https://hepm.example/authorize?state=private", gatewaySignIn = "https://id.example/authorize?state=private";
+const queue = "https://approvals.qa.hep.dev/proposals?queue=mine", signIn = "https://hepm.example/authorize?state=private", gatewaySignIn = "https://id.example/authorize?state=private";
 const problems = [], names = ["PATH", "HOME", "TMPDIR", "DISPLAY", "WAYLAND_DISPLAY", "WSL_DISTRO_NAME", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY", "ZELLIJ", "NO_COLOR", "TERM", "LC_ALL", "XDG_CONFIG_HOME"];
 const before = names.map(name => [name, process.env[name]]), temporary = tmpdir();
 let loads = 0;
@@ -51,7 +51,7 @@ async function fixture(t, { plugin = "hep-qa", env = {}, server = { status: "nee
   for (const name of ["xdg-open", "open"]) program(name, `echo "$1" >> ${dir}/opened`);
   for (const name of ["xclip", "pbcopy"]) program(name, `cat > ${dir}/copy`);
   put("listed", listed);
-  const overview = { schema: "hep.overview/v1", env: "qa", workspace: { id: acme, name: "Acme" }, brain: { state: "ok", entries: 128 }, todo: { state: "unsupported" }, approvals: { state: "ok", waiting: 2, items: [{ id: "a", title: "First", url: "https://approvals.qa.hep.dev/a" }, { id: "b", title: "Second", url: "https://approvals.qa.hep.dev/b" }] },
+  const overview = { schema: "hep.overview/v1", env: "qa", workspace: { id: acme, name: "Acme" }, brain: { state: "ok", entries: 128 }, todo: { state: "unsupported" }, approvals: { state: "ok", waiting: 2, items: [{ id: "a", title: "First" }, { id: "b", title: "Second" }], url: "https://approvals.qa.hep.dev/proposals?queue=mine" },
     spending: { state: "ok", today_usd: "1.23", month_usd: "45.6", usage: { today: { own_connection_estimate: { micros: 4750000, unknown: 0 } }, month: { own_connection_estimate: { micros: 98800000, unknown: 0 } }, models: [] } } };
   program("hep", `here=$(basename "$PWD"); echo "$here: $*" >> ${dir}/log
 case "$1 $2" in
@@ -605,8 +605,26 @@ test("a press on a row does what Enter does there, and a small window gets the w
   press("At a glance");
   assert.match(f.shown(), /At a glance/);
   press("Approvals");
-  await f.until(/First/);
-  press("Second");
+  await f.until(/Opening hepos Approvals · address copied/);
   for (let i = 0; i < 100 && !f.read("opened"); i++) await sleep(10);
-  assert.equal(f.read("opened"), "https://approvals.qa.hep.dev/b\n");
+  assert.deepEqual([f.read("opened"), f.read("copy")], [`${queue}\n`, queue]);
+});
+
+test("Enter on Approvals opens the page, and without a browser the first screen says where the address is", async t => {
+  const f = await fixture(t);
+  await f.ready();
+  await f.to("Approvals");
+  await f.key("return", "return");
+  await f.until(/Opening hepos Approvals in your browser · address copied[^]*At a glance/);
+  assert.deepEqual([f.read("opened"), f.read("copy")], [`${queue}\n`, queue]);
+  await f.key("escape");
+  // Over SSH the terminal is asked to copy, and does not tell whether it did.
+  const far = await fixture(t, { env: { SSH_CONNECTION: "1" } }), { isTTY } = process.stdout;
+  process.stdout.isTTY = true;
+  t.after(() => { process.stdout.isTTY = isTTY; });
+  await far.ready();
+  await far.to("Approvals");
+  await far.key("return");
+  await far.until(/No browser opened here\. The address was sent to your clipboard[^]*At a glance/);
+  assert.deepEqual([far.read("opened"), far.app.calls], ["", [["osc52", queue]]]);
 });

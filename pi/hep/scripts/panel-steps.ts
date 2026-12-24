@@ -2,7 +2,7 @@
 // draws comes from the harness. No runtime import of its own: Claude Code loads this file into a mod, which has no Node.js.
 import { brainHere, setupBrain, type Checkout } from "./brain-setup.ts";
 import { deferred, type HepTools } from "./hep-tools.ts";
-import { apps, describe, gatewayProof, patience, readOverview, unanswered, type Can, type Item, type Link, type Live, type Mcp, type Overview, type State } from "./hub.ts";
+import { apps, describe, gatewayProof, patience, readOverview, unanswered, type Can, type Item, type Live, type Mcp, type Overview, type State } from "./hub.ts";
 import { directory, flags, forget, hepCommands, sameChoice, sections, switchDetail, switchEffect, switchQuestion, switchTitle, text, verified, type Target } from "./panel-state.ts";
 import { support, type Address, type Model, type Page } from "./panel-layout.ts";
 import type { Copied } from "./clipboard.ts";
@@ -204,7 +204,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
             model.render();
           }
         },
-        open: url => openPage(url),
+        open: url => openHere(url),
         async outside(work) {
           const back = deferred<void>();
           hidden = back.promise;
@@ -232,12 +232,38 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         await delay(0);
         if (!ctx.isIdle() || !actions.send!(command)) ui.notify(`Pi did not run ${command}. Type it when Pi is idle.`, "warning");
       };
-      const openPage = async (url: string) => {
-        update({ notice: "Opening your browser…" });
-        if (await actions.openPage?.(url)) return update({ notice: "Opened in your browser" });
+      // Says at once what opens. The address is copied too, for another browser than the one that opens.
+      // The result is whether the address has to be shown, because nothing else has it.
+      let opening: { url: string; at: number; notice: string[] } | undefined, copying: Promise<unknown> = Promise.resolve(), sent: string | undefined;
+      const openPage = async (url: string, name = "the page") => {
+        // The second of two quick presses. One tab is enough.
+        if (opening?.url === url && Date.now() - opening.at < 1500) { update({ notice: opening.notice }); return false; }
+        const now = opening = { url, at: Date.now(), notice: [] as string[] };
+        const say = (...notice: string[]) => update({ notice: now.notice = notice });
+        say(`Opening ${name} in your browser`, `Opening ${name}`);
+        // One after the other, so that the clipboard ends with the last address.
+        const copied = copying = copying.then(() => copy(text(url), signal)).catch(() => undefined).then(how => {
+          if (how && state.notice === now.notice) say(`Opening ${name} in your browser · address ${how}${how === "sent" ? " to your clipboard" : ""}`, `Opening ${name} · address ${how}`);
+          return how;
+        });
+        const [opened, how] = await Promise.all([actions.openPage?.(url), copied]);
+        // A page that the person chose after this one tells how it went.
+        if (opened || signal.aborted || opening !== now) return false;
+        // A terminal does not say whether it copied. Whoever comes back for the same page gets the address itself.
+        const again = how === "sent" && sent === url;
+        sent = how === "sent" ? url : undefined;
+        if (how && !again) say(`No browser opened here. The address ${how === "copied" ? "is in" : "was sent to"} your clipboard`, `No browser · address ${how === "copied" ? "in your" : "sent to"} clipboard`);
+        return !how || again;
+      };
+      const showAddress = async (url: string) => {
         update({ notice: undefined });
         await control.page({ title: "Open this page", head: "No browser could be opened from here.", tone: "note", address: byHand(url, signal) });
       };
+      const openHere = async (url: string, name?: string) => { if (await openPage(url, name)) await showAddress(url); };
+      // From a row: the panel stays usable while the browser starts.
+      const openBeside = ({ url, name }: { url: string; name: string }) => void openPage(url, name)
+        .then(failed => failed && (acting ? update({ notice: "No browser opened here" }) : start(() => showAddress(url))))
+        .catch(() => update({ notice: "That did not work. Try again" }));
       // For where no browser opened, or not the right one: the address is in the clipboard before anybody asks.
       const byHand = (url: string, step: AbortSignal, lead = ""): Address => {
         const put = async (again: boolean) => {
@@ -563,21 +589,13 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
       const startBrain = async () => {
         const overview = state.overview;
         const url = overview?.brain?.state === "ok" ? overview.brain.url : undefined;
-        await setupBrain(control, { hep: { ...hep, diagnose }, checkout, app, skill, cwd, env, create: url && actions.openPage ? () => openPage(url) : undefined });
+        await setupBrain(control, { hep: { ...hep, diagnose }, checkout, app, skill, cwd, env, create: url && actions.openPage ? () => openHere(url, "hepos Brain") : undefined });
         void readHep();
       };
-      const openLinks = async (title: string, list: Link[], all?: string) => {
-        const pages = list.flatMap(({ url, title: label, note }) => url ? [{ id: url, label, note }] : []);
-        // Titles without a page of their own are only read here.
-        const plain = list.flatMap(({ url, title: label }) => url ? [] : [label]);
-        const options = [...pages, ...(all ? [{ id: all, label: "See all in the browser" }] : [])];
-        const url = options.length === 1 && !plain.length ? options[0]!.id : await control.page({ title, lines: plain, options });
-        if (url) await openPage(url);
-      };
       const facts = async (item: Item) => {
+        const page = item.opens && item.action !== "Open" ? [{ id: "open", label: "Open in the browser" }] : [];
         if (item.spending) {
-          const url = await control.page({ title: "Spend", tone: item.tone, spending: item.spending, options: pages("spend") });
-          if (url) await openPage(url);
+          if (await control.page({ title: "Spend", tone: item.tone, spending: item.spending, options: page })) openBeside(item.opens!);
           return;
         }
         const checks = state.report?.checks, off = item.id === "brain" && state.brainOff, own = off ? undefined : extra?.choice?.(item.id, state.report);
@@ -585,37 +603,31 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         const checked = off ? [] : ids.flatMap(id => { const c = checks?.get(id); return c ? [`${id}: ${c.reason.replaceAll("_", " ")}`] : []; });
         const options = [
           ...(item.action && item.id !== "spend" ? [{ id: "act", label: item.action }] : []),
+          ...(item.also ? [{ id: "also", label: item.also }] : []),
           ...(item.id === "gateway" && state.can.gatewayRefresh && lists && actions.refreshModels && item.action !== "Refresh" && state.live.gateway.state !== "missing" ? [{ id: "refresh", label: "Refresh the model list" }] : []),
           ...(item.id === "gateway" && target.harness === "pi" && item.action !== "Reload Pi" ? [{ id: "reload", label: "Reload Pi" }] : []),
           ...(item.id === "workspace" && item.action !== "Check" && state.report?.checks.has("cli.session") ? [{ id: "check", label: "Check again" }] : []),
           ...(own ? [{ id: "own", label: own.label }] : []),
-          ...pages(item.id),
+          ...page,
         ];
         const choice = await control.page({ title: item.label, head: item.value, tone: item.tone, lines: [...(item.detail ? [item.detail, ""] : []), ...(item.facts ?? []), ...(checked.length ? ["", support, ...checked] : [])], options });
         if (choice === "act") await act(item.id);
+        else if (choice === "also") await act(item.id, item.also);
         else if (choice === "refresh") await refreshModels();
         else if (choice === "reload") await reloadPi();
         else if (choice === "check") await checkWorkspace();
         else if (choice === "own") { await own!.run(control, cwd); void readHep(); }
-        else if (choice) await openPage(choice);
-      };
-      // The service's own page, for a row that has one.
-      const pages = (id: string) => {
-        const { overview } = state;
-        const part = !overview ? undefined : id === "spend" ? overview.spending : id === "brain" ? overview.brain : undefined;
-        return part?.state === "ok" && part.url && actions.openPage ? [{ id: part.url, label: "Open in the browser" }] : [];
+        else if (choice) openBeside(item.opens!);
       };
 
       // OpenCode's own list can stand on another server or provider, and a second Enter would choose that one.
       const openList = async (title: string, choose: string, { command }: Item) => {
         if (await control.ask(title, [`${app}'s own list opens. ${choose}`, "It takes the address that your browser ends on, also from another computer."], "Open the list")) await stage(command!);
       };
-      const act = async (id: string): Promise<void> => {
-        const item = model.hub.items.find(i => i.id === id);
+      const act = async (id: string, step?: string): Promise<void> => {
+        const item = model.hub.items.find(i => i.id === id), action = step ?? item?.action;
         if (!item) return;
-        const { overview } = state;
-        if (id === "approvals" && overview?.approvals?.state === "ok" && item.action) return openLinks("Approvals", overview.approvals.items, overview.approvals.url);
-        if (id === "todo" && overview?.todo?.state === "ok" && item.action) return openLinks("Decisions", overview.todo.items, overview.todo.url);
+        if (action === "Open" && item.opens) return openBeside(item.opens);
         if (id === "lesson" && item.action && lesson) {
           if (item.command) return stage(item.command);
           const saved = await lesson.save(ctx, control);
@@ -629,7 +641,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         }
         if (id === "registry") return void await control.page({ title: "Registry", head: item.detail, tone: item.tone,
           lines: ["hep picks them in a terminal, because it asks about each one there. Run:", "", item.command!, "", "Nothing is installed before you confirm."] });
-        switch (`${id} ${item.action}`) {
+        switch (`${id} ${action}`) {
         case "hepm Sign in": if (target.harness === "opencode" && !state.can.mcpSignIn) return openList("Sign in to hepm?", `Choose ${target.server}.`, item);
           return (actions.signInMcp || target.harness === "pi") && (state.can.mcpSignIn ?? state.can.mcp) ? signInMcp() : stage(item.command!);
         case "hepm Try again": case "hepm Reconnect": return reconnectMcp();
@@ -642,7 +654,7 @@ export function createPanel<C extends PanelContext>(host: PanelHost<C>, name: st
         case "gateway Refresh": return item.command ? stage(item.command) : refreshModels();
         case "gateway Choose a model": return item.command ? stage(item.command) : chooseModel();
         case "gateway Set up": return install();
-        case "workspace Open the install page": return openPage(releases);
+        case "workspace Open the install page": return openBeside({ url: releases, name: "the install page" });
         case "workspace Sign in": return signInHep();
         case "workspace Switch": return switchWorkspace();
         case "workspace Check": return checkWorkspace();
