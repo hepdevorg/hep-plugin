@@ -246,9 +246,11 @@ with exit 0 when offline. The hook also runs it at most once a day.
   `hepm` is configured, both plugins add fixed text to the system prompt that tells the agent to recall
   from Brain by default in a private session with the owner, and only when the owner asks where
   others can read. That is an instruction to the model, not an access control.
-- **Commit IDs in Hermes and OpenClaw**: this repository's have 64 characters. Hermes pins only
-  40-character ones, so an install follows `main`; OpenClaw installs and updates them but reports
-  `provenance-invalid`.
+- **Commit IDs in Claude Code, Hermes and OpenClaw**: this repository's have 64 characters. Claude Code
+  2.1.353 checks an update of its marketplace copy in a new repository with 40-character IDs, does not find
+  the old commit there, and refuses: "GitHub didn't say whether this is still the same repository". So the
+  plugin pulls that copy with git. Hermes pins only 40-character ones, so an install follows `main`;
+  OpenClaw installs and updates them but reports `provenance-invalid`.
 - **Kiro and Antigravity**: hep installs neither the Gateway nor Registry artifacts for them, so
   `setup` offers no installer. Both CLIs read `~/.agents/skills` (Kiro CLI 3.7.1, Antigravity CLI
   1.5.16), where hep puts the Registry skills of other harnesses, but `hep install registry` takes

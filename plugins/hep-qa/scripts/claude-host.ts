@@ -279,6 +279,13 @@ export function claudeActions<C extends { placed: boolean }>($: EngineInterface,
   };
 }
 
+// Claude Code's copy of the hepos marketplace, and how a terminal names it. Its own update of that copy looks the
+// commit up in a repository of 40-character IDs. Ours have 64, so it refuses every copy that is not the newest.
+async function marketplace($: EngineInterface): Promise<{ path: string; pull: string }> {
+  const [own, home] = await Promise.all([$.env.get("CLAUDE_CONFIG_DIR"), $.env.get("HOME")]), folder = "plugins/marketplaces/hepos";
+  return { path: `${own || `${home}/.claude`}/${folder}`, pull: `git -C ${own ? "${CLAUDE_CONFIG_DIR:-~/.claude}" : "~/.claude"}/${folder} pull --ff-only` };
+}
+
 // A newer plugin or hep, and the choice to let the agent read Brain without asking.
 export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: string }, loaded: string | undefined, run: (...args: Parameters<StartHep>) => ReturnType<StartHep>): Extra<C> {
   const id = `${target.plugin}@hepos`;
@@ -306,14 +313,19 @@ export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: st
     async act(_, control, item) {
       if (item.action !== "Update") return void await control.open(releases);
       const effect = "Claude Code installs the new version and loads it. The conversation goes on.";
-      if (!await control.ask("Update the hepos plugin?", [effect, "", "Runs claude plugin marketplace update hepos,", `claude plugin update ${id} and /reload-plugins.`], "Update", { effect })) return;
+      if (!await control.ask("Update the hepos plugin?", [effect, "", "Runs git pull in Claude Code's copy of the hepos plugins,", `claude plugin update ${id} and /reload-plugins.`], "Update", { effect })) return;
+      const title = "Update the hepos plugin", { path, pull } = await marketplace($);
       let installing = false;
-      const done = await control.run("Update the hepos plugin", async (signal, say) => {
+      const done = await control.run(title, async (signal, say) => {
         say("Looking for the new version…");
         try {
-          // Without the first, the second knows no new version and still says that all is well.
-          await $.process.run(["claude", "plugin", "marketplace", "update", "hepos"], { timeoutMs: 180_000 });
+          // A folder that is no checkout can lie in one, such as the person's dotfiles. That one is not ours to pull.
+          if (!await $.fs.exists(`${path}/.git`)) return { stale: "Claude Code's copy of the hepos plugins is not a git checkout." };
+          // It never overwrites what somebody changed there, and never asks for a password behind the panel. Without
+          // the new version the next step would install the old copy again and call that an update.
+          const { exitCode } = await $.process.run(["git", "-C", path, "-c", "core.askPass=true", "-c", "core.sshCommand=ssh -o BatchMode=yes", "pull", "--ff-only"], { timeoutMs: 180_000 });
           if (signal.aborted) return;
+          if (exitCode !== 0) return { stale: "Claude Code's copy of the hepos plugins did not take the new version." };
           installing = true;
           say("Installing the new version…");
           await $.process.run(["claude", "plugin", "update", id], { timeoutMs: 180_000 });
@@ -323,7 +335,8 @@ export function claudeExtra<C>($: EngineInterface, target: Target & { plugin: st
         } catch { return {}; }
       });
       if (!done) return installing ? "The update can still finish. Then run /reload-plugins" : "Update canceled";
-      if (!done.version) return void await control.page({ title: "Update the hepos plugin", tone: "warn", head: "Claude Code did not confirm the update.", lines: ["To see why, run in a terminal:", "", "claude plugin marketplace update hepos", `claude plugin update ${id}`] });
+      if (done.stale) return void await control.page({ title, tone: "warn", head: "The hepos plugin could not be updated.", lines: [done.stale, "Nothing was installed. To see why, run in a terminal:", "", pull] });
+      if (!done.version) return void await control.page({ title, tone: "warn", head: "Claude Code did not confirm the update.", lines: ["To see why, run in a terminal:", "", pull, `claude plugin update ${id}`] });
       installed = done.version;
       // This waits for the end of the turn, and then ends the panel: the new version has its own.
       void command($, "/reload-plugins");

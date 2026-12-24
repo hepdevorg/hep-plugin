@@ -61,7 +61,7 @@ case "$1 $2" in
 "install gateway") case " $* " in *" --models-only "*) trap 'echo TERM >> $d/signals' TERM; echo "hook $CLAUDECODE" >> $d/refresh; [ -f $d/slow-models ] && { sleep 1; echo done >> $d/refresh; }; [ -f $d/models ] && cp $d/models $d/home/.claude/settings.json; [ -f $d/refused ] && exit 4; echo current;; *" --dry-run "*) echo '{"harnesses":[{"files":["~/.claude/settings.json"]}]}';; *) echo '{}';; esac;;
 esac
 `, { mode: 0o700 });
-  writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "claude $@" >> '${dir}/log'\n[ -f '${dir}/slow' ] && sleep 0.5; case "$2" in list) cat '${dir}/plugins';; esac\n`, { mode: 0o700 });
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "claude $@" >> '${dir}/log'\ncase "$2" in list) cat '${dir}/plugins';; esac\n`, { mode: 0o700 });
   put("plugins", '[{"id":"hep-qa@hepos","version":"99.9.9"},{"id":"hep@hepos","version":"99.0.1"}]');
   writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\necho "$1" >> '${dir}/opened'\n[ ! -f '${dir}/browser' ] || { trap 'echo TERM >> ${dir}/browser' TERM; sleep 4; echo closed >> '${dir}/browser'; }\n`, { mode: 0o700 });
   writeFileSync(join(bin, "xclip"), `#!/bin/sh\n[ ! -f '${dir}/noclip' ] || exit 1\necho "$*" >> '${dir}/clip'\ncat > '${dir}/copy'\nsleep 3 &\n`, { mode: 0o700 });
@@ -468,6 +468,26 @@ test("a choice of its own lets the agent read Brain without asking", async t => 
   await f.escape();
 });
 
+// Claude Code's copy of the marketplace, one commit behind the repository it came from.
+function marketplace(f, config = join(f.dir, "home/.claude"), path = join(config, "plugins/marketplaces/hepos")) {
+  const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8", stdio: "pipe", env: f.env }).trim();
+  const remote = mkdtempSync(join(f.dir, "remote-"));
+  git(remote, "init", "-q", "--object-format=sha256", "-b", "main");
+  const commit = text => { writeFileSync(join(remote, "file"), text); git(remote, "add", "."); git(remote, "commit", "-qm", text); return git(remote, "rev-parse", "HEAD"); };
+  const old = commit("old");
+  mkdirSync(path, { recursive: true });
+  git(path, "clone", "-q", `file://${remote}`, ".");
+  return { path, old, newest: commit("new"), head: () => git(path, "rev-parse", "HEAD") };
+}
+async function update(f) {
+  await f.ready();
+  await f.to("Updates");
+  await f.key("return");
+  assert.match(text(await f.until(/Update the hepos plugin\?/)), /Runs git pull in Claude Code's copy of the hepos plugins/);
+  await f.key("up", "return");
+}
+const claudeRan = f => f.log().split("\n").filter(line => line.startsWith("claude"));
+
 test("production finds the newest plugin release the session start saw, installs it and loads it", async t => {
   const f = await fixture(t, { plugin: "hep", caches: { "startup-a": "1 99.0.1 -\n", "startup-b": "1 99.0.0 -\n", sessions: "1 99.9.9 -\n" } });
   f.put("version", '{"version":"v0.1.18","latest":"v0.1.19","update_available":true,"upgrade_command":"rm -rf private"}');
@@ -479,12 +499,13 @@ test("production finds the newest plugin release the session start saw, installs
   assert.doesNotMatch(f.shown(), /private/);
   f.put("plugins", '[{"id":"hep-qa@hepos","version":"99.9.9"},{"id":"hep@hepos","version":"99.0.2"}]');
   f.behave.command = new Promise(() => {});
-  await f.key("escape", "return");
-  await f.until(/Update the hepos plugin\?/);
-  await f.key("up", "return");
+  const copy = marketplace(f);
+  await f.key("escape");
+  await update(f);
   // A newer release than the one that was seen came with it.
   assert.match(text(await f.until(/Updates +Plugin 99\.0\.2 is installed/)), /Claude Code loads it as soon as this session is idle/);
-  assert.deepEqual(f.log().split("\n").filter(line => line.startsWith("claude")), ["claude plugin marketplace update hepos", "claude plugin update hep@hepos", "claude plugin list --json"]);
+  assert.equal(copy.head(), copy.newest);
+  assert.deepEqual(claudeRan(f), ["claude plugin update hep@hepos", "claude plugin list --json"]);
   assert.deepEqual(f.ran, ["/reload-plugins"]);
   // It waits for the end of the turn. Until then the panel is not stuck.
   await f.to("hepm");
@@ -497,20 +518,52 @@ test("production finds the newest plugin release the session start saw, installs
 test("an update that changed nothing is not called one", async t => {
   const f = await fixture(t, { plugin: "hep", caches: { "startup-a": "1 99.0.1 -\n" } });
   writeFileSync(join(f.dir, "bin", "claude"), "#!/bin/sh\necho 'hep is already at the latest version (0.5.0).'\n", { mode: 0o700 });
-  await f.ready();
-  await f.until(/Updates/);
-  await f.to("Updates");
-  await f.key("return");
-  await f.until(/Update the hepos plugin\?/);
-  await f.key("up", "return");
-  assert.match(await f.until(/did not confirm the update/), /claude plugin marketplace update hepos/);
+  marketplace(f);
+  await update(f);
+  assert.match(text(await f.until(/did not confirm the update/)), /git -C ~\/\.claude\/plugins\/marketplaces\/hepos pull --ff-only claude plugin update hep@hepos/);
   assert.deepEqual(f.ran, []);
   await f.key("escape");
   await f.escape();
 });
 
+<<<<<<< HEAD
 test("Enter on Approvals opens the page once and copies its address, and says so on the first screen", async t => {
   const url = "https://approvals.qa.hep.dev/proposals?queue=mine", f = await fixture(t);
+=======
+test("an update leaves a copy of the marketplace alone that git cannot bring forward, and installs nothing", async t => {
+  const told = /The hepos plugin could not be updated\. .*Nothing was installed\. .*git -C ~\/\.claude\/plugins\/marketplaces\/hepos pull --ff-only/;
+  const start = () => fixture(t, { plugin: "hep", caches: { "startup-a": "1 99.0.1 -\n" } });
+  const changed = await start(), copy = marketplace(changed);
+  writeFileSync(join(copy.path, "file"), "mine");
+  // No checkout itself, but inside one of the person's own.
+  const plain = await start(), home = join(plain.dir, "home/.claude"), own = marketplace(plain, home, home);
+  mkdirSync(join(home, "plugins/marketplaces/hepos"), { recursive: true });
+  for (const f of [changed, plain]) {
+    await update(f);
+    assert.match(text(await f.until(/could not be updated/)), told);
+    assert.equal(/is not a git checkout/.test(text(f.shown())), f === plain);
+    assert.deepEqual([claudeRan(f), f.ran], [[], []]);
+    await f.key("escape");
+    await f.escape();
+  }
+  assert.deepEqual([copy.head(), readFileSync(join(copy.path, "file"), "utf8"), own.head()], [copy.old, "mine", own.old]);
+});
+
+test("an update follows CLAUDE_CONFIG_DIR", async t => {
+  const f = await fixture(t, { plugin: "hep", caches: { "startup-a": "1 99.0.1 -\n" } });
+  f.env.CLAUDE_CONFIG_DIR = join(f.dir, "own config");
+  const copy = marketplace(f, f.env.CLAUDE_CONFIG_DIR);
+  f.put("plugins", "[]");
+  await update(f);
+  assert.match(text(await f.until(/did not confirm the update/)).replaceAll(" ", ""), /git-C\$\{CLAUDE_CONFIG_DIR:-~\/\.claude\}\/plugins\/marketplaces\/hepospull--ff-only/);
+  assert.equal(copy.head(), copy.newest);
+  await f.key("escape");
+  await f.escape();
+});
+
+test("a proposal opens in the browser", async t => {
+  const f = await fixture(t);
+>>>>>>> origin/main
   await f.ready();
   await f.to("Approvals");
   await f.key("return", "return");
@@ -824,13 +877,9 @@ test("a No to Claude Code's own question ends the wait", async t => {
 
 test("Esc between the two steps of an update stops the second", async t => {
   const f = await fixture(t, { plugin: "hep", caches: { "startup-a": "1 99.0.1 -\n" } });
-  f.put("slow", "");
-  await f.ready();
-  await f.until(/Updates/);
-  await f.to("Updates");
-  await f.key("return");
-  await f.until(/Update the hepos plugin\?/);
-  await f.key("up", "return");
+  marketplace(f);
+  writeFileSync(join(f.dir, "bin/git"), '#!/bin/sh\ncase "$*" in *pull*) sleep 0.5;; esac\nexec /usr/bin/git "$@"\n', { mode: 0o700 });
+  await update(f);
   await f.until(/Looking for the new version/);
   await sleep(100);
   await f.key("escape");
